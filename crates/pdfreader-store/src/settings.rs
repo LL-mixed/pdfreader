@@ -84,6 +84,28 @@ impl SettingsWriteFailed {
     }
 }
 
+/// Atomically migrate a settings file from one document id to another.
+///
+/// If `src` exists and `dst` does not, the file is loaded, its
+/// `document_id` updated to `to`, and atomically written to the new path;
+/// the old file is then removed. This is used when the stable content hash
+/// becomes available and the transient id-based settings file must move to
+/// the stable id (`design.md:260`).
+pub fn migrate_document_id(paths: &StorePaths, from: &DocumentId, to: &DocumentId) -> Result<()> {
+    let src = paths.document_path(from);
+    let dst = paths.document_path(to);
+    if !dst.exists() && src.exists() {
+        let mut settings: DocumentSettingsV1 = load(paths, from)?;
+        settings.document_id = to.clone();
+        settings.updated_at = chrono::Utc::now();
+        save(paths, &settings)?;
+        std::fs::remove_file(&src).map_err(|err| Error::SettingsWriteFailed {
+            reason: format!("{}: {err}", src.display()),
+        })?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +129,61 @@ mod tests {
             },
             updated_at: Utc::now(),
         }
+    }
+
+    #[test]
+    fn migrate_document_id_moves_settings_file() {
+        let tmp = std::env::temp_dir().join(format!(
+            "pdfreader-settings-migrate-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let paths = StorePaths::new(tmp.clone());
+        paths.ensure_dirs().unwrap();
+
+        let from = DocumentId::new("from".to_string());
+        let to = DocumentId::new("to".to_string());
+        let settings = sample_settings("from", 1);
+        save(&paths, &settings).unwrap();
+        assert!(paths.document_path(&from).exists());
+
+        migrate_document_id(&paths, &from, &to).unwrap();
+        assert!(!paths.document_path(&from).exists());
+        assert!(paths.document_path(&to).exists());
+
+        let loaded = load(&paths, &to).unwrap();
+        assert_eq!(loaded.document_id.to_string(), "to");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn migrate_document_id_is_noop_when_destination_exists() {
+        let tmp = std::env::temp_dir().join(format!(
+            "pdfreader-settings-migrate-noop-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let paths = StorePaths::new(tmp.clone());
+        paths.ensure_dirs().unwrap();
+
+        let from = DocumentId::new("from".to_string());
+        let to = DocumentId::new("to".to_string());
+        save(&paths, &sample_settings("from", 1)).unwrap();
+        save(&paths, &sample_settings("to", 2)).unwrap();
+
+        migrate_document_id(&paths, &from, &to).unwrap();
+        let loaded = load(&paths, &to).unwrap();
+        assert_eq!(loaded.reading.page, PageNumber::new(2));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

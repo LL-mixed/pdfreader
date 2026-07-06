@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::thread::JoinHandle;
 
 use chrono::Utc;
 use pdfreader_core::session::DocumentSession;
@@ -21,6 +22,16 @@ use pdfreader_pdf::text::TextRun;
 use pdfreader_pdf::Document;
 use pdfreader_store::schema::{DocumentSettingsV1, ReadingSettings};
 use pdfreader_store::StorePaths;
+
+/// A transient document id used before the stable content hash is known.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(transparent)]
+pub struct TransientDocumentId(pub DocumentId);
+
+/// A stable content-addressed document id.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(transparent)]
+pub struct StableDocumentId(pub DocumentId);
 
 /// Serial of a render: lets the UI decide whether to replace a stale bitmap.
 pub type ContentRevision = u64;
@@ -101,6 +112,7 @@ pub struct OpenSession {
 pub struct SessionRegistry {
     sessions: HashMap<DocumentId, OpenSession>,
     paths: StorePaths,
+    identity_threads: HashMap<DocumentId, JoinHandle<DocumentId>>,
 }
 
 /// IPC-level error string. Tauri commands need serialisable errors, so the
@@ -112,6 +124,7 @@ impl SessionRegistry {
         Self {
             sessions: HashMap::new(),
             paths,
+            identity_threads: HashMap::new(),
         }
     }
 
@@ -176,7 +189,58 @@ impl SessionRegistry {
                 render_revision: 0,
             },
         );
+        self.spawn_identity_computation(id.clone(), path.to_path_buf());
         self.snapshot(&id)
+    }
+
+    fn spawn_identity_computation(&mut self, transient_id: DocumentId, path: PathBuf) {
+        let fallback = transient_id.clone();
+        let handle =
+            std::thread::spawn(move || match pdfreader_store::stable_id_from_file(&path) {
+                Ok(id) => id,
+                Err(_) => fallback,
+            });
+        self.identity_threads.insert(transient_id, handle);
+    }
+
+    /// Poll completed stable-id computations, migrate settings, and return
+    /// any identity changes. Callers emit `document:identity_changed`.
+    pub fn poll_identity_changes(
+        &mut self,
+    ) -> CommandResult<Vec<(TransientDocumentId, StableDocumentId)>> {
+        let mut changes: Vec<(TransientDocumentId, StableDocumentId)> = Vec::new();
+        let finished: Vec<DocumentId> = self
+            .identity_threads
+            .iter()
+            .filter(|(_, h)| h.is_finished())
+            .map(|(id, _)| id.clone())
+            .collect();
+
+        for transient in finished {
+            let Some(handle) = self.identity_threads.remove(&transient) else {
+                continue;
+            };
+            let stable = handle.join().map_err(|e| {
+                format!(
+                    "identity thread panicked for {transient}: {:?}",
+                    e.downcast_ref::<&str>()
+                )
+            })?;
+            if stable == transient {
+                continue;
+            }
+            if let Some(mut open) = self.sessions.remove(&transient) {
+                open.session.document_id = stable.clone();
+                let _ = pdfreader_store::migrate_document_id(&self.paths, &transient, &stable);
+                self.sessions.insert(stable.clone(), open);
+                changes.push((TransientDocumentId(transient), StableDocumentId(stable)));
+            } else {
+                // Session closed before stable id landed; still migrate any
+                // persisted settings so future opens find them.
+                let _ = pdfreader_store::migrate_document_id(&self.paths, &transient, &stable);
+            }
+        }
+        Ok(changes)
     }
 
     /// Insert a pre-built session + document (used by tests; not an IPC entry).
@@ -711,6 +775,54 @@ mod tests {
             result.text
         );
         assert!(!result.rects.is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn stable_identity_computation_migrates_session_and_settings() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("stable.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "stable identity").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let transient = DocumentId::new(snap.document_id.clone());
+
+        // Save settings under the transient id so migration has something to move.
+        let flushed = reg.close_document(&transient).unwrap();
+        assert!(flushed.settings_flushed);
+
+        // Re-open the same file so a new transient session is created; the
+        // background thread will compute the stable id and migrate settings.
+        let _ = reg.open(&pdf, None);
+
+        // Poll until the background thread finishes.
+        let mut attempts = 0;
+        let changes = loop {
+            attempts += 1;
+            let c = reg.poll_identity_changes().unwrap();
+            if !c.is_empty() || attempts > 50 {
+                break c;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(
+            !changes.is_empty(),
+            "expected identity change after stable id computation"
+        );
+
+        let (_, stable) = &changes[0];
+        assert!(reg.contains(&stable.0));
+
+        // The migrated settings file should exist under the stable id.
+        let loaded = pdfreader_store::load(&reg.paths, &stable.0).unwrap();
+        assert_eq!(loaded.document_id.to_string(), stable.0.to_string());
+
         let _ = std::fs::remove_dir_all(&home);
     }
 }

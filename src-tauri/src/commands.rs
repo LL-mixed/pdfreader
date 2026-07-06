@@ -26,14 +26,31 @@ fn lock<'a>(
         .map_err(|_| "session registry lock poisoned".to_string())
 }
 
+fn poll_and_emit(app: &AppHandle, reg: &mut SessionRegistry) {
+    if let Ok(changes) = reg.poll_identity_changes() {
+        for (old, new) in changes {
+            let _ = app.emit(
+                "document:identity_changed",
+                serde_json::json!({
+                    "old_document_id": old.0.to_string(),
+                    "new_document_id": new.0.to_string(),
+                }),
+            );
+        }
+    }
+}
+
 #[tauri::command]
 pub fn open_document(
+    app: AppHandle,
     state: State<'_, Registry>,
     path: String,
     page: Option<usize>,
 ) -> CommandResult<DocumentSessionSnapshot> {
     let mut reg = lock(&state)?;
-    reg.open(std::path::Path::new(&path), page)
+    let result = reg.open(std::path::Path::new(&path), page);
+    poll_and_emit(&app, &mut reg);
+    result
 }
 
 #[tauri::command]
@@ -45,6 +62,7 @@ pub fn close_document(
     let mut reg = lock(&state)?;
     let id = pdfreader_core::types::DocumentId::new(document_id);
     let result = reg.close_document(&id)?;
+    poll_and_emit(&app, &mut reg);
     if result.settings_flushed {
         let _ = app.emit("settings:saved", &result);
     } else if let Some(reason) = &result.warning {
@@ -100,11 +118,13 @@ pub fn render_page(
     scale: f64,
 ) -> CommandResult<RenderResult> {
     let mut reg = lock(&state)?;
-    match reg.render_page(
+    let result = reg.render_page(
         &pdfreader_core::types::DocumentId::new(document_id),
         PageNumber::new(page),
         scale,
-    ) {
+    );
+    poll_and_emit(&app, &mut reg);
+    match result {
         Ok(result) => {
             let _ = app.emit("document:rendered", &result);
             Ok(result)

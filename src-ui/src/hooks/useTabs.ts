@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import * as api from "../lib/tauri";
 import type {
   DocumentSessionSnapshot,
@@ -248,6 +249,44 @@ export function useTabs() {
     },
     [state.tabs, updateTab],
   );
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen("document:identity_changed", (event) => {
+      const payload = event.payload as {
+        old_document_id: string;
+        new_document_id: string;
+      };
+      setState((prev) => {
+        const tabs = prev.tabs.map((t) =>
+          t.id === payload.old_document_id
+            ? {
+                ...t,
+                id: payload.new_document_id,
+                snapshot: { ...t.snapshot, document_id: payload.new_document_id },
+              }
+            : t,
+        );
+        return {
+          tabs,
+          activeId:
+            prev.activeId === payload.old_document_id
+              ? payload.new_document_id
+              : prev.activeId,
+        };
+      });
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // Tauri event listening is only available inside the Tauri shell;
+        // tests run in jsdom and will hit this path.
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   return {
     state,

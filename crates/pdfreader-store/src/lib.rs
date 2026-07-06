@@ -15,4 +15,4 @@ pub use identity::{
 };
 pub use migrate::{migrate, MigrationError};
 pub use paths::StorePaths;
-pub use settings::{load, save};
+pub use settings::{load, migrate_document_id, save};
