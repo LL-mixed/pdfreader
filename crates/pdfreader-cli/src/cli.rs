@@ -1,8 +1,10 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
-use pdfreader_core::types::PageNumber;
+use pdfreader_core::types::{Color, DocumentId, FontScale, PageNumber, Theme, ZoomLevel};
 use pdfreader_pdf::Document;
-use std::path::PathBuf;
+use pdfreader_store::schema::{DocumentSettingsV1, ReadingSettings};
+use pdfreader_store::{self as store, StorePaths};
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(name = "pdfreader")]
@@ -80,11 +82,30 @@ pub enum SettingsAction {
 
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Some(Commands::Open { .. }) => bail!("not implemented in P0"),
-        Some(Commands::Inspect { .. }) => bail!("not implemented in P0"),
+        Some(Commands::Open {
+            file,
+            page,
+            fullscreen: _,
+        }) => open(file, page),
+        Some(Commands::Inspect {
+            file,
+            outline,
+            links,
+            page,
+        }) => inspect(file, outline, links, page),
         Some(Commands::Text { file, page }) => text(file, page),
-        Some(Commands::Copy { .. }) => bail!("not implemented in P0"),
-        Some(Commands::Settings { .. }) => bail!("not implemented in P0"),
+        Some(Commands::Copy { file, page, range }) => copy(file, page, range),
+        Some(Commands::Settings { action }) => match action {
+            SettingsAction::Get { file } => settings_get(file),
+            SettingsAction::Set {
+                file,
+                zoom,
+                theme,
+                background,
+                font,
+                ui_font_scale,
+            } => settings_set(file, zoom, theme, background, font, ui_font_scale),
+        },
         Some(Commands::Render {
             file,
             page,
@@ -110,6 +131,197 @@ fn text(file: PathBuf, page: Option<usize>) -> Result<()> {
         })?;
     println!("{}", extracted.trim());
     Ok(())
+}
+
+fn inspect(file: PathBuf, outline: bool, links: bool, page: Option<usize>) -> Result<()> {
+    let doc = Document::open(&file).map_err(|err| anyhow::anyhow!("{err}"))?;
+    if links {
+        let page = PageNumber::new(page.unwrap_or(1));
+        let links = doc
+            .links(page)
+            .map_err(|err| anyhow::anyhow!("{err}"))
+            .with_context(|| {
+                format!(
+                    "extract links from page {} of '{}'",
+                    page.get(),
+                    file.display()
+                )
+            })?;
+        println!("{}", serde_json::to_string_pretty(&links)?);
+        return Ok(());
+    }
+    // Default to outline when neither flag is given.
+    let _ = outline;
+    let outline_tree = doc
+        .outline()
+        .map_err(|err| anyhow::anyhow!("{err}"))
+        .with_context(|| format!("extract outline from '{}'", file.display()))?;
+    println!("{}", serde_json::to_string_pretty(&outline_tree)?);
+    Ok(())
+}
+
+fn copy(file: PathBuf, page: Option<usize>, range: Option<String>) -> Result<()> {
+    let page = PageNumber::new(page.unwrap_or(1));
+    let doc = Document::open(&file).map_err(|err| anyhow::anyhow!("{err}"))?;
+    let full = doc
+        .text_for_page(page)
+        .map_err(|err| anyhow::anyhow!("{err}"))
+        .with_context(|| {
+            format!(
+                "extract text from page {} of '{}'",
+                page.get(),
+                file.display()
+            )
+        })?;
+
+    let chars: Vec<char> = full.chars().collect();
+    let (start, end) = parse_range(&range, chars.len())?;
+    let text: String = chars[start..end].iter().collect();
+    let trimmed = text.trim();
+    println!("{trimmed}");
+
+    // Best-effort OS clipboard write; stdout above is the test/automation
+    // surface so headless environments stay deterministic.
+    if let Ok(cb) = pdfreader_platform::OsClipboard::new() {
+        let _ = pdfreader_platform::Clipboard::set_text(&cb, trimmed);
+    }
+    Ok(())
+}
+
+fn parse_range(range: &Option<String>, total: usize) -> Result<(usize, usize)> {
+    let clamp_end = |v: usize| v.min(total);
+    match range {
+        None => Ok((0, total)),
+        Some(spec) => {
+            let (s, e) = spec
+                .split_once(':')
+                .ok_or_else(|| anyhow::anyhow!("range must be START:END"))?;
+            let start: usize = s.parse().context("range START must be an integer")?;
+            let end: usize = e.parse().context("range END must be an integer")?;
+            if end < start {
+                bail!("range END must be >= START");
+            }
+            Ok((start, clamp_end(end)))
+        }
+    }
+}
+
+fn open(file: PathBuf, page: Option<usize>) -> Result<()> {
+    let current_page = PageNumber::new(page.unwrap_or(1));
+    let doc = Document::open(&file).map_err(|err| anyhow::anyhow!("{err}"))?;
+    let page_count = doc
+        .page_count()
+        .map_err(|err| anyhow::anyhow!("{err}"))
+        .context("count pages")?;
+    let geometry = doc
+        .page_geometry(current_page)
+        .map_err(|err| anyhow::anyhow!("{err}"))
+        .with_context(|| format!("read geometry of page {}", current_page.get()))?;
+    let document_id = transient_id_for_file(&file)?;
+
+    let snapshot = serde_json::json!({
+        "document_id": document_id.to_string(),
+        "path": file,
+        "page_count": page_count,
+        "current_page": current_page.get(),
+        "geometry": geometry,
+    });
+    println!("{}", serde_json::to_string_pretty(&snapshot)?);
+    Ok(())
+}
+
+fn settings_get(file: PathBuf) -> Result<()> {
+    let paths = StorePaths::new(StorePaths::default_root());
+    let id = transient_id_for_file(&file)?;
+    match store::load(&paths, &id) {
+        Ok(settings) => {
+            println!("{}", serde_json::to_string_pretty(&settings)?);
+            Ok(())
+        }
+        Err(_) => {
+            println!("no settings for {}", file.display());
+            Ok(())
+        }
+    }
+}
+
+fn settings_set(
+    file: PathBuf,
+    zoom: Option<f64>,
+    theme: Option<String>,
+    background: Option<String>,
+    font: Option<String>,
+    ui_font_scale: Option<f64>,
+) -> Result<()> {
+    if zoom.is_none()
+        && theme.is_none()
+        && background.is_none()
+        && font.is_none()
+        && ui_font_scale.is_none()
+    {
+        bail!(
+            "settings set needs at least one of --zoom/--theme/--background/--font/--ui-font-scale"
+        );
+    }
+    let paths = StorePaths::new(StorePaths::default_root());
+    paths.ensure_dirs().ok();
+    let id = transient_id_for_file(&file)?;
+    let mut settings = load_or_default(&paths, &id, &file);
+
+    if let Some(z) = zoom {
+        settings.reading.zoom = ZoomLevel::new(z);
+    }
+    if let Some(t) = theme {
+        settings.reading.theme = parse_theme(&t)?;
+    }
+    if let Some(bg) = background {
+        settings.reading.background = Color::new(bg);
+    }
+    if let Some(f) = font {
+        settings.reading.font_family = Some(f);
+    }
+    if let Some(scale) = ui_font_scale {
+        settings.reading.ui_font_scale = FontScale::new(scale);
+    }
+    settings.updated_at = chrono::Utc::now();
+
+    store::save(&paths, &settings).map_err(|err| anyhow::anyhow!("{err}"))?;
+    println!("{}", serde_json::to_string_pretty(&settings)?);
+    Ok(())
+}
+
+fn load_or_default(paths: &StorePaths, id: &DocumentId, file: &Path) -> DocumentSettingsV1 {
+    if let Ok(settings) = store::load(paths, id) {
+        return settings;
+    }
+    DocumentSettingsV1 {
+        schema_version: DocumentSettingsV1::SCHEMA_VERSION,
+        document_id: id.clone(),
+        path_hint: Some(file.to_path_buf()),
+        reading: ReadingSettings {
+            page: PageNumber::new(1),
+            zoom: ZoomLevel::new(1.0),
+            theme: Theme::System,
+            background: Color::new("#FFFFFF".to_string()),
+            font_family: None,
+            ui_font_scale: FontScale::new(1.0),
+        },
+        updated_at: chrono::Utc::now(),
+    }
+}
+
+fn parse_theme(value: &str) -> Result<Theme> {
+    match value.to_ascii_lowercase().as_str() {
+        "light" => Ok(Theme::Light),
+        "dark" => Ok(Theme::Dark),
+        "system" => Ok(Theme::System),
+        other => bail!("invalid theme '{other}' (expected light|dark|system)"),
+    }
+}
+
+fn transient_id_for_file(file: &Path) -> Result<DocumentId> {
+    store::transient_id_for_path(file)
+        .map_err(|err| anyhow::anyhow!("identify '{}': {err}", file.display()))
 }
 
 fn render(

@@ -20,12 +20,25 @@ fn help_lists_subcommands() {
 }
 
 #[test]
-fn open_subcommand_is_unimplemented() {
+fn open_outputs_session_snapshot() {
+    if std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_err() {
+        eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("sample.pdf");
+    pdfreader_testkit::single_page_text(&pdf_path, "Hello PDF").unwrap();
+
     let mut cmd = Command::cargo_bin("pdfreader").unwrap();
-    cmd.args(["open", "fixture.pdf", "--page", "1"]);
-    let output = cmd.assert().failure();
-    let stderr = String::from_utf8(output.get_output().stderr.clone()).unwrap();
-    assert!(stderr.contains("not implemented in P0"));
+    cmd.env(
+        "PDFIUM_DYNAMIC_LIB_PATH",
+        std::env::var("PDFIUM_DYNAMIC_LIB_PATH").unwrap(),
+    )
+    .args(["open", pdf_path.to_str().unwrap()]);
+    let output = cmd.assert().success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("\"page_count\": 1"), "stdout={stdout}");
+    assert!(stdout.contains("sha256:"), "stdout={stdout}");
 }
 
 #[test]
@@ -88,4 +101,154 @@ fn render_missing_file_fails() {
     let output = cmd.assert().failure();
     let stderr = String::from_utf8(output.get_output().stderr.clone()).unwrap();
     assert!(stderr.contains("/nonexistent"));
+}
+
+fn pdfium_env() -> Option<(&'static str, String)> {
+    std::env::var("PDFIUM_DYNAMIC_LIB_PATH")
+        .ok()
+        .map(|v| ("PDFIUM_DYNAMIC_LIB_PATH", v))
+}
+
+#[test]
+fn inspect_outline_outputs_json_tree() {
+    let Some((k, v)) = pdfium_env() else {
+        eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("outline.pdf");
+    pdfreader_testkit::outline_pdf(
+        &pdf_path,
+        3,
+        &[
+            pdfreader_testkit::OutlineSpec {
+                title: "Alpha",
+                page: 1,
+            },
+            pdfreader_testkit::OutlineSpec {
+                title: "Omega",
+                page: 3,
+            },
+        ],
+    )
+    .unwrap();
+
+    let mut cmd = Command::cargo_bin("pdfreader").unwrap();
+    cmd.env(k, v.clone())
+        .args(["inspect", pdf_path.to_str().unwrap(), "--outline"]);
+    let output = cmd.assert().success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("Alpha"), "stdout={stdout}");
+    assert!(stdout.contains("Omega"), "stdout={stdout}");
+    assert!(stdout.contains("\"page\": 3"), "stdout={stdout}");
+}
+
+#[test]
+fn inspect_links_outputs_json() {
+    let Some((k, v)) = pdfium_env() else {
+        eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("links.pdf");
+    pdfreader_testkit::internal_link_pdf(&pdf_path).unwrap();
+
+    let mut cmd = Command::cargo_bin("pdfreader").unwrap();
+    cmd.env(k, v.clone()).args([
+        "inspect",
+        pdf_path.to_str().unwrap(),
+        "--links",
+        "--page",
+        "1",
+    ]);
+    let output = cmd.assert().success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("https://example.com"), "stdout={stdout}");
+    assert!(stdout.contains("\"GoTo\""), "stdout={stdout}");
+    assert!(stdout.contains("\"page\": 2"), "stdout={stdout}");
+}
+
+#[test]
+fn copy_emits_range_text() {
+    let Some((k, v)) = pdfium_env() else {
+        eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("sample.pdf");
+    pdfreader_testkit::single_page_text(&pdf_path, "Hello PDF reader").unwrap();
+
+    let mut cmd = Command::cargo_bin("pdfreader").unwrap();
+    cmd.env(k, v.clone()).args([
+        "copy",
+        pdf_path.to_str().unwrap(),
+        "--page",
+        "1",
+        "--range",
+        "0:5",
+    ]);
+    let output = cmd.assert().success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert_eq!(stdout.trim(), "Hello");
+}
+
+#[test]
+fn settings_set_then_get_roundtrips() {
+    let Some((k, v)) = pdfium_env() else {
+        eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("sample.pdf");
+    pdfreader_testkit::single_page_text(&pdf_path, "Settings").unwrap();
+    let home = dir.path().join("home");
+
+    let mut set_cmd = Command::cargo_bin("pdfreader").unwrap();
+    set_cmd
+        .env(k, v.clone())
+        .env("PDFREADER_HOME", home.to_str().unwrap())
+        .args([
+            "settings",
+            "set",
+            pdf_path.to_str().unwrap(),
+            "--zoom",
+            "2.0",
+            "--theme",
+            "dark",
+        ]);
+    let set_out = set_cmd.assert().success();
+    let set_stdout = String::from_utf8(set_out.get_output().stdout.clone()).unwrap();
+    assert!(
+        set_stdout.contains("\"zoom\": 2.0"),
+        "set stdout={set_stdout}"
+    );
+
+    let mut get_cmd = Command::cargo_bin("pdfreader").unwrap();
+    get_cmd
+        .env(k, v.clone())
+        .env("PDFREADER_HOME", home.to_str().unwrap())
+        .args(["settings", "get", pdf_path.to_str().unwrap()]);
+    let get_out = get_cmd.assert().success();
+    let get_stdout = String::from_utf8(get_out.get_output().stdout.clone()).unwrap();
+    assert!(
+        get_stdout.contains("\"zoom\": 2.0"),
+        "get stdout={get_stdout}"
+    );
+    assert!(
+        get_stdout.contains("\"theme\": \"dark\""),
+        "get stdout={get_stdout}"
+    );
+}
+
+#[test]
+fn settings_set_requires_at_least_one_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("sample.pdf");
+    pdfreader_testkit::single_page_text(&pdf_path, "X").unwrap();
+
+    let mut cmd = Command::cargo_bin("pdfreader").unwrap();
+    cmd.args(["settings", "set", pdf_path.to_str().unwrap()]);
+    let output = cmd.assert().failure();
+    let stderr = String::from_utf8(output.get_output().stderr.clone()).unwrap();
+    assert!(stderr.contains("at least one"), "stderr={stderr}");
 }

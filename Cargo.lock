@@ -2783,10 +2783,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
+ "chrono",
  "clap",
  "pdfreader-core",
  "pdfreader-pdf",
+ "pdfreader-platform",
+ "pdfreader-store",
  "pdfreader-testkit",
+ "serde_json",
  "tempfile",
 ]
 
