@@ -4,6 +4,8 @@ import { PageView } from "./components/PageView";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
+import { FullscreenControls } from "./components/FullscreenControls";
+import { useFullscreen } from "./hooks/useFullscreen";
 import { useTabs } from "./hooks/useTabs";
 
 function App() {
@@ -29,6 +31,7 @@ function App() {
 
   const id = activeTab?.id;
   const snapshot = activeTab?.snapshot;
+  const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen } = useFullscreen();
 
   const handleSelect = (
     anchor: { x: number; y: number },
@@ -48,42 +51,53 @@ function App() {
 
   return (
     <div
-      className="app"
+      className={`app ${fullscreen ? "fullscreen" : ""}`}
       style={{ fontFamily: activeTab?.fontFamily ?? undefined }}
     >
-      <header className="top-bar">
-        <input
-          type="text"
-          aria-label="pdf path"
-          placeholder="/path/to/file.pdf"
-          value={path}
-          onChange={(e) => setPath(e.target.value)}
+      {!fullscreen && (
+        <header className="top-bar">
+          <input
+            type="text"
+            aria-label="pdf path"
+            placeholder="/path/to/file.pdf"
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+          />
+          <button
+            type="button"
+            onClick={() => void open(path)}
+            disabled={!path || activeTab?.loading}
+          >
+            Open
+          </button>
+          <button
+            type="button"
+            onClick={() => void toggleFullscreen()}
+            disabled={!snapshot}
+          >
+            Fullscreen
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSettings((s) => !s)}
+            disabled={!snapshot}
+            aria-pressed={showSettings}
+          >
+            Settings
+          </button>
+        </header>
+      )}
+
+      {!fullscreen && (
+        <TabBar
+          tabs={state.tabs}
+          activeId={state.activeId}
+          onSwitch={switchTab}
+          onClose={closeTab}
         />
-        <button
-          type="button"
-          onClick={() => void open(path)}
-          disabled={!path || activeTab?.loading}
-        >
-          Open
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowSettings((s) => !s)}
-          disabled={!snapshot}
-          aria-pressed={showSettings}
-        >
-          Settings
-        </button>
-      </header>
+      )}
 
-      <TabBar
-        tabs={state.tabs}
-        activeId={state.activeId}
-        onSwitch={switchTab}
-        onClose={closeTab}
-      />
-
-      {activeTab && (
+      {activeTab && !fullscreen && (
         <Toolbar
           page={snapshot?.current_page ?? 0}
           pageCount={snapshot?.page_count ?? 0}
@@ -95,26 +109,38 @@ function App() {
         />
       )}
 
+      {fullscreen && (
+        <FullscreenControls
+          onExit={exitFullscreen}
+          onZoomIn={() => id && void setZoom(id, (activeTab?.zoom ?? 1) + 0.25)}
+          onZoomOut={() => id && void setZoom(id, (activeTab?.zoom ?? 1) - 0.25)}
+          onBack={() => id && void back(id)}
+          canGoBack={snapshot?.can_go_back ?? false}
+        />
+      )}
+
       <div className="main">
-        <aside className="sidebar">
-          {showSettings && id ? (
-            <SettingsPanel
-              theme={activeTab.theme}
-              background={activeTab.background}
-              fontFamily={activeTab.fontFamily}
-              uiFontScale={activeTab.uiFontScale}
-              onThemeChange={(theme) => setTheme(id, theme)}
-              onBackgroundChange={(bg) => setBackground(id, bg)}
-              onFontFamilyChange={(font) => setFontFamily(id, font)}
-              onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}
-            />
-          ) : (
-            <OutlineTree
-              nodes={activeTab?.outline ?? []}
-              onNavigate={(page) => id && void goTo(id, page)}
-            />
-          )}
-        </aside>
+        {!fullscreen && (
+          <aside className="sidebar">
+            {showSettings && id ? (
+              <SettingsPanel
+                theme={activeTab.theme}
+                background={activeTab.background}
+                fontFamily={activeTab.fontFamily}
+                uiFontScale={activeTab.uiFontScale}
+                onThemeChange={(theme) => setTheme(id, theme)}
+                onBackgroundChange={(bg) => setBackground(id, bg)}
+                onFontFamilyChange={(font) => setFontFamily(id, font)}
+                onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}
+              />
+            ) : (
+              <OutlineTree
+                nodes={activeTab?.outline ?? []}
+                onNavigate={(page) => id && void goTo(id, page)}
+              />
+            )}
+          </aside>
+        )}
         <main
           className="reader"
           style={{ background: activeTab?.background }}
