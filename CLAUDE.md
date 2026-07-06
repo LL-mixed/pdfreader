@@ -169,7 +169,7 @@ P0 启动时本机环境（design.md 第 651 行要求"P0 只生成并登记骨�
 | 阶段 | 状态 | 关键产物 |
 | --- | --- | --- |
 | P0 工程骨架 | 已完成 | CLAUDE.md、workspace、UI 骨架、Tauri 壳、CLI/xtask 骨架 |
-| P1 打开与渲染 | 进行中 | `xtask/pdfium-lock.json`、PDFium 主机二进制获取、`pdfreader render` CLI、Android spike |
-| P2 目录、跳转、缩放 | 未开始 | outline、link、navigation stack |
-| P3 文本、复制、主题、持久化 | 未开始 | text layer、clipboard、settings 文件 |
-| P4 多 Tab、全屏、Android | 未开始 | tab 会话、全屏模式、APK 构建 |
+| P1 打开与渲染 | 桌面完成 / Android 延后 | `xtask/pdfium-lock.json`、PDFium 主机二进制获取、`pdfreader render` CLI、outline/links/text-layer 能力验证；Android spike 待 NDK/JRE |
+| P2 目录、跳转、缩放 | 后端完成 | outline、link、`NavigationStack`、`DocumentSession`、`inspect` CLI、UI 目录树与导航 |
+| P3 文本、复制、主题、持久化 | 后端完成 | `text_runs`、`viewport_to_pdf` 矩阵、`SelectionMachine`、arboard 剪贴板、`store`（原子读写/迁移/config/identity）、`text/copy/settings` CLI |
+| P4 多 Tab、全屏、Android | 后端完成 / UI+Android 待补 | `SessionRegistry` 多会话隔离、Tauri 11 command 接线、`xtask build(macOS)`；UI Tab/全屏、Android 构建延后 |
