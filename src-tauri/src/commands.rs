@@ -1,0 +1,169 @@
+//! Thin Tauri command wrappers over [`crate::session::SessionRegistry`].
+//!
+//! Each command locks the shared registry, delegates to a pure handler, and
+//! emits the relevant IPC event (`design.md:156-165`). All domain logic lives
+//! in the registry so it stays unit-testable without a Tauri runtime.
+
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Emitter, State};
+
+use pdfreader_core::types::{Location, PageNumber};
+
+use crate::session::{
+    CloseDocumentResult, CommandResult, DocumentSessionSnapshot, RenderResult, SessionRegistry,
+};
+
+/// Shared state type managed by Tauri.
+pub type Registry = Mutex<SessionRegistry>;
+
+fn lock<'a>(
+    state: &'a State<'a, Registry>,
+) -> CommandResult<std::sync::MutexGuard<'a, SessionRegistry>> {
+    state
+        .lock()
+        .map_err(|_| "session registry lock poisoned".to_string())
+}
+
+#[tauri::command]
+pub fn open_document(
+    state: State<'_, Registry>,
+    path: String,
+    page: Option<usize>,
+) -> CommandResult<DocumentSessionSnapshot> {
+    let mut reg = lock(&state)?;
+    reg.open(std::path::Path::new(&path), page)
+}
+
+#[tauri::command]
+pub fn close_document(
+    app: AppHandle,
+    state: State<'_, Registry>,
+    document_id: String,
+) -> CommandResult<CloseDocumentResult> {
+    let mut reg = lock(&state)?;
+    let id = pdfreader_core::types::DocumentId::new(document_id);
+    let result = reg.close_document(&id)?;
+    if result.settings_flushed {
+        let _ = app.emit("settings:saved", &result);
+    } else if let Some(reason) = &result.warning {
+        let _ = app.emit(
+            "settings:save_failed",
+            serde_json::json!({ "reason": reason }),
+        );
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn get_outline(
+    state: State<'_, Registry>,
+    document_id: String,
+) -> CommandResult<Vec<pdfreader_pdf::OutlineNode>> {
+    let reg = lock(&state)?;
+    reg.outline(&pdfreader_core::types::DocumentId::new(document_id))
+}
+
+#[tauri::command]
+pub fn get_links(
+    state: State<'_, Registry>,
+    document_id: String,
+    page: usize,
+) -> CommandResult<Vec<pdfreader_pdf::LinkAnnotation>> {
+    let reg = lock(&state)?;
+    reg.links(
+        &pdfreader_core::types::DocumentId::new(document_id),
+        PageNumber::new(page),
+    )
+}
+
+#[tauri::command]
+pub fn get_page_geometry(
+    state: State<'_, Registry>,
+    document_id: String,
+    page: usize,
+) -> CommandResult<pdfreader_pdf::PageGeometry> {
+    let reg = lock(&state)?;
+    reg.page_geometry(
+        &pdfreader_core::types::DocumentId::new(document_id),
+        PageNumber::new(page),
+    )
+}
+
+#[tauri::command]
+pub fn render_page(
+    app: AppHandle,
+    state: State<'_, Registry>,
+    document_id: String,
+    page: usize,
+    scale: f64,
+) -> CommandResult<RenderResult> {
+    let mut reg = lock(&state)?;
+    match reg.render_page(
+        &pdfreader_core::types::DocumentId::new(document_id),
+        PageNumber::new(page),
+        scale,
+    ) {
+        Ok(result) => {
+            let _ = app.emit("document:rendered", &result);
+            Ok(result)
+        }
+        Err(reason) => {
+            let _ = app.emit(
+                "document:render_failed",
+                serde_json::json!({ "page": page, "reason": reason }),
+            );
+            Err(reason)
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_text_layer(
+    state: State<'_, Registry>,
+    document_id: String,
+    page: usize,
+) -> CommandResult<Vec<pdfreader_pdf::TextRun>> {
+    let reg = lock(&state)?;
+    reg.text_layer(
+        &pdfreader_core::types::DocumentId::new(document_id),
+        PageNumber::new(page),
+    )
+}
+
+#[tauri::command]
+pub fn navigate_to(
+    app: AppHandle,
+    state: State<'_, Registry>,
+    document_id: String,
+    location: Location,
+) -> CommandResult<DocumentSessionSnapshot> {
+    let mut reg = lock(&state)?;
+    let snap = reg.navigate_to(
+        &pdfreader_core::types::DocumentId::new(document_id),
+        location,
+    )?;
+    let _ = app.emit("document:navigation_changed", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn navigation_back(
+    app: AppHandle,
+    state: State<'_, Registry>,
+    document_id: String,
+) -> CommandResult<DocumentSessionSnapshot> {
+    let mut reg = lock(&state)?;
+    let snap = reg.navigation_back(&pdfreader_core::types::DocumentId::new(document_id))?;
+    let _ = app.emit("document:navigation_changed", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub fn settings_get(
+    state: State<'_, Registry>,
+    document_id: String,
+) -> CommandResult<pdfreader_store::schema::DocumentSettingsV1> {
+    let reg = lock(&state)?;
+    reg.settings_get(&pdfreader_core::types::DocumentId::new(document_id))
+}
