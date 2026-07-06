@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "pdfreader",
+  "version": "0.1.0",
+  "identifier": "com.pdfreader.app",
+  "build": {
+    "beforeDevCommand": "cd ../src-ui \u0026\u0026 COREPACK_INTEGRITY_KEYS=0 pnpm run dev",
+    "beforeBuildCommand": "cd ../src-ui \u0026\u0026 COREPACK_INTEGRITY_KEYS=0 pnpm run build",
+    "frontendDist": "../src-ui/dist",
+    "devUrl": "http://localhost:5173"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "pdfreader",
+        "width": 1200,
+        "height": 800,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png"
+    ]
+  }
+}

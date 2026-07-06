@@ -2,3 +2,21 @@ req.md
 
 # rust
 /target
+
+# adesigner tool state
+.adesigner/
+
+# ui
+/src-ui/node_modules
+/src-ui/dist
+*.tsbuildinfo
+
+# stray logs
+*.log
+
+# build outputs (keep .gitkeep)
+/outputs/*
+!/outputs/.gitkeep
+
+# flow tool state
+/aflow/

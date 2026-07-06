@@ -1,0 +1,16 @@
+{
+  "name": "pdfreader-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "PDF Reader monorepo metadata only; actual frontend code lives in src-ui/",
+  "packageManager": "pnpm@11.10.0",
+  "scripts": {
+    "dev": "pnpm --dir src-ui run dev",
+    "build": "pnpm --dir src-ui run build",
+    "preview": "pnpm --dir src-ui run preview",
+    "lint": "pnpm --dir src-ui run lint",
+    "typecheck": "pnpm --dir src-ui run typecheck",
+    "test": "pnpm --dir src-ui run test",
+    "tauri:dev": "pnpm --dir src-ui run tauri:dev"
+  }
+}
