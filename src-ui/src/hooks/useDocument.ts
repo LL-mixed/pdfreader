@@ -7,6 +7,10 @@ export interface DocumentState {
   outline: OutlineNode[];
   render: RenderResult | null;
   zoom: number;
+  theme: Theme;
+  background: string;
+  fontFamily: string | null;
+  uiFontScale: number;
   loading: boolean;
   error: string | null;
 }
@@ -16,11 +20,16 @@ const idle: DocumentState = {
   outline: [],
   render: null,
   zoom: 1,
+  theme: "system",
+  background: "#FFFFFF",
+  fontFamily: null,
+  uiFontScale: 1,
   loading: false,
   error: null,
 };
 
 const clampZoom = (z: number) => Math.max(0.25, Math.min(5, z));
+const clampFontScale = (s: number) => Math.max(0.85, Math.min(1.3, s));
 
 /**
  * Drives the read loop for one document: open → fetch outline → render the
@@ -45,7 +54,7 @@ export function useDocument() {
       try {
         const snapshot = await api.openDocument(path, page);
         snapshotRef.current = snapshot;
-        const initialZoom = clampZoom(snapshot.geometry.width_pt > 0 ? 1 : 1);
+        const initialZoom = clampZoom(snapshot.zoom);
         zoomRef.current = initialZoom;
         const outline = await api
           .getOutline(snapshot.document_id)
@@ -55,7 +64,18 @@ export function useDocument() {
           snapshot.current_page,
           initialZoom,
         );
-        setState({ snapshot, outline, render, zoom: initialZoom, loading: false, error: null });
+        setState({
+          snapshot,
+          outline,
+          render,
+          zoom: initialZoom,
+          theme: snapshot.theme,
+          background: snapshot.background,
+          fontFamily: snapshot.font_family,
+          uiFontScale: snapshot.ui_font_scale,
+          loading: false,
+          error: null,
+        });
         return snapshot;
       } catch (err) {
         setState({ ...idle, loading: false, error: String(err) });
@@ -65,23 +85,70 @@ export function useDocument() {
     [],
   );
 
-  const setZoom = useCallback(async (zoom: number) => {
-    const current = snapshotRef.current;
-    if (!current) return;
-    const next = clampZoom(zoom);
-    zoomRef.current = next;
-    setState((prev) => ({ ...prev, zoom: next, loading: true }));
-    try {
-      await renderPage(current, next);
-      setState((prev) => ({ ...prev, loading: false }));
+  const persistPatch = useCallback(
+    (patch: Partial<DocumentState> & { zoom?: number }) => {
+      const current = snapshotRef.current;
+      if (!current) return;
+      setState((prev) => ({ ...prev, ...patch }));
       if (debounceRef.current) clearTimeout(debounceRef.current);
       debounceRef.current = setTimeout(() => {
-        void api.settingsSet(current.document_id, { zoom: next });
+        void api.settingsSet(current.document_id, {
+          zoom: patch.zoom ?? zoomRef.current,
+          theme: patch.theme,
+          background: patch.background,
+          font_family: patch.fontFamily,
+          ui_font_scale: patch.uiFontScale,
+        });
       }, 500);
-    } catch (err) {
-      setState((prev) => ({ ...prev, loading: false, error: String(err) }));
-    }
-  }, [renderPage]);
+    },
+    [],
+  );
+
+  const setZoom = useCallback(
+    async (zoom: number) => {
+      const current = snapshotRef.current;
+      if (!current) return;
+      const next = clampZoom(zoom);
+      zoomRef.current = next;
+      setState((prev) => ({ ...prev, zoom: next, loading: true }));
+      try {
+        await renderPage(current, next);
+        setState((prev) => ({ ...prev, loading: false }));
+        persistPatch({ zoom: next });
+      } catch (err) {
+        setState((prev) => ({ ...prev, loading: false, error: String(err) }));
+      }
+    },
+    [renderPage, persistPatch],
+  );
+
+  const setTheme = useCallback(
+    (theme: Theme) => {
+      persistPatch({ theme });
+    },
+    [persistPatch],
+  );
+
+  const setBackground = useCallback(
+    (background: string) => {
+      persistPatch({ background });
+    },
+    [persistPatch],
+  );
+
+  const setFontFamily = useCallback(
+    (fontFamily: string | null) => {
+      persistPatch({ fontFamily });
+    },
+    [persistPatch],
+  );
+
+  const setUiFontScale = useCallback(
+    (scale: number) => {
+      persistPatch({ uiFontScale: clampFontScale(scale) });
+    },
+    [persistPatch],
+  );
 
   const goTo = useCallback(
     async (page: number) => {
@@ -122,5 +189,5 @@ export function useDocument() {
     };
   }, [state.snapshot?.document_id]);
 
-  return { state, open, goTo, back, setZoom };
+  return { state, open, goTo, back, setZoom, setTheme, setBackground, setFontFamily, setUiFontScale };
 }

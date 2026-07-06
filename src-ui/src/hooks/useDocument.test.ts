@@ -17,6 +17,11 @@ const snapshot: DocumentSessionSnapshot = {
   current_page: 1,
   geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
   can_go_back: false,
+  zoom: 1,
+  theme: "light",
+  background: "#FFFFFF",
+  font_family: null,
+  ui_font_scale: 1,
 };
 
 const outline: OutlineNode[] = [{ title: "Intro", page: 1, children: [] }];

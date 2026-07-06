@@ -54,6 +54,11 @@ export interface DocumentSessionSnapshot {
   current_page: number;
   geometry: PageGeometry;
   can_go_back: boolean;
+  zoom: number;
+  theme: Theme;
+  background: string;
+  font_family: string | null;
+  ui_font_scale: number;
 }
 
 export interface CloseDocumentResult {

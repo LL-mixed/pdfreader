@@ -1,17 +1,29 @@
 import { useState } from "react";
 import { OutlineTree } from "./components/OutlineTree";
 import { PageView } from "./components/PageView";
+import { SettingsPanel } from "./components/SettingsPanel";
 import { Toolbar } from "./components/Toolbar";
 import { useDocument } from "./hooks/useDocument";
 
 function App() {
-  const { state, open, goTo, back, setZoom } = useDocument();
+  const {
+    state,
+    open,
+    goTo,
+    back,
+    setZoom,
+    setTheme,
+    setBackground,
+    setFontFamily,
+    setUiFontScale,
+  } = useDocument();
   const [path, setPath] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
 
   const snapshot = state.snapshot;
 
   return (
-    <div className="app">
+    <div className="app" style={{ fontFamily: state.fontFamily ?? undefined }}>
       <header className="top-bar">
         <input
           type="text"
@@ -22,6 +34,14 @@ function App() {
         />
         <button type="button" onClick={() => void open(path)} disabled={!path || state.loading}>
           Open
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowSettings((s) => !s)}
+          disabled={!snapshot}
+          aria-pressed={showSettings}
+        >
+          Settings
         </button>
       </header>
       <Toolbar
@@ -35,9 +55,26 @@ function App() {
       />
       <div className="main">
         <aside className="sidebar">
-          <OutlineTree nodes={state.outline} onNavigate={(page) => void goTo(page)} />
+          {showSettings ? (
+            <SettingsPanel
+              theme={state.theme}
+              background={state.background}
+              fontFamily={state.fontFamily}
+              uiFontScale={state.uiFontScale}
+              onThemeChange={setTheme}
+              onBackgroundChange={setBackground}
+              onFontFamilyChange={setFontFamily}
+              onUiFontScaleChange={setUiFontScale}
+            />
+          ) : (
+            <OutlineTree nodes={state.outline} onNavigate={(page) => void goTo(page)} />
+          )}
         </aside>
-        <main className="reader">
+        <main
+          className="reader"
+          style={{ background: state.background }}
+          data-theme={state.theme}
+        >
           <PageView render={state.render} loading={state.loading} error={state.error} />
         </main>
       </div>

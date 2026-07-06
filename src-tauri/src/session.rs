@@ -47,6 +47,11 @@ pub struct DocumentSessionSnapshot {
     pub current_page: usize,
     pub geometry: PageGeometry,
     pub can_go_back: bool,
+    pub zoom: f64,
+    pub theme: Theme,
+    pub background: String,
+    pub font_family: Option<String>,
+    pub ui_font_scale: f64,
 }
 
 /// Result of [`SessionRegistry::close_document`] (`design.md:490-499`).
@@ -210,6 +215,11 @@ impl SessionRegistry {
             current_page: current_page.get(),
             geometry,
             can_go_back: open.session.navigation.can_back(),
+            zoom: open.session.zoom.get(),
+            theme: open.session.theme,
+            background: open.session.background.as_str().to_string(),
+            font_family: open.session.font_family.clone(),
+            ui_font_scale: open.session.ui_font_scale.get(),
         })
     }
 
