@@ -6,6 +6,7 @@ export interface DocumentState {
   snapshot: DocumentSessionSnapshot | null;
   outline: OutlineNode[];
   render: RenderResult | null;
+  zoom: number;
   loading: boolean;
   error: string | null;
 }
@@ -14,9 +15,12 @@ const idle: DocumentState = {
   snapshot: null,
   outline: [],
   render: null,
+  zoom: 1,
   loading: false,
   error: null,
 };
+
+const clampZoom = (z: number) => Math.max(0.25, Math.min(5, z));
 
 /**
  * Drives the read loop for one document: open → fetch outline → render the
@@ -27,8 +31,11 @@ export function useDocument() {
   // Ref mirror of the current snapshot so stable callbacks avoid stale
   // closures while still seeing the latest document id.
   const snapshotRef = useRef<DocumentSessionSnapshot | null>(null);
-  const renderPage = useCallback(async (snap: DocumentSessionSnapshot) => {
-    const render = await api.renderPage(snap.document_id, snap.current_page, 1);
+  const zoomRef = useRef<number>(1);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const renderPage = useCallback(async (snap: DocumentSessionSnapshot, scale: number) => {
+    const render = await api.renderPage(snap.document_id, snap.current_page, scale);
     setState((prev) => ({ ...prev, render }));
   }, []);
 
@@ -38,11 +45,17 @@ export function useDocument() {
       try {
         const snapshot = await api.openDocument(path, page);
         snapshotRef.current = snapshot;
+        const initialZoom = clampZoom(snapshot.geometry.width_pt > 0 ? 1 : 1);
+        zoomRef.current = initialZoom;
         const outline = await api
           .getOutline(snapshot.document_id)
           .catch(() => [] as OutlineNode[]);
-        const render = await api.renderPage(snapshot.document_id, snapshot.current_page, 1);
-        setState({ snapshot, outline, render, loading: false, error: null });
+        const render = await api.renderPage(
+          snapshot.document_id,
+          snapshot.current_page,
+          initialZoom,
+        );
+        setState({ snapshot, outline, render, zoom: initialZoom, loading: false, error: null });
         return snapshot;
       } catch (err) {
         setState({ ...idle, loading: false, error: String(err) });
@@ -52,19 +65,40 @@ export function useDocument() {
     [],
   );
 
-  const goTo = useCallback(async (page: number) => {
+  const setZoom = useCallback(async (zoom: number) => {
     const current = snapshotRef.current;
     if (!current) return;
-    setState((prev) => ({ ...prev, loading: true }));
+    const next = clampZoom(zoom);
+    zoomRef.current = next;
+    setState((prev) => ({ ...prev, zoom: next, loading: true }));
     try {
-      const snapshot = await api.navigateTo(current.document_id, { page, x: 0, y: 0 });
-      snapshotRef.current = snapshot;
-      await renderPage(snapshot);
-      setState((prev) => ({ ...prev, snapshot, loading: false }));
+      await renderPage(current, next);
+      setState((prev) => ({ ...prev, loading: false }));
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(() => {
+        void api.settingsSet(current.document_id, { zoom: next });
+      }, 500);
     } catch (err) {
       setState((prev) => ({ ...prev, loading: false, error: String(err) }));
     }
   }, [renderPage]);
+
+  const goTo = useCallback(
+    async (page: number) => {
+      const current = snapshotRef.current;
+      if (!current) return;
+      setState((prev) => ({ ...prev, loading: true }));
+      try {
+        const snapshot = await api.navigateTo(current.document_id, { page, x: 0, y: 0 });
+        snapshotRef.current = snapshot;
+        await renderPage(snapshot, zoomRef.current);
+        setState((prev) => ({ ...prev, snapshot, loading: false }));
+      } catch (err) {
+        setState((prev) => ({ ...prev, loading: false, error: String(err) }));
+      }
+    },
+    [renderPage],
+  );
 
   const back = useCallback(async () => {
     const current = snapshotRef.current;
@@ -72,7 +106,7 @@ export function useDocument() {
     try {
       const snapshot = await api.navigationBack(current.document_id);
       snapshotRef.current = snapshot;
-      await renderPage(snapshot);
+      await renderPage(snapshot, zoomRef.current);
       setState((prev) => ({ ...prev, snapshot }));
     } catch (err) {
       setState((prev) => ({ ...prev, error: String(err) }));
@@ -88,5 +122,5 @@ export function useDocument() {
     };
   }, [state.snapshot?.document_id]);
 
-  return { state, open, goTo, back };
+  return { state, open, goTo, back, setZoom };
 }

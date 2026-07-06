@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use pdfreader_core::session::DocumentSession;
-use pdfreader_core::types::{DocumentId, Location, PageNumber};
+use pdfreader_core::types::{Color, DocumentId, FontScale, Location, PageNumber, Theme, ZoomLevel};
 use pdfreader_pdf::document::RenderedPage;
 use pdfreader_pdf::geometry::PageGeometry;
 use pdfreader_pdf::links::LinkAnnotation;
@@ -54,6 +54,17 @@ pub struct DocumentSessionSnapshot {
 pub struct CloseDocumentResult {
     pub settings_flushed: bool,
     pub warning: Option<String>,
+}
+
+/// A partial update to reading settings sent from the UI.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SettingsPatch {
+    pub page: Option<usize>,
+    pub zoom: Option<f64>,
+    pub theme: Option<Theme>,
+    pub background: Option<Color>,
+    pub font_family: Option<Option<String>>,
+    pub ui_font_scale: Option<f64>,
 }
 
 /// A viewport point sent by the UI for hit-testing (`design.md:280`).
@@ -361,18 +372,31 @@ impl SessionRegistry {
     pub fn settings_set(
         &mut self,
         id: &DocumentId,
-        patch: ReadingSettings,
+        patch: SettingsPatch,
     ) -> CommandResult<DocumentSettingsV1> {
         let open = self
             .sessions
             .get_mut(id)
             .ok_or_else(|| format!("document not open: {id}"))?;
-        open.session.set_zoom(patch.zoom);
-        open.session.set_theme(patch.theme);
-        open.session.set_background(patch.background);
-        open.session.set_font_family(patch.font_family);
-        open.session.set_ui_font_scale(patch.ui_font_scale);
-        open.session.scroll_to(Location::new(patch.page, 0.0, 0.0));
+        if let Some(z) = patch.zoom {
+            open.session.set_zoom(ZoomLevel::new(z));
+        }
+        if let Some(t) = patch.theme {
+            open.session.set_theme(t);
+        }
+        if let Some(bg) = patch.background {
+            open.session.set_background(bg);
+        }
+        if let Some(f) = patch.font_family {
+            open.session.set_font_family(f);
+        }
+        if let Some(s) = patch.ui_font_scale {
+            open.session.set_ui_font_scale(FontScale::new(s));
+        }
+        if let Some(p) = patch.page {
+            open.session
+                .scroll_to(Location::new(PageNumber::new(p), 0.0, 0.0));
+        }
         self.settings_get(id)
     }
 
@@ -464,7 +488,7 @@ fn viewport_rect_to_pdf(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdfreader_core::types::{Color, DocumentId, FontScale, PageNumber, Theme, ZoomLevel};
+    use pdfreader_core::types::{Color, DocumentId, PageNumber, Theme, ZoomLevel};
 
     fn pdfium_ready() -> bool {
         std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_ok()
@@ -623,13 +647,13 @@ mod tests {
         let updated = reg
             .settings_set(
                 &id,
-                ReadingSettings {
-                    page: PageNumber::new(1),
-                    zoom: ZoomLevel::new(2.0),
-                    theme: Theme::Dark,
-                    background: Color::new("#101010".to_string()),
-                    font_family: Some("Inter".to_string()),
-                    ui_font_scale: FontScale::new(1.1),
+                SettingsPatch {
+                    page: None,
+                    zoom: Some(2.0),
+                    theme: Some(Theme::Dark),
+                    background: Some(Color::new("#101010".to_string())),
+                    font_family: Some(Some("Inter".to_string())),
+                    ui_font_scale: Some(1.1),
                 },
             )
             .unwrap();

@@ -12,9 +12,8 @@ use pdfreader_core::types::{Location, PageNumber};
 
 use crate::session::{
     CloseDocumentResult, CommandResult, DocumentSessionSnapshot, RenderResult, SelectionResult,
-    SessionRegistry, ViewportPoint,
+    SessionRegistry, SettingsPatch, ViewportPoint,
 };
-use pdfreader_store::schema::ReadingSettings;
 
 /// Shared state type managed by Tauri.
 pub type Registry = Mutex<SessionRegistry>;
@@ -174,7 +173,7 @@ pub fn settings_get(
 pub fn settings_set(
     state: State<'_, Registry>,
     document_id: String,
-    patch: ReadingSettings,
+    patch: SettingsPatch,
 ) -> CommandResult<pdfreader_store::schema::DocumentSettingsV1> {
     let mut reg = lock(&state)?;
     reg.settings_set(&pdfreader_core::types::DocumentId::new(document_id), patch)

@@ -71,6 +71,44 @@ describe("useDocument", () => {
     expect(result.current.state.snapshot).toBeNull();
   });
 
+  it("persists zoom changes via settings_set after debounce", async () => {
+    vi.useFakeTimers();
+    invoke
+      .mockResolvedValueOnce(snapshot)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(render1)
+      .mockResolvedValueOnce({ ...snapshot, current_page: 1 })
+      .mockResolvedValueOnce({ ...render1, scale: 1.25 })
+      .mockResolvedValueOnce({ schema_version: 1, document_id: "doc-1", reading: { zoom: 1.25 } });
+
+    const { result } = renderHook(() => useDocument());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+
+    await act(async () => {
+      await result.current.setZoom(1.25);
+    });
+
+    expect(result.current.state.zoom).toBe(1.25);
+    expect(invoke).toHaveBeenCalledWith("render_page", {
+      documentId: "doc-1",
+      page: 1,
+      scale: 1.25,
+    });
+
+    act(() => {
+      vi.runAllTimers();
+    });
+
+    expect(invoke).toHaveBeenCalledWith("settings_set", {
+      documentId: "doc-1",
+      patch: { zoom: 1.25 },
+    });
+
+    vi.useRealTimers();
+  });
+
   it("navigates to a page and re-renders", async () => {
     const navigated: DocumentSessionSnapshot = { ...snapshot, current_page: 3, can_go_back: true };
     const render3: RenderResult = { ...render1, page: 3, cache_url: "file:///cache/p3.png" };

@@ -5,9 +5,8 @@ import { Toolbar } from "./components/Toolbar";
 import { useDocument } from "./hooks/useDocument";
 
 function App() {
-  const { state, open, goTo, back } = useDocument();
+  const { state, open, goTo, back, setZoom } = useDocument();
   const [path, setPath] = useState("");
-  const [zoom, setZoom] = useState(1);
 
   const snapshot = state.snapshot;
 
@@ -29,9 +28,9 @@ function App() {
         page={snapshot?.current_page ?? 0}
         pageCount={snapshot?.page_count ?? 0}
         canGoBack={snapshot?.can_go_back ?? false}
-        zoom={zoom}
-        onZoomIn={() => setZoom((z) => Math.min(5, z + 0.25))}
-        onZoomOut={() => setZoom((z) => Math.max(0.25, z - 0.25))}
+        zoom={state.zoom}
+        onZoomIn={() => void setZoom(state.zoom + 0.25)}
+        onZoomOut={() => void setZoom(state.zoom - 0.25)}
         onBack={() => void back()}
       />
       <div className="main">
