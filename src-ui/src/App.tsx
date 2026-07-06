@@ -2,13 +2,17 @@ import { useState } from "react";
 import { OutlineTree } from "./components/OutlineTree";
 import { PageView } from "./components/PageView";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
-import { useDocument } from "./hooks/useDocument";
+import { useTabs } from "./hooks/useTabs";
 
 function App() {
   const {
     state,
+    activeTab,
     open,
+    closeTab,
+    switchTab,
     goTo,
     back,
     setZoom,
@@ -19,30 +23,34 @@ function App() {
     selectText,
     clearSelection,
     copySelection,
-  } = useDocument();
+  } = useTabs();
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
 
-  const snapshot = state.snapshot;
+  const id = activeTab?.id;
+  const snapshot = activeTab?.snapshot;
 
   const handleSelect = (
     anchor: { x: number; y: number },
     focus: { x: number; y: number },
   ) => {
-    if (!snapshot) return;
+    if (!id || !snapshot) return;
     const viewportFor = (p: { x: number; y: number }) => ({
       page: snapshot.current_page,
       x: p.x,
       y: p.y,
-      zoom: state.zoom,
-      viewport_width: snapshot.geometry.width_pt * state.zoom,
-      viewport_height: snapshot.geometry.height_pt * state.zoom,
+      zoom: activeTab.zoom,
+      viewport_width: snapshot.geometry.width_pt * activeTab.zoom,
+      viewport_height: snapshot.geometry.height_pt * activeTab.zoom,
     });
-    void selectText(viewportFor(anchor), viewportFor(focus));
+    void selectText(id, viewportFor(anchor), viewportFor(focus));
   };
 
   return (
-    <div className="app" style={{ fontFamily: state.fontFamily ?? undefined }}>
+    <div
+      className="app"
+      style={{ fontFamily: activeTab?.fontFamily ?? undefined }}
+    >
       <header className="top-bar">
         <input
           type="text"
@@ -51,7 +59,11 @@ function App() {
           value={path}
           onChange={(e) => setPath(e.target.value)}
         />
-        <button type="button" onClick={() => void open(path)} disabled={!path || state.loading}>
+        <button
+          type="button"
+          onClick={() => void open(path)}
+          disabled={!path || activeTab?.loading}
+        >
           Open
         </button>
         <button
@@ -63,51 +75,65 @@ function App() {
           Settings
         </button>
       </header>
-      <Toolbar
-        page={snapshot?.current_page ?? 0}
-        pageCount={snapshot?.page_count ?? 0}
-        canGoBack={snapshot?.can_go_back ?? false}
-        zoom={state.zoom}
-        onZoomIn={() => void setZoom(state.zoom + 0.25)}
-        onZoomOut={() => void setZoom(state.zoom - 0.25)}
-        onBack={() => void back()}
+
+      <TabBar
+        tabs={state.tabs}
+        activeId={state.activeId}
+        onSwitch={switchTab}
+        onClose={closeTab}
       />
+
+      {activeTab && (
+        <Toolbar
+          page={snapshot?.current_page ?? 0}
+          pageCount={snapshot?.page_count ?? 0}
+          canGoBack={snapshot?.can_go_back ?? false}
+          zoom={activeTab.zoom}
+          onZoomIn={() => id && void setZoom(id, activeTab.zoom + 0.25)}
+          onZoomOut={() => id && void setZoom(id, activeTab.zoom - 0.25)}
+          onBack={() => id && void back(id)}
+        />
+      )}
+
       <div className="main">
         <aside className="sidebar">
-          {showSettings ? (
+          {showSettings && id ? (
             <SettingsPanel
-              theme={state.theme}
-              background={state.background}
-              fontFamily={state.fontFamily}
-              uiFontScale={state.uiFontScale}
-              onThemeChange={setTheme}
-              onBackgroundChange={setBackground}
-              onFontFamilyChange={setFontFamily}
-              onUiFontScaleChange={setUiFontScale}
+              theme={activeTab.theme}
+              background={activeTab.background}
+              fontFamily={activeTab.fontFamily}
+              uiFontScale={activeTab.uiFontScale}
+              onThemeChange={(theme) => setTheme(id, theme)}
+              onBackgroundChange={(bg) => setBackground(id, bg)}
+              onFontFamilyChange={(font) => setFontFamily(id, font)}
+              onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}
             />
           ) : (
-            <OutlineTree nodes={state.outline} onNavigate={(page) => void goTo(page)} />
+            <OutlineTree
+              nodes={activeTab?.outline ?? []}
+              onNavigate={(page) => id && void goTo(id, page)}
+            />
           )}
         </aside>
         <main
           className="reader"
-          style={{ background: state.background }}
-          data-theme={state.theme}
-          onClick={() => clearSelection()}
+          style={{ background: activeTab?.background }}
+          data-theme={activeTab?.theme}
+          onClick={() => id && clearSelection(id)}
         >
           <PageView
-            render={state.render}
-            selection={state.selection}
-            loading={state.loading}
-            error={state.error}
-            onSelectStart={() => clearSelection()}
+            render={activeTab?.render ?? null}
+            selection={activeTab?.selection ?? null}
+            loading={activeTab?.loading ?? false}
+            error={activeTab?.error ?? null}
+            onSelectStart={() => id && clearSelection(id)}
             onSelect={handleSelect}
           />
-          {state.selection && (
+          {activeTab?.selection && id && (
             <button
               type="button"
               className="copy-button"
-              onClick={() => void copySelection()}
+              onClick={() => void copySelection(id)}
             >
               Copy
             </button>

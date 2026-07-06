@@ -1,0 +1,269 @@
+import { useCallback, useRef, useState } from "react";
+import * as api from "../lib/tauri";
+import type {
+  DocumentSessionSnapshot,
+  OutlineNode,
+  RenderResult,
+  SelectionResult,
+  Theme,
+  ViewportPoint,
+} from "../lib/types";
+
+export interface TabState {
+  id: string;
+  snapshot: DocumentSessionSnapshot;
+  outline: OutlineNode[];
+  render: RenderResult | null;
+  selection: SelectionResult | null;
+  zoom: number;
+  theme: Theme;
+  background: string;
+  fontFamily: string | null;
+  uiFontScale: number;
+  loading: boolean;
+  error: string | null;
+}
+
+export interface TabsState {
+  tabs: TabState[];
+  activeId: string | null;
+}
+
+const clampZoom = (z: number) => Math.max(0.25, Math.min(5, z));
+const clampFontScale = (s: number) => Math.max(0.85, Math.min(1.3, s));
+
+function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
+  return {
+    id: snapshot.document_id,
+    snapshot,
+    outline: [],
+    render: null,
+    selection: null,
+    zoom: clampZoom(snapshot.zoom),
+    theme: snapshot.theme,
+    background: snapshot.background,
+    fontFamily: snapshot.font_family,
+    uiFontScale: snapshot.ui_font_scale,
+    loading: false,
+    error: null,
+  };
+}
+
+type ZoomMap = { [id: string]: number };
+type DebounceMap = { [id: string]: ReturnType<typeof setTimeout> };
+
+export function useTabs() {
+  const [state, setState] = useState<TabsState>({ tabs: [], activeId: null });
+  const zoomRefs = useRef<ZoomMap>({});
+  const debounceRefs = useRef<DebounceMap>({});
+
+  const activeTab = state.tabs.find((t) => t.id === state.activeId) ?? null;
+
+  const setActive = useCallback((id: string) => {
+    setState((prev) => ({ ...prev, activeId: id }));
+  }, []);
+
+  const updateTab = useCallback(
+    (id: string, patch: Partial<TabState>) => {
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+      }));
+    },
+    [],
+  );
+
+  const renderForTab = useCallback(
+    async (id: string, snap: DocumentSessionSnapshot, scale: number) => {
+      const render = await api.renderPage(id, snap.current_page, scale);
+      updateTab(id, { render });
+    },
+    [updateTab],
+  );
+
+  const open = useCallback(
+    async (path: string, page?: number) => {
+      const snapshot: DocumentSessionSnapshot = await api.openDocument(path, page);
+      const existing = state.tabs.find((t) => t.id === snapshot.document_id);
+      if (existing) {
+        setState((prev) => ({ ...prev, activeId: existing.id }));
+        return snapshot;
+      }
+      const tab = emptyTab(snapshot);
+      tab.loading = true;
+      setState((prev) => ({
+        tabs: [...prev.tabs, tab],
+        activeId: tab.id,
+      }));
+      zoomRefs.current[tab.id] = tab.zoom;
+      try {
+        const outline = await api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
+        const render = await api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
+        updateTab(tab.id, { outline, render, loading: false });
+      } catch (err) {
+        updateTab(tab.id, { loading: false, error: String(err) });
+      }
+      return snapshot;
+    },
+    [state.tabs, updateTab],
+  );
+
+  const closeTab = useCallback(
+    async (id: string) => {
+      await api.closeDocument(id);
+      setState((prev) => {
+        const tabs = prev.tabs.filter((t) => t.id !== id);
+        const activeId = prev.activeId === id ? tabs[0]?.id ?? null : prev.activeId;
+        return { tabs, activeId };
+      });
+      delete zoomRefs.current[id];
+      if (debounceRefs.current[id]) clearTimeout(debounceRefs.current[id]);
+      delete debounceRefs.current[id];
+    },
+    [],
+  );
+
+  const persistPatch = useCallback(
+    (id: string, patch: Partial<TabState> & { zoom?: number }) => {
+      updateTab(id, patch);
+      if (debounceRefs.current[id]) clearTimeout(debounceRefs.current[id]);
+      debounceRefs.current[id] = setTimeout(() => {
+        void api.settingsSet(id, {
+          zoom: patch.zoom ?? zoomRefs.current[id],
+          theme: patch.theme,
+          background: patch.background,
+          font_family: patch.fontFamily,
+          ui_font_scale: patch.uiFontScale,
+        });
+      }, 500);
+    },
+    [updateTab],
+  );
+
+  const setZoom = useCallback(
+    async (id: string, zoom: number) => {
+      const tab = state.tabs.find((t) => t.id === id);
+      if (!tab) return;
+      const next = clampZoom(zoom);
+      zoomRefs.current[id] = next;
+      updateTab(id, { zoom: next, loading: true });
+      try {
+        await renderForTab(id, tab.snapshot, next);
+        updateTab(id, { loading: false });
+        persistPatch(id, { zoom: next });
+      } catch (err) {
+        updateTab(id, { loading: false, error: String(err) });
+      }
+    },
+    [state.tabs, renderForTab, updateTab, persistPatch],
+  );
+
+  const setTheme = useCallback(
+    (id: string, theme: Theme) => {
+      persistPatch(id, { theme });
+    },
+    [persistPatch],
+  );
+
+  const setBackground = useCallback(
+    (id: string, background: string) => {
+      persistPatch(id, { background });
+    },
+    [persistPatch],
+  );
+
+  const setFontFamily = useCallback(
+    (id: string, fontFamily: string | null) => {
+      persistPatch(id, { fontFamily });
+    },
+    [persistPatch],
+  );
+
+  const setUiFontScale = useCallback(
+    (id: string, scale: number) => {
+      persistPatch(id, { uiFontScale: clampFontScale(scale) });
+    },
+    [persistPatch],
+  );
+
+  const goTo = useCallback(
+    async (id: string, page: number) => {
+      const tab = state.tabs.find((t) => t.id === id);
+      if (!tab) return;
+      updateTab(id, { loading: true });
+      try {
+        const snapshot = await api.navigateTo(id, { page, x: 0, y: 0 });
+        updateTab(id, { snapshot, loading: false });
+        await renderForTab(id, snapshot, zoomRefs.current[id] ?? tab.zoom);
+      } catch (err) {
+        updateTab(id, { loading: false, error: String(err) });
+      }
+    },
+    [state.tabs, renderForTab, updateTab],
+  );
+
+  const back = useCallback(
+    async (id: string) => {
+      const tab = state.tabs.find((t) => t.id === id);
+      if (!tab) return;
+      try {
+        const snapshot = await api.navigationBack(id);
+        updateTab(id, { snapshot });
+        await renderForTab(id, snapshot, zoomRefs.current[id] ?? tab.zoom);
+      } catch (err) {
+        updateTab(id, { error: String(err) });
+      }
+    },
+    [state.tabs, renderForTab, updateTab],
+  );
+
+  const selectText = useCallback(
+    async (id: string, anchor: ViewportPoint, focus: ViewportPoint) => {
+      try {
+        const result = await api.hitTestSelection(id, anchor, focus);
+        updateTab(id, { selection: result });
+      } catch (err) {
+        updateTab(id, { error: String(err) });
+      }
+    },
+    [updateTab],
+  );
+
+  const clearSelection = useCallback(
+    (id: string) => {
+      updateTab(id, { selection: null });
+    },
+    [updateTab],
+  );
+
+  const copySelection = useCallback(
+    async (id: string) => {
+      const tab = state.tabs.find((t) => t.id === id);
+      if (!tab || !tab.selection) return;
+      try {
+        await api.copyText(id, tab.selection.text);
+      } catch (err) {
+        updateTab(id, { error: String(err) });
+      }
+    },
+    [state.tabs, updateTab],
+  );
+
+  return {
+    state,
+    activeTab,
+    open,
+    closeTab,
+    switchTab: setActive,
+    goTo,
+    back,
+    setZoom,
+    setTheme,
+    setBackground,
+    setFontFamily,
+    setUiFontScale,
+    selectText,
+    clearSelection,
+    copySelection,
+  };
+}
