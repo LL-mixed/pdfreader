@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import App from "./App";
 
 describe("App", () => {
-  it("renders skeleton text", () => {
+  it("renders the open prompt and toolbar", () => {
     render(<App />);
-    expect(screen.getByText("pdfreader skeleton")).toBeInTheDocument();
+    expect(screen.getByText("Open a PDF to begin reading.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
   });
 });
