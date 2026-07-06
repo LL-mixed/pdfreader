@@ -146,7 +146,7 @@ CI 不允许临时从网络下载未锁定 fixture。
 | `vite` | `8.1.3` |
 | `@vitejs/plugin-react` | `6.0.3` |
 | `vitest` | `4.1.9` |
-| `eslint` | `10.6.0` |
+| `eslint` | `9.21.0` |
 | `@types/react` | `19.2.17` |
 | `@types/react-dom` | `19.2.3` |
 
