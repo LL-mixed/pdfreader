@@ -666,7 +666,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：能打开 PDF 并显示页面。
 
-状态：进行中。已完成 `xtask/pdfium-lock.json` 与 `cargo xtask fetch-pdfium` 主机 PDFium 二进制获取骨架；待完成 `pdfium-render` 集成、`pdfreader render` CLI、桌面 GUI 打开与 Android spike。
+状态：桌面部分已完成（PDFium 集成、`Document::open/page_count/page_geometry/render_page`、`pdfreader render` CLI、渲染测试）。Android spike 因 NDK/JRE 缺失延后，待环境补齐后再做。
 
 交付：
 
