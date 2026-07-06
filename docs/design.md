@@ -644,6 +644,8 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：建立可跑、可测、可构建的最小项目。
 
+状态：已完成。
+
 交付：
 
 - `CLAUDE.md` 项目规范文件。
@@ -663,6 +665,8 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 ### P1：打开与渲染
 
 目标：能打开 PDF 并显示页面。
+
+状态：进行中。已完成 `xtask/pdfium-lock.json` 与 `cargo xtask fetch-pdfium` 主机 PDFium 二进制获取骨架；待完成 `pdfium-render` 集成、`pdfreader render` CLI、桌面 GUI 打开与 Android spike。
 
 交付：
 
@@ -749,7 +753,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 ## 立即下一步
 
-1. 增加项目规范文件，明确目录职责、命令、测试和发布规则。
-2. 初始化 Rust workspace、JavaScript UI 和最小 CLI。
-3. 引入 PDFium spike，验证 macOS、Linux、Android 三个平台可构建。
-4. 固化 fixture PDF 和黄金测试，先让渲染、目录、文本提取可被自动验证。
+1. 在 `crates/pdfreader-pdf` 中接入 `pdfium-render`，封装 `Document::open` 与 `render_page`。
+2. 实现 `pdfreader render` CLI，支持 `--page` 与 `--scale`。
+3. 生成 fixture PDF 与渲染黄金测试，使 `cargo test --workspace` 覆盖第一页 PNG 输出。
+4. 验证 macOS/Linux 桌面可打开并渲染；待 Android NDK/JRE 环境补齐后做 Android spike。
