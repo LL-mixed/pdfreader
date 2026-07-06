@@ -1,0 +1,17 @@
+[package]
+name = "pdfreader-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Test PDF generator for pdfreader fixtures"
+
+[dependencies]
+pdf-writer = "=0.12.1"
+
+[dev-dependencies]
+tempfile = "=3.14.0"
+
+[lints]
+workspace = true

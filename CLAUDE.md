@@ -26,6 +26,7 @@
 | `crates/pdfreader-platform/` | 剪贴板、路径、全屏、文件打开等平台能力抽象 |
 | `crates/pdfreader-pdf/` | PDFium 绑定封装、页面渲染、文本层、链接、目录 |
 | `crates/pdfreader-cli/` | 命令行接口（`pdfreader` 二进制） |
+| `crates/pdfreader-testkit/` | 测试专用 PDF 生成器（`pdf-writer`），dev-only，产出空白/多页/目录/链接/旋转样本供 workspace 测试使用 |
 | `xtask/` | Rust 实现的下载、构建、打包、清理、验证任务 |
 | `fixtures/` | 测试 PDF、字体、预期文本、预期结构化输出 |
 | `fixtures/pdfs/generated/` | 项目自造 PDF（Rust 测试工具生成） |
@@ -66,7 +67,6 @@ CI 等价命令：`cargo fmt --all -- --check && cargo clippy --workspace --all-
 | JS 单元测试 | `pnpm --dir src-ui run test` | `src-ui/src/**/*.test.tsx` | 全部通过 |
 | UI E2E（P3+） | Playwright | `src-ui/e2e/` | 全部通过 |
 | Fixture 校验 | `cargo xtask verify-fixtures` | `fixtures/` | SHA256、结构匹配 |
-
 测试约束（来自全局规范）：每次改动后必须通过所有测试用例；禁止基于推论报告完成。
 
 ## 构建与发布

@@ -6,6 +6,7 @@ members = [
     "crates/pdfreader-platform",
     "crates/pdfreader-pdf",
     "crates/pdfreader-cli",
+    "crates/pdfreader-testkit",
     "src-tauri",
     "xtask",
 ]
