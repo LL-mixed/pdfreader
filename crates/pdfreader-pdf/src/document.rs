@@ -119,6 +119,25 @@ impl Document {
         })
     }
 
+    /// Return the text content of the given 1-based page number.
+    pub fn text_for_page(&self, page: PageNumber) -> Result<String, PdfError> {
+        self.with_pdfium(|doc| {
+            let page_index = Self::page_index(doc, page)?;
+            let pdf_page =
+                doc.pages()
+                    .get(page_index as i32)
+                    .map_err(|err| PdfError::RenderFailed {
+                        page: page.get(),
+                        reason: err.to_string(),
+                    })?;
+            let text = pdf_page.text().map_err(|err| PdfError::RenderFailed {
+                page: page.get(),
+                reason: err.to_string(),
+            })?;
+            Ok(text.to_string())
+        })
+    }
+
     /// Render the given 1-based page number at the requested scale.
     ///
     /// The page is rendered at its native size multiplied by `scale` and

@@ -82,7 +82,7 @@ pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Commands::Open { .. }) => bail!("not implemented in P0"),
         Some(Commands::Inspect { .. }) => bail!("not implemented in P0"),
-        Some(Commands::Text { .. }) => bail!("not implemented in P0"),
+        Some(Commands::Text { file, page }) => text(file, page),
         Some(Commands::Copy { .. }) => bail!("not implemented in P0"),
         Some(Commands::Settings { .. }) => bail!("not implemented in P0"),
         Some(Commands::Render {
@@ -93,6 +93,23 @@ pub fn run(cli: Cli) -> Result<()> {
         }) => render(file, page, scale, out),
         None => bail!("no subcommand provided"),
     }
+}
+
+fn text(file: PathBuf, page: Option<usize>) -> Result<()> {
+    let page = PageNumber::new(page.unwrap_or(1));
+    let doc = Document::open(&file).map_err(|err| anyhow::anyhow!("{err}"))?;
+    let extracted = doc
+        .text_for_page(page)
+        .map_err(|err| anyhow::anyhow!("{err}"))
+        .with_context(|| {
+            format!(
+                "extract text from page {} of '{}'",
+                page.get(),
+                file.display()
+            )
+        })?;
+    println!("{}", extracted.trim());
+    Ok(())
 }
 
 fn render(

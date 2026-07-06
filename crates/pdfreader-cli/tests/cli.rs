@@ -29,6 +29,27 @@ fn open_subcommand_is_unimplemented() {
 }
 
 #[test]
+fn text_extracts_page_content() {
+    if std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_err() {
+        eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("sample.pdf");
+    pdfreader_testkit::single_page_text(&pdf_path, "Hello PDF").unwrap();
+
+    let mut cmd = Command::cargo_bin("pdfreader").unwrap();
+    cmd.env(
+        "PDFIUM_DYNAMIC_LIB_PATH",
+        std::env::var("PDFIUM_DYNAMIC_LIB_PATH").unwrap(),
+    )
+    .args(["text", pdf_path.to_str().unwrap(), "--page", "1"]);
+    let output = cmd.assert().success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("Hello PDF"), "stdout={}", stdout);
+}
+
+#[test]
 fn render_writes_valid_png() {
     if std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_err() {
         eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
