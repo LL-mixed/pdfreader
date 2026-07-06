@@ -8,6 +8,7 @@
 use crate::geometry::PageGeometry;
 use crate::links::{LinkAnnotation, LinkTarget};
 use crate::outline::OutlineNode;
+use crate::text::TextRun;
 use pdfium_render::prelude::*;
 use pdfreader_core::types::PageNumber;
 use std::path::{Path, PathBuf};
@@ -137,6 +138,50 @@ impl Document {
                 reason: err.to_string(),
             })?;
             Ok(text.to_string())
+        })
+    }
+
+    /// Return the structured text layer of the given 1-based page: one
+    /// [`TextRun`] per pdfium text segment, each carrying its PDF-space
+    /// bounding box and its half-open character index range within the page.
+    ///
+    /// This is the substrate for selection, highlight and copy
+    /// (`design.md:248-254, 287-298`).
+    pub fn text_runs(&self, page: PageNumber) -> Result<Vec<TextRun>, PdfError> {
+        self.with_pdfium(|doc| {
+            let page_index = Self::page_index(doc, page)?;
+            let pdf_page =
+                doc.pages()
+                    .get(page_index as i32)
+                    .map_err(|err| PdfError::RenderFailed {
+                        page: page.get(),
+                        reason: err.to_string(),
+                    })?;
+            let text = pdf_page.text().map_err(|err| PdfError::RenderFailed {
+                page: page.get(),
+                reason: err.to_string(),
+            })?;
+            let mut runs = Vec::new();
+            for segment in text.segments().iter() {
+                let bounds = segment.bounds();
+                let chars = segment.chars().map_err(|err| PdfError::RenderFailed {
+                    page: page.get(),
+                    reason: err.to_string(),
+                })?;
+                let char_start = chars.first_char_index().unwrap_or(0);
+                let char_end = chars.last_char_index().map(|i| i + 1).unwrap_or(char_start);
+                runs.push(TextRun {
+                    text: segment.text(),
+                    page,
+                    left: bounds.left().value as f64,
+                    bottom: bounds.bottom().value as f64,
+                    right: bounds.right().value as f64,
+                    top: bounds.top().value as f64,
+                    char_start,
+                    char_end,
+                });
+            }
+            Ok(runs)
         })
     }
 
@@ -542,5 +587,56 @@ mod tests {
         let doc = Document::open(&path).unwrap();
         let links = doc.links(PageNumber::new(1)).unwrap();
         assert!(links.is_empty(), "expected no links, got {links:?}");
+    }
+
+    #[test]
+    fn text_runs_returns_bbox_and_char_range() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("multi.pdf");
+        pdfreader_testkit::multi_page_text(&path, 2).unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let runs = doc.text_runs(PageNumber::new(1)).unwrap();
+        assert!(!runs.is_empty(), "expected some text runs on page 1");
+
+        let full_text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        assert!(
+            full_text.contains("Page 1"),
+            "text layer should contain page label, got: {full_text}"
+        );
+
+        for run in &runs {
+            assert!(run.right >= run.left, "inverted run rect: {run:?}");
+            assert!(run.top >= run.bottom, "inverted run rect: {run:?}");
+            assert!(
+                run.char_end >= run.char_start,
+                "inverted char range: {run:?}"
+            );
+            assert_eq!(run.page, PageNumber::new(1));
+        }
+    }
+
+    #[test]
+    fn page_geometry_reports_rotation() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        for degrees in [90, 180, 270] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(format!("rot{degrees}.pdf"));
+            pdfreader_testkit::rotated_page_pdf(&path, degrees).unwrap();
+
+            let doc = Document::open(&path).unwrap();
+            let geom = doc.page_geometry(PageNumber::new(1)).unwrap();
+            assert_eq!(
+                geom.rotation, degrees as u16,
+                "rotation mismatch for {degrees}° page: {geom:?}",
+            );
+        }
     }
 }
