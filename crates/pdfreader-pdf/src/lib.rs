@@ -2,8 +2,10 @@
 
 pub mod document;
 pub mod geometry;
+pub mod links;
 pub mod outline;
 pub mod text;
 
 pub use document::{Document, PdfError, RenderedPage};
+pub use links::{LinkAnnotation, LinkTarget};
 pub use outline::OutlineNode;

@@ -6,6 +6,7 @@
 //! hot path and lets the GUI stage keep one app-level `Pdfium` separately.
 
 use crate::geometry::PageGeometry;
+use crate::links::{LinkAnnotation, LinkTarget};
 use crate::outline::OutlineNode;
 use pdfium_render::prelude::*;
 use pdfreader_core::types::PageNumber;
@@ -161,6 +162,44 @@ impl Document {
         })
     }
 
+    /// Return link annotations on the given 1-based page.
+    ///
+    /// Only `GoTo` (in-document jump) and `Uri` (external link) targets are
+    /// returned; other action flavours are skipped. Rectangles use PDF
+    /// user-space coordinates (bottom-left origin, points).
+    pub fn links(&self, page: PageNumber) -> Result<Vec<LinkAnnotation>, PdfError> {
+        self.with_pdfium(|doc| {
+            let page_index = Self::page_index(doc, page)?;
+            let pdf_page =
+                doc.pages()
+                    .get(page_index as i32)
+                    .map_err(|err| PdfError::RenderFailed {
+                        page: page.get(),
+                        reason: err.to_string(),
+                    })?;
+            let collection = pdf_page.links();
+            let mut out = Vec::new();
+            for link in collection.iter() {
+                let rect = link.rect().map_err(|err| PdfError::RenderFailed {
+                    page: page.get(),
+                    reason: err.to_string(),
+                })?;
+                let target = link_target_from_link(&link);
+                if let Some(target) = target {
+                    out.push(LinkAnnotation {
+                        page: page.get() as u32,
+                        left: rect.left().value as f64,
+                        bottom: rect.bottom().value as f64,
+                        right: rect.right().value as f64,
+                        top: rect.top().value as f64,
+                        target,
+                    });
+                }
+            }
+            Ok(out)
+        })
+    }
+
     /// Render the given 1-based page number at the requested scale.
     ///
     /// The page is rendered at its native size multiplied by `scale` and
@@ -290,6 +329,35 @@ fn outline_node_from_bookmark(bookmark: PdfBookmark<'_>) -> OutlineNode {
         title,
         page,
         children,
+    }
+}
+
+/// Classify a pdfium link into a [`LinkTarget`]. Picks the action's destination
+/// first, then falls back to a bare link destination (GoTo links sometimes
+/// carry the destination directly rather than via an `/A` action). Returns
+/// `None` for unsupported action flavours so the caller can skip them.
+fn link_target_from_link(link: &PdfLink<'_>) -> Option<LinkTarget> {
+    if let Some(action) = link.action() {
+        match action.action_type() {
+            PdfActionType::Uri => action
+                .as_uri_action()
+                .and_then(|u| u.uri().ok())
+                .map(LinkTarget::Uri),
+            PdfActionType::GoToDestinationInSameDocument => action
+                .as_local_destination_action()
+                .and_then(|d| d.destination().ok())
+                .and_then(|dest| dest.page_index().ok())
+                .map(|idx| LinkTarget::GoTo {
+                    page: idx as u32 + 1,
+                }),
+            _ => None,
+        }
+    } else {
+        link.destination()
+            .and_then(|dest| dest.page_index().ok())
+            .map(|idx| LinkTarget::GoTo {
+                page: idx as u32 + 1,
+            })
     }
 }
 
@@ -425,5 +493,54 @@ mod tests {
             outline.is_empty(),
             "expected empty outline, got {outline:?}"
         );
+    }
+
+    #[test]
+    fn links_extracts_goto_and_uri() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("links.pdf");
+        pdfreader_testkit::internal_link_pdf(&path).unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let links = doc.links(PageNumber::new(1)).unwrap();
+        assert_eq!(links.len(), 2, "expected two links, got {links:?}");
+
+        let has_goto = links
+            .iter()
+            .any(|l| matches!(l.target, crate::links::LinkTarget::GoTo { page: 2 }));
+        let has_uri = links.iter().any(|l| {
+            matches!(
+                &l.target,
+                crate::links::LinkTarget::Uri(u) if u == "https://example.com"
+            )
+        });
+        assert!(has_goto, "missing GoTo link: {links:?}");
+        assert!(has_uri, "missing URI link: {links:?}");
+
+        for l in &links {
+            assert!(l.right > l.left, "inverted x rect: {l:?}");
+            assert!(l.top > l.bottom, "inverted y rect: {l:?}");
+            assert!((0.0..=pdfreader_testkit::A4_WIDTH as f64).contains(&l.left));
+            assert!((0.0..=pdfreader_testkit::A4_HEIGHT as f64).contains(&l.top));
+        }
+    }
+
+    #[test]
+    fn links_is_empty_on_page_without_links() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bare.pdf");
+        pdfreader_testkit::single_page_text(&path, "no links").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let links = doc.links(PageNumber::new(1)).unwrap();
+        assert!(links.is_empty(), "expected no links, got {links:?}");
     }
 }
