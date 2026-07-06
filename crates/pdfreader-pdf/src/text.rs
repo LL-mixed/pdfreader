@@ -32,17 +32,10 @@ impl fmt::Display for TextRun {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct TextPosition {
-    pub page: PageNumber,
-    pub char_index: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SelectionRange {
-    pub anchor: TextPosition,
-    pub focus: TextPosition,
-}
+// `TextPosition` and `SelectionRange` live in `pdfreader-core` (the selection
+// state machine depends only on page + char index, not on pdfium). Re-exported
+// here so the text module remains the obvious place to find text-layer types.
+pub use pdfreader_core::selection::{SelectionRange, TextPosition};
 
 #[cfg(test)]
 mod tests {
