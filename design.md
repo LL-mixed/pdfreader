@@ -25,6 +25,12 @@ P0 的第一项产物必须是仓库根目录的 `CLAUDE.md`。在 `CLAUDE.md` �
 
 执行规则：AI 或人要新增目录、命令、构建产物或持久化文件时，必须先修改 `CLAUDE.md` 的对应章节，再提交实际变更；测试或 review 发现未登记目录时，应视为工程约束失败。
 
+P0 启动决策：
+
+- UI 框架固定为 React + TypeScript + Vite；不再在 React/Solid 之间摇摆。
+- 前端包管理器固定为 pnpm；`package.json`、lockfile、CI 和 `CLAUDE.md` 命令必须一致。
+- Tauri 使用 2.x 当前稳定线；P0 创建工程时必须在 `CLAUDE.md`、`Cargo.lock` 和 `pnpm-lock.yaml` 中记录 `tauri` crate、`@tauri-apps/cli`、`@tauri-apps/api` 的确切版本，禁止使用宽松版本范围。版本号以 P0 初始化当天 registry 可用的稳定版本为准，设计文档不硬编码会过期的补丁号。
+
 ## 设计立场
 
 目标不是做一个功能堆叠型阅读器，而是做一个跨 macOS、Linux、Android 的长期可维护 PDF Reader：启动快、翻页稳、文本选择准、跳转可回退、设置能按文档记住。用户感知优先级高于内部实现优雅度：阅读连续性、输入响应、复制准确性、全屏和多标签体验必须优先保证。
@@ -65,6 +71,7 @@ P0 的第一项产物必须是仓库根目录的 `CLAUDE.md`。在 `CLAUDE.md` �
 - Rust 绑定：`pdfium-render`，封装在 `crates/pdfreader-pdf` 内，UI 和 Core 不直接依赖第三方 PDF API。
 - 二进制来源：P0/P1 使用 `bblanchon/pdfium-binaries` 的无 V8 预编译包固定版本；进入发布前评估是否自建 PDFium 以锁定供应链和裁剪体积。
 - 版本锁定：在 `xtask/pdfium-lock.json` 记录 PDFium 版本、下载 URL、SHA256、目标平台、许可证 NOTICE 输入文件。
+- P1 必须验证 `pdfium-render` 是否能提供 outline、link annotation、逐字符 bounding box 和页面旋转信息。若绑定层能力不足，只允许在 `pdfreader-pdf` 内补 PDFium FFI；UI、Core 和 CLI 仍只能依赖本项目封装的接口。
 
 三平台链接策略：
 
@@ -83,7 +90,8 @@ Tauri 2 是首选壳，因为它的项目结构天然支持 JavaScript 前端、
 P1 Android spike 通过标准：
 
 - `cargo tauri android build --debug` 能生成 APK，并包含 `arm64-v8a/libpdfium.so` 与应用 Rust `cdylib`。
-- Android 模拟器或真机能打开 fixture PDF、渲染第一页、提取第一页文本。
+- Android 模拟器或真机能打开 fixture PDF、通过首版 cache asset 传输链路渲染第一页、提取第一页文本。
+- Android WebView 必须能加载 Rust Core 生成的受控 cache 图片资源。首选 `asset://`；若 Tauri Android 不支持该协议，P1 只能在 Shell 层补等价的自定义协议或 WebView asset loader，把应用私有 cache 映射成只读图片资源。若仍失败，允许临时使用 channel 回传当前可见页字节并生成 object URL，但该方案必须记录为性能风险，不得退回 base64，也不得让 UI 直接解析 PDF。
 - APK debug 包体积小于 80 MB；若超过，必须记录 PDFium 裁剪或拆 ABI 方案。
 - 首屏渲染不因 PDFium 初始化超过 3 秒；失败时 UI 显示可行动错误。
 
@@ -107,7 +115,7 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 后端维护业务真相：
 
 - PDF 文件身份、指纹、元数据。
-- 当前页、缩放、字体覆盖、背景、主题等 per-pdf 设置。
+- 当前页、页面缩放、UI 字体、UI 字体缩放、背景、主题等 per-pdf 设置。
 - 目录、链接、文本块、页面尺寸、渲染缓存。
 - 跳转历史栈。
 - 剪贴板写入和平台能力调用。
@@ -119,15 +127,22 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 桌面和 Android 统一使用 Tauri command/event/channel：
 
 - 普通请求使用 `invoke`：打开文档、获取目录、获取页面几何、获取文本层、跳转、设置读写。
-- 大数据使用 channel 或文件句柄：渲染位图不走 base64；后端写入受控 cache 文件或流式发送二进制块，前端拿 `asset://` 或一次性 blob URL 显示。
+- 大数据首版固定为文件句柄：渲染位图不走 base64；后端写入受控 cache 文件，前端拿 `asset://` 或 Shell 提供的等价只读本地资源协议显示。channel 流式二进制只作为 Android 协议不可用时的 P1 临时降级和后续性能优化，不作为桌面首选路径。
 - 后端状态变化使用 event：渲染完成、渲染失败、设置保存结果、导航栈变化、文档元数据变化。
+
+渲染 cache 规则：
+
+- `render_page` 返回 cache asset path、pixel size、page、scale、rotation、content_revision。
+- cache 文件只由 Rust Core 创建、复用和回收；前端不得持久化 asset path。
+- 文档关闭、内存压力或 `cargo xtask clean` 可删除 cache；UI 必须能在 asset 失效后重新请求渲染。
+- Android 若使用自定义协议或 WebView asset loader，映射范围只能是 Rust Core 声明的 cache 根目录，禁止暴露任意本地文件路径。
 
 首版 command 清单：
 
 | Command | 输入 | 输出 |
 | --- | --- | --- |
 | `open_document` | path, optional page | `DocumentSessionSnapshot` |
-| `close_document` | document_id | ok |
+| `close_document` | document_id | `CloseDocumentResult` |
 | `get_outline` | document_id | outline tree JSON |
 | `get_page_geometry` | document_id, page | `PageGeometry` |
 | `render_page` | document_id, page, scale, rotation | cache asset path + pixel size |
@@ -147,6 +162,13 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 | `document:navigation_changed` | 跳转栈变化 | 更新返回按钮显隐 |
 | `settings:saved` | 设置落盘成功 | 清除保存中状态 |
 | `settings:save_failed` | 设置落盘失败 | 提示继续阅读但设置未保存 |
+| `document:identity_changed` | 后台稳定内容 ID 计算完成 | 重新索引 tab 和设置，不打断阅读 |
+
+关闭语义：
+
+- `close_document` 必须先把当前阅读位置和 `DocumentSettings` 同步 flush 到 store，再返回 `CloseDocumentResult`；设置文件很小，不能为了关闭动画牺牲恢复可靠性。
+- 渲染 cache 回收不阻塞 `close_document`，只需要进入后台清理队列。
+- 若 flush 失败，后端返回 recoverable warning 并保留待重试的内存快照；UI 可以关闭 tab，但必须提示“设置未保存，正在后台重试”并监听 `settings:saved` 或 `settings:save_failed`。窗口退出时必须再次同步 flush，失败则写诊断日志。
 
 ## 模块设计
 
@@ -202,17 +224,18 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 
 ### JavaScript UI
 
-建议使用 React 或 Solid，优先 TypeScript。页面结构：
+首版使用 React + TypeScript + Vite。选择 React 的原因是生态成熟、Tauri 示例和测试资料更多，能降低 P0/P1 的跨端不确定性；Solid 可以作为未来性能优化候选，但不进入首版脚手架。页面结构：
 
 - 主窗口：顶部紧凑工具栏、标签栏、阅读区域。
 - 左侧导航：目录树，支持折叠，不显示页面预览。
 - 阅读区域：虚拟化页面列表或单页连续滚动，按性能决定默认模式。
 - 浮动状态：当前页、缩放、链接返回按钮、复制成功反馈。
-- 设置面板：按当前 PDF 显示字体、背景、主题、缩放，修改后立即应用并异步保存。
+- 设置面板：按当前 PDF 显示字体、UI 字体缩放、背景、主题、页面缩放，修改后立即应用并异步保存。
 
 控件原则：
 
 - 缩放使用 `- / percentage / +` 或滑杆，不把用户带进复杂设置页。
+- 字体缩放是独立的 UI 字体比例控制，影响工具栏、目录、页码、浮层、设置面板和未来可重排文本；不改变 PDF 原始页面中已经嵌入的字体大小。
 - 主题使用分段控件：light、dark、system。
 - 背景使用色板和自定义颜色入口。
 - 字体选择优先列出系统字体和最近使用字体。
@@ -298,7 +321,7 @@ PDF 内链接：
 每个 tab 对应一个 `DocumentSession`：
 
 - 文件路径和 `DocumentId`。
-- 当前页、缩放、主题、字体、背景。
+- 当前页、页面缩放、主题、字体、UI 字体缩放、背景。
 - 渲染缓存句柄。
 - 导航历史栈。
 - 未保存状态。
@@ -308,6 +331,14 @@ Tab 关闭策略：
 - 设置已异步保存，不需要确认。
 - 文件不可访问或设置保存失败时，只提示问题，不阻塞关闭。
 - 重新打开同一 PDF 时复用已有 tab 并切换过去，避免重复打开。
+
+Tab 去重规则：
+
+- `open_document` 同步生成 `TransientDocumentId` 前，先按规范化绝对路径查找已打开 tab；命中则直接切换。
+- 未命中路径时，使用 `TransientDocumentId = sha256(normalized_path + size + mtime)` 查找；命中则直接切换。
+- 后台 `StableDocumentId = sha256(file_content)` 完成后，后端发送 `document:identity_changed`，session registry 同时维护 stable id 索引。
+- 若 stable id 与另一个已打开 tab 相同，未来打开同一内容必须复用 stable id 对应的活动 tab；已经产生的重复 tab 只有在尚未发生用户交互时才自动合并，否则保留用户当前阅读上下文，并在关闭任一 tab 时按 `updated_at` 合并设置。
+- 对用户的影响：同一路径重复双击不会开出多个 tab；重命名或复制后的同内容 PDF 也会在稳定 ID 完成后被识别，但不会突然关闭用户正在阅读的 tab。
 
 ### 全屏
 
@@ -342,7 +373,8 @@ Android 没有可靠的 Unix home 语义，应通过 `StorageProvider` 抽象映
     "zoom": 1.25,
     "theme": "dark",
     "background": "#111111",
-    "font_family": "Inter"
+    "font_family": "Inter",
+    "ui_font_scale": 1.0
   }
 }
 ```
@@ -360,6 +392,7 @@ Android 没有可靠的 Unix home 语义，应通过 `StorageProvider` 抽象映
 
 - 默认使用系统 UI 字体。
 - 用户可为阅读 UI、目录、页码、浮层、设置面板和未来可重排文本扩展设置字体。
+- 用户可为上述 UI 文本设置独立 `ui_font_scale`，默认 `1.0`，首版建议范围 `0.85` 到 `1.30`；该值按 PDF 持久化，并与页面 zoom 分离。
 - 对 PDF 原始页面渲染，不能强行替换 PDF 内嵌字体；首版不承诺“把 PDF 页面里的字体改成用户指定字体”。
 - PDF 缺失字体时允许通过 PDFium/平台字体回退提升可读性，但这属于兼容性处理，不是用户可控的字体替换功能。
 - 如果需求后续要求替换 PDF 页面中的字体，需要明确为重新排版或辅助阅读模式，单独设计文本抽取、分页、版式丢失提示和复制一致性。
@@ -387,8 +420,8 @@ pdfreader settings set <file> --zoom <value>
 pdfreader settings set <file> --theme <light|dark|system>
 pdfreader settings set <file> --background <hex>
 pdfreader settings set <file> --font <family>
+pdfreader settings set <file> --ui-font-scale <value>
 pdfreader render <file> --page <n> --scale <value> --out <png>
-pdfreader build --target <macos|linux|android> --out outputs/
 ```
 
 CLI 验收要求：
@@ -396,6 +429,7 @@ CLI 验收要求：
 - 每个 GUI 设置动作都有等价 `settings set`。
 - 目录、链接、文本提取可通过 `inspect` 或 `text` 验证。
 - 渲染结果可通过 `render` 生成黄金图测试。
+- `pdfreader` CLI 只覆盖最终用户和自动化测试可见的阅读能力；发布构建不放进产品 CLI，统一由 `cargo xtask build --target <macos|linux|android> --out outputs/...` 执行，避免实现两套构建逻辑。
 - 构建命令必须把产物放到 `outputs/`。
 
 ## 数据模型
@@ -411,6 +445,7 @@ struct DocumentSession {
     theme: Theme,
     background: Color,
     font_family: Option<String>,
+    ui_font_scale: FontScale,
     navigation: NavigationStack,
 }
 ```
@@ -433,6 +468,15 @@ struct NavigationStack {
 ### DocumentSettings
 
 ```rust
+struct ReadingSettings {
+    page: PageNumber,
+    zoom: ZoomLevel,
+    theme: Theme,
+    background: Color,
+    font_family: Option<String>,
+    ui_font_scale: FontScale,
+}
+
 struct DocumentSettings {
     schema_version: u32,
     document_id: DocumentId,
@@ -442,6 +486,17 @@ struct DocumentSettings {
 ```
 
 后续 schema 变更必须提供迁移函数和测试 fixture。
+
+### CloseDocumentResult
+
+```rust
+struct CloseDocumentResult {
+    settings_flushed: bool,
+    warning: Option<CloseWarning>,
+}
+```
+
+`settings_flushed = false` 只能表示 recoverable store 写入失败，不能吞掉错误；UI 必须显示后台重试状态，测试必须覆盖失败注入。
 
 ## 构建与发布
 
@@ -468,14 +523,23 @@ cargo xtask build --target android --out outputs/android
 
 `xtask` 用 Rust 实现，避免 shell 脚本堆积平台逻辑。
 
+`xtask` 子命令契约：
+
+| 子命令 | 输入 | 输出/副作用 | 验收 |
+| --- | --- | --- | --- |
+| `build` | `--target <macos|linux|android> --out <dir>` | 目标平台产物和 NOTICE 文件 | 产物只写入指定 `outputs/...`，失败返回非 0 |
+| `verify-fixtures` | 可选 `--fixture <name>` | fixture 结构、SHA256、预期 JSON、黄金图阈值报告 | 任一 fixture 缺来源或预期不匹配即失败 |
+| `fetch-fixtures` | 锁定的 URL + SHA256 清单 | 下载到受控 cache，再复制到 `fixtures/pdfs/third-party/` | SHA256 不匹配即删除并失败 |
+| `bench-open` | `--fixture <path> --runs <n>` | 打开、解析第一页、渲染第一页、文本层提取耗时 JSON | 默认至少 5 次，报告中位数和原始样本 |
+
 本地完整验证命令：
 
 ```bash
 cargo fmt --all -- --check
 cargo test --workspace
 cargo xtask verify-fixtures
-npm --prefix src-ui run lint
-npm --prefix src-ui run test
+pnpm --dir src-ui run lint
+pnpm --dir src-ui run test
 cargo xtask build --target macos --out outputs/macos
 ```
 
@@ -494,7 +558,7 @@ Linux 和 Android 构建在对应平台或 CI runner 上执行；本地缺少目
 
 覆盖点：
 
-- per-pdf 设置读写、迁移、原子写失败恢复。
+- per-pdf 设置读写、迁移、`ui_font_scale`、原子写失败恢复和关闭时 flush 失败注入。
 - DocumentId 稳定性。
 - 目录提取。
 - PDF 内链接提取与跳转栈。
@@ -507,7 +571,7 @@ Linux 和 Android 构建在对应平台或 CI runner 上执行；本地缺少目
 
 - `pdfreader inspect sample.pdf --outline` 输出稳定 JSON。
 - `pdfreader text sample.pdf --page 1` 输出预期文本。
-- `pdfreader settings set/get` 验证写入 `~/.pdfreader/` 的测试替身目录。
+- `pdfreader settings set/get` 验证写入 `~/.pdfreader/` 的测试替身目录，包括 `zoom`、`font_family`、`ui_font_scale`、`theme`、`background`。
 - `pdfreader render` 输出 PNG，并做尺寸和像素快照校验。
 
 ### Fixture 管理
@@ -584,7 +648,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 - `CLAUDE.md` 项目规范文件。
 - Rust workspace 和 JavaScript UI 工程。
-- Tauri/移动端壳的最小启动。
+- Tauri/移动端壳的最小启动：P0 只要求生成并登记 Tauri Android 工程骨架，使 `src-tauri/gen/android/` 可被 Tauri 识别；不要求构建可运行 APK，APK 构建和 PDFium `.so` 加载留到 P1 spike。
 - `pdfreader-cli` 输出版本号和 help。
 - `outputs/` 构建目录规则。
 - CI 或本地验证命令：format、lint、test、build。
@@ -603,6 +667,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 交付：
 
 - PDFium 集成。
+- `pdfium-render` 能力验证：outline、link annotation、逐字符 bounding box、旋转页几何；不足时在 `pdfreader-pdf` 内补 FFI。
 - 文件打开命令。
 - 页面渲染 API。
 - `pdfreader render` CLI。
@@ -650,7 +715,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 验收：
 
 - 选中文本复制结果和 fixture 预期一致。
-- 重开同一 PDF 自动恢复缩放、主题、背景、页码。
+- 重开同一 PDF 自动恢复页面缩放、UI 字体缩放、主题、背景、页码。
 - 设置写入失败时 UI 有可行动反馈。
 
 ### P4：多 Tab、全屏、Android
