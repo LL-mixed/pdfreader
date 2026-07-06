@@ -5558,6 +5558,9 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "flate2",
+ "pdfreader-core",
+ "pdfreader-pdf",
+ "pdfreader-testkit",
  "serde",
  "serde_json",
  "sha2",

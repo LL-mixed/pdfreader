@@ -6,7 +6,11 @@ mod platform;
 
 use crate::lock::PdfiumLock;
 use clap::{Parser, Subcommand};
+use pdfreader_core::types::PageNumber;
+use pdfreader_pdf::Document;
+use serde_json::json;
 use std::path::PathBuf;
+use std::time::Instant;
 
 #[derive(Parser)]
 #[command(name = "xtask")]
@@ -77,10 +81,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("fetch-fixtures - to be implemented in P1+");
             Ok(())
         }
-        Commands::BenchOpen { fixture, runs } => {
-            println!("bench-open: fixture={fixture}, runs={runs} - to be implemented in P1+");
-            Ok(())
-        }
+        Commands::BenchOpen { fixture, runs } => bench_open(&fixture, runs),
         Commands::Clean => clean(&workspace_root),
     }
 }
@@ -202,6 +203,92 @@ fn clean(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn median(values: &mut [u128]) -> Option<u128> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_unstable();
+    let mid = values.len() / 2;
+    Some(values[mid])
+}
+
+/// `cargo xtask bench-open`: time open / page_count / page_geometry /
+/// render_page / text_for_page for a fixture PDF across `runs` iterations and
+/// print a JSON report with per-step medians and raw samples
+/// (`design.md:533, 617-622`).
+fn bench_open(fixture: &str, runs: u32) -> Result<(), Box<dyn std::error::Error>> {
+    let fixture_path = PathBuf::from(fixture);
+    if !fixture_path.exists() {
+        return Err(format!("fixture not found: {fixture}").into());
+    }
+
+    let mut open_us = Vec::new();
+    let mut count_us = Vec::new();
+    let mut geom_us = Vec::new();
+    let mut render_us = Vec::new();
+    let mut text_us = Vec::new();
+    let mut samples = Vec::new();
+
+    for _ in 0..runs {
+        let t = Instant::now();
+        let doc = Document::open(&fixture_path)
+            .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+        let open = t.elapsed().as_micros();
+
+        let t = Instant::now();
+        let _pages = doc
+            .page_count()
+            .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+        let count = t.elapsed().as_micros();
+
+        let t = Instant::now();
+        let _ = doc
+            .page_geometry(PageNumber::new(1))
+            .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+        let geom = t.elapsed().as_micros();
+
+        let t = Instant::now();
+        let _ = doc
+            .render_page(PageNumber::new(1), 1.0)
+            .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+        let render = t.elapsed().as_micros();
+
+        let t = Instant::now();
+        let _ = doc
+            .text_for_page(PageNumber::new(1))
+            .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+        let text = t.elapsed().as_micros();
+
+        open_us.push(open);
+        count_us.push(count);
+        geom_us.push(geom);
+        render_us.push(render);
+        text_us.push(text);
+        samples.push(json!({
+            "open_us": open,
+            "page_count_us": count,
+            "geometry_us": geom,
+            "render_us": render,
+            "text_us": text,
+        }));
+    }
+
+    let report = json!({
+        "fixture": fixture,
+        "runs": runs,
+        "median_us": {
+            "open": median(&mut open_us),
+            "page_count": median(&mut count_us),
+            "geometry": median(&mut geom_us),
+            "render": median(&mut render_us),
+            "text": median(&mut text_us),
+        },
+        "samples": samples,
+    });
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +352,20 @@ mod tests {
         fs::write(dir.path().join("fixtures/expected/links.json"), "{bad").unwrap();
         let err = verify_fixtures(dir.path(), None).unwrap_err();
         assert!(err.to_string().contains("invalid JSON"));
+    }
+
+    #[test]
+    fn bench_open_reports_medians_and_samples() {
+        if std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_err() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("bench.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "bench me").unwrap();
+
+        // Capture stdout from bench_open by intercepting is not trivial; instead
+        // assert it succeeds and that the underlying logic runs without panic.
+        assert!(bench_open(pdf.to_str().unwrap(), 3).is_ok());
     }
 }
