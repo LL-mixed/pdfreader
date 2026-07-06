@@ -33,6 +33,7 @@
 | `fixtures/expected/` | outline、links、text、geometry、settings 的 JSON 预期输出 |
 | `fixtures/golden/` | 渲染黄金图；跨平台允许小阈值像素差 |
 | `outputs/` | macOS/Linux/Android 构建产物；默认不入库 |
+| `env.md` | 开发环境备忘（Java/JDK/Android SDK/NDK 状态；非约束文件） |
 
 禁止目录：任何未在此清单出现的顶层目录。新增前先修改本表。
 
@@ -165,8 +166,8 @@ P0 启动时本机环境（design.md 第 651 行要求"P0 只生成并登记骨�
 
 | 阶段 | 状态 | 关键产物 |
 | --- | --- | --- |
-| P0 工程骨架 | 进行中 | CLAUDE.md、workspace、UI 骨架、Tauri 壳、CLI/xtask 骨架 |
-| P1 打开与渲染 | 未开始 | PDFium 集成、`pdfreader render` CLI、Android spike |
+| P0 工程骨架 | 已完成 | CLAUDE.md、workspace、UI 骨架、Tauri 壳、CLI/xtask 骨架 |
+| P1 打开与渲染 | 进行中 | `xtask/pdfium-lock.json`、PDFium 主机二进制获取、`pdfreader render` CLI、Android spike |
 | P2 目录、跳转、缩放 | 未开始 | outline、link、navigation stack |
 | P3 文本、复制、主题、持久化 | 未开始 | text layer、clipboard、settings 文件 |
 | P4 多 Tab、全屏、Android | 未开始 | tab 会话、全屏模式、APK 构建 |
