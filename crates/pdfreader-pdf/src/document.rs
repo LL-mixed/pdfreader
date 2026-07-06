@@ -6,6 +6,7 @@
 //! hot path and lets the GUI stage keep one app-level `Pdfium` separately.
 
 use crate::geometry::PageGeometry;
+use crate::outline::OutlineNode;
 use pdfium_render::prelude::*;
 use pdfreader_core::types::PageNumber;
 use std::path::{Path, PathBuf};
@@ -138,6 +139,28 @@ impl Document {
         })
     }
 
+    /// Return the document outline (bookmark) tree.
+    ///
+    /// Returns an empty vector if the PDF has no outline. Each node's `page`
+    /// is the 1-based target page resolved from the bookmark destination, or
+    /// `None` if the destination is unavailable.
+    pub fn outline(&self) -> Result<Vec<OutlineNode>, PdfError> {
+        self.with_pdfium(|doc| {
+            let bookmarks = doc.bookmarks();
+            let mut roots = Vec::new();
+            // `iter_siblings()` skips the node it is called on, so the first
+            // top-level bookmark returned by `root()` must be handled
+            // explicitly before iterating its siblings.
+            if let Some(root) = bookmarks.root() {
+                roots.push(outline_node_from_bookmark(root.clone()));
+                for sibling in root.iter_siblings() {
+                    roots.push(outline_node_from_bookmark(sibling));
+                }
+            }
+            Ok(roots)
+        })
+    }
+
     /// Render the given 1-based page number at the requested scale.
     ///
     /// The page is rendered at its native size multiplied by `scale` and
@@ -251,6 +274,25 @@ fn pdfium_available() -> bool {
     bind_pdfium().is_ok()
 }
 
+/// Recursively build an [`OutlineNode`] from a pdfium bookmark, resolving the
+/// 1-based target page from the bookmark destination when possible.
+fn outline_node_from_bookmark(bookmark: PdfBookmark<'_>) -> OutlineNode {
+    let title = bookmark.title().unwrap_or_default();
+    let page = bookmark
+        .destination()
+        .and_then(|dest| dest.page_index().ok())
+        .map(|idx| idx as u32 + 1);
+    let children = bookmark
+        .iter_direct_children()
+        .map(outline_node_from_bookmark)
+        .collect();
+    OutlineNode {
+        title,
+        page,
+        children,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,6 +369,61 @@ mod tests {
                 || geom.rotation == 90
                 || geom.rotation == 180
                 || geom.rotation == 270
+        );
+    }
+
+    #[test]
+    fn outline_extracts_bookmark_tree() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("outline.pdf");
+        pdfreader_testkit::outline_pdf(
+            &path,
+            3,
+            &[
+                pdfreader_testkit::OutlineSpec {
+                    title: "First",
+                    page: 1,
+                },
+                pdfreader_testkit::OutlineSpec {
+                    title: "Third",
+                    page: 3,
+                },
+            ],
+        )
+        .unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let outline = doc.outline().unwrap();
+        assert_eq!(
+            outline.len(),
+            2,
+            "expected two top-level bookmarks, got {outline:?}"
+        );
+        assert_eq!(outline[0].title, "First");
+        assert_eq!(outline[0].page, Some(1));
+        assert_eq!(outline[1].title, "Third");
+        assert_eq!(outline[1].page, Some(3));
+    }
+
+    #[test]
+    fn outline_is_empty_when_no_bookmarks() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bare.pdf");
+        pdfreader_testkit::single_page_text(&path, "No outline").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let outline = doc.outline().unwrap();
+        assert!(
+            outline.is_empty(),
+            "expected empty outline, got {outline:?}"
         );
     }
 }
