@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../lib/tauri";
-import type { DocumentSessionSnapshot, OutlineNode, RenderResult } from "../lib/types";
+import type {
+  DocumentSessionSnapshot,
+  OutlineNode,
+  RenderResult,
+  SelectionResult,
+  Theme,
+  ViewportPoint,
+} from "../lib/types";
 
 export interface DocumentState {
   snapshot: DocumentSessionSnapshot | null;
   outline: OutlineNode[];
   render: RenderResult | null;
+  selection: SelectionResult | null;
   zoom: number;
   theme: Theme;
   background: string;
@@ -19,6 +27,7 @@ const idle: DocumentState = {
   snapshot: null,
   outline: [],
   render: null,
+  selection: null,
   zoom: 1,
   theme: "system",
   background: "#FFFFFF",
@@ -180,6 +189,34 @@ export function useDocument() {
     }
   }, [renderPage]);
 
+  const selectText = useCallback(
+    async (anchor: ViewportPoint, focus: ViewportPoint) => {
+      const current = snapshotRef.current;
+      if (!current) return;
+      try {
+        const result = await api.hitTestSelection(current.document_id, anchor, focus);
+        setState((prev) => ({ ...prev, selection: result }));
+      } catch (err) {
+        setState((prev) => ({ ...prev, error: String(err) }));
+      }
+    },
+    [],
+  );
+
+  const clearSelection = useCallback(() => {
+    setState((prev) => ({ ...prev, selection: null }));
+  }, []);
+
+  const copySelection = useCallback(async () => {
+    const current = snapshotRef.current;
+    if (!current || !state.selection) return;
+    try {
+      await api.copyText(current.document_id, state.selection.text);
+    } catch (err) {
+      setState((prev) => ({ ...prev, error: String(err) }));
+    }
+  }, [state.selection]);
+
   // Close on unmount: best-effort flush of per-PDF settings (design.md:167-171).
   useEffect(() => {
     const id = snapshotRef.current?.document_id;
@@ -189,5 +226,18 @@ export function useDocument() {
     };
   }, [state.snapshot?.document_id]);
 
-  return { state, open, goTo, back, setZoom, setTheme, setBackground, setFontFamily, setUiFontScale };
+  return {
+    state,
+    open,
+    goTo,
+    back,
+    setZoom,
+    setTheme,
+    setBackground,
+    setFontFamily,
+    setUiFontScale,
+    selectText,
+    clearSelection,
+    copySelection,
+  };
 }

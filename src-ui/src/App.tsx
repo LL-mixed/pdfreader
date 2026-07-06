@@ -16,11 +16,30 @@ function App() {
     setBackground,
     setFontFamily,
     setUiFontScale,
+    selectText,
+    clearSelection,
+    copySelection,
   } = useDocument();
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
 
   const snapshot = state.snapshot;
+
+  const handleSelect = (
+    anchor: { x: number; y: number },
+    focus: { x: number; y: number },
+  ) => {
+    if (!snapshot) return;
+    const viewportFor = (p: { x: number; y: number }) => ({
+      page: snapshot.current_page,
+      x: p.x,
+      y: p.y,
+      zoom: state.zoom,
+      viewport_width: snapshot.geometry.width_pt * state.zoom,
+      viewport_height: snapshot.geometry.height_pt * state.zoom,
+    });
+    void selectText(viewportFor(anchor), viewportFor(focus));
+  };
 
   return (
     <div className="app" style={{ fontFamily: state.fontFamily ?? undefined }}>
@@ -74,8 +93,25 @@ function App() {
           className="reader"
           style={{ background: state.background }}
           data-theme={state.theme}
+          onClick={() => clearSelection()}
         >
-          <PageView render={state.render} loading={state.loading} error={state.error} />
+          <PageView
+            render={state.render}
+            selection={state.selection}
+            loading={state.loading}
+            error={state.error}
+            onSelectStart={() => clearSelection()}
+            onSelect={handleSelect}
+          />
+          {state.selection && (
+            <button
+              type="button"
+              className="copy-button"
+              onClick={() => void copySelection()}
+            >
+              Copy
+            </button>
+          )}
         </main>
       </div>
     </div>
