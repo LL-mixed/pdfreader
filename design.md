@@ -10,6 +10,21 @@
 - `design-roadmap.svg`：分阶段交付路线图。
 - 所有设计图使用独立 SVG 文件，并在 Markdown 中引用；本文档不使用 ASCII art。
 
+## 项目规范约束
+
+P0 的第一项产物必须是仓库根目录的 `CLAUDE.md`。在 `CLAUDE.md` 合并前，只允许修改需求、设计和评审文档，不允许创建工程代码、引入新目录或初始化依赖。
+
+`CLAUDE.md` 必含章节：
+
+- 目录职责与命名：列出所有顶层目录、crate、UI 包和生成目录的职责。
+- 开发命令：列出 format、lint、test、build、run、clean 的本地命令。
+- 测试策略：说明每类测试的命令、fixture 位置和通过标准。
+- 构建与发布：说明 `cargo xtask build --target ... --out outputs/...` 的产物形态和签名边界。
+- 清理策略：说明 `outputs/`、缓存、日志、临时下载的保留与删除规则。
+- 代码约束：Unix 换行、行末无空字符、密钥不入库、禁止用 shell 脚本堆积平台逻辑。
+
+执行规则：AI 或人要新增目录、命令、构建产物或持久化文件时，必须先修改 `CLAUDE.md` 的对应章节，再提交实际变更；测试或 review 发现未登记目录时，应视为工程约束失败。
+
 ## 设计立场
 
 目标不是做一个功能堆叠型阅读器，而是做一个跨 macOS、Linux、Android 的长期可维护 PDF Reader：启动快、翻页稳、文本选择准、跳转可回退、设置能按文档记住。用户感知优先级高于内部实现优雅度：阅读连续性、输入响应、复制准确性、全屏和多标签体验必须优先保证。
@@ -38,10 +53,41 @@
 
 - JavaScript UI：负责阅读器界面、标签页、目录树、主题切换、全屏入口、选择交互反馈。
 - Rust Core：负责 PDF 文档模型、渲染调度、文本选择映射、链接跳转、返回栈、设置持久化、CLI。
-- PDF Engine：优先使用 PDFium 的 C API 或成熟 Rust 绑定。PDFium 对文本提取、链接、目录、渲染支持完整，许可证和跨平台可控性优于 Poppler/MuPDF 的默认选择。
+- PDF Engine：使用 `pdfium-render` 作为首选 Rust 绑定，底层绑定 PDFium C API。PDFium 对文本提取、链接、目录、渲染支持完整，许可证和跨平台可控性优于 Poppler/MuPDF 的默认选择。
 - App Shell：桌面优先 Tauri；Android 使用同一套前端和 Rust Core，通过移动端壳接入系统文件、剪贴板、全屏和安全存储。
 
 对用户的影响：同一套阅读逻辑覆盖三个平台，功能一致性更强；PDF 引擎替换成本被限制在 Rust Core 内，后续不需要重写 UI。
+
+### PDFium 选型与链接策略
+
+首选方案：
+
+- Rust 绑定：`pdfium-render`，封装在 `crates/pdfreader-pdf` 内，UI 和 Core 不直接依赖第三方 PDF API。
+- 二进制来源：P0/P1 使用 `bblanchon/pdfium-binaries` 的无 V8 预编译包固定版本；进入发布前评估是否自建 PDFium 以锁定供应链和裁剪体积。
+- 版本锁定：在 `xtask/pdfium-lock.json` 记录 PDFium 版本、下载 URL、SHA256、目标平台、许可证 NOTICE 输入文件。
+
+三平台链接策略：
+
+| 平台 | 首选链接方式 | 目标 ABI | 打包位置 |
+| --- | --- | --- | --- |
+| macOS | 动态链接 `libpdfium.dylib`，`xtask` 复制到 `.app/Contents/Frameworks/` | universal 或 `aarch64` + `x86_64` 分产物 | `outputs/macos/pdfreader.app.tar.gz` |
+| Linux | 动态链接 `libpdfium.so`，优先 glibc x64/arm64 | `x86_64-unknown-linux-gnu`、后续 arm64 | AppImage 内部 lib 目录 |
+| Android | 动态链接 `libpdfium.so` | 首版只承诺 `arm64-v8a`，模拟器可加 `x86_64` | `src-tauri/gen/android/app/src/main/jniLibs/<abi>/` |
+
+`pdfium-render` 只在 `pdfreader-pdf` 内出现。若 P1 spike 发现 Android 动态链接失败，可以保留 Rust 文档模型和 CLI，替换 Android 的渲染适配层，但不能让 UI 直接调用平台 PDF SDK。
+
+### Android 可行性与 Plan B
+
+Tauri 2 是首选壳，因为它的项目结构天然支持 JavaScript 前端、Rust 后端和移动端入口；移动端插件可用 Kotlin/Java 承接系统能力，并通过 JNI 调用 Rust `cdylib`。这能满足“Android 只有薄桥接层”的目标，但 PDFium `.so` 打包、JNI 初始化顺序和包体积必须在 P1 spike 中验证，不能等到 P4 才发现失败。
+
+P1 Android spike 通过标准：
+
+- `cargo tauri android build --debug` 能生成 APK，并包含 `arm64-v8a/libpdfium.so` 与应用 Rust `cdylib`。
+- Android 模拟器或真机能打开 fixture PDF、渲染第一页、提取第一页文本。
+- APK debug 包体积小于 80 MB；若超过，必须记录 PDFium 裁剪或拆 ABI 方案。
+- 首屏渲染不因 PDFium 初始化超过 3 秒；失败时 UI 显示可行动错误。
+
+失败判定：任一通过标准在两次独立构建后仍失败，即视为 Tauri Android 路径高风险。Plan B 为 `Capacitor + Android native shell + Rust cdylib/JNI`；保留 JavaScript UI 和 Rust Core，替换 Tauri 移动壳。Flutter 或纯 Kotlin 不作为首选 Plan B，因为会把 UI 重写成本扩大到整个产品。
 
 ### 为什么不使用纯浏览器 PDF.js
 
@@ -68,6 +114,40 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 
 前端不直接解析 PDF，不直接写 `~/.pdfreader/`，不直接推断 PDF 坐标。这样可以避免不同平台 UI 行为不一致。
 
+### IPC 契约
+
+桌面和 Android 统一使用 Tauri command/event/channel：
+
+- 普通请求使用 `invoke`：打开文档、获取目录、获取页面几何、获取文本层、跳转、设置读写。
+- 大数据使用 channel 或文件句柄：渲染位图不走 base64；后端写入受控 cache 文件或流式发送二进制块，前端拿 `asset://` 或一次性 blob URL 显示。
+- 后端状态变化使用 event：渲染完成、渲染失败、设置保存结果、导航栈变化、文档元数据变化。
+
+首版 command 清单：
+
+| Command | 输入 | 输出 |
+| --- | --- | --- |
+| `open_document` | path, optional page | `DocumentSessionSnapshot` |
+| `close_document` | document_id | ok |
+| `get_outline` | document_id | outline tree JSON |
+| `get_page_geometry` | document_id, page | `PageGeometry` |
+| `render_page` | document_id, page, scale, rotation | cache asset path + pixel size |
+| `get_text_layer` | document_id, page | `TextRun[]` |
+| `hit_test_selection` | document_id, anchor, focus | highlight rects + normalized text |
+| `navigate_to` | document_id, location, source | updated session snapshot |
+| `navigation_back` | document_id | updated session snapshot |
+| `settings_get` | document_id | `DocumentSettings` |
+| `settings_set` | document_id, patch | updated settings |
+
+首版 event 清单：
+
+| Event | 触发时机 | UI 行为 |
+| --- | --- | --- |
+| `document:rendered` | 页面渲染成功 | 替换占位或低清缓存 |
+| `document:render_failed` | 单页渲染失败 | 显示页内错误，不关闭文档 |
+| `document:navigation_changed` | 跳转栈变化 | 更新返回按钮显隐 |
+| `settings:saved` | 设置落盘成功 | 清除保存中状态 |
+| `settings:save_failed` | 设置落盘失败 | 提示继续阅读但设置未保存 |
+
 ## 模块设计
 
 ### App Shell
@@ -81,21 +161,29 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 - 调用 Rust Core 命令。
 - 输出二进制构建产物到 `outputs/`。
 
-建议目录：
+顶层目录必须与 Tauri 和 Cargo workspace 对齐：
 
 | 目录 | 职责 |
 | --- | --- |
+| `CLAUDE.md` | 项目规范，P0 第一项产物 |
+| `Cargo.toml` | Rust workspace 根配置 |
+| `package.json` | UI workspace 和脚本入口 |
 | `src-ui/` | JavaScript/TypeScript 前端应用 |
-| `src-core/` | Rust Core、CLI、PDF 模型、持久化 |
-| `src-shell/` | Tauri 或平台壳配置 |
-| `fixtures/` | 测试 PDF、字体、预期文本 |
+| `src-tauri/` | Tauri shell；包含 `tauri.conf.json`、capabilities、desktop main、mobile entry、生成的 Android 工程 |
+| `crates/pdfreader-core/` | 文档状态、设置模型、命令处理、错误类型 |
+| `crates/pdfreader-pdf/` | PDFium 绑定封装、页面渲染、文本层、链接、目录 |
+| `crates/pdfreader-store/` | `~/.pdfreader/` 持久化、索引、迁移 |
+| `crates/pdfreader-cli/` | 命令行接口 |
+| `crates/pdfreader-platform/` | 剪贴板、路径、全屏、文件打开等平台能力抽象 |
+| `xtask/` | Rust 实现的下载、构建、打包、清理和验证任务 |
+| `fixtures/` | 测试 PDF、字体、预期文本、预期结构化输出 |
 | `outputs/` | macOS、Linux、Android 构建产物 |
 
 如果项目后续引入新的目录，必须先在项目规范文档中定义职责、命名和清理策略，再放入代码。
 
 ### Rust Core
 
-核心 crate 建议拆分：
+核心 crate 拆分：
 
 | Crate | 职责 |
 | --- | --- |
@@ -136,11 +224,37 @@ PDF 页面渲染输出位图或 GPU 可上传纹理；文本选择基于后端�
 
 关键模型：
 
-- `DocumentId`：由规范化路径、文件大小、mtime、内容 hash 组合生成。
+- `DocumentId`：首次打开使用规范化路径、文件大小、mtime 生成临时 ID；后台懒计算内容 hash，完成后升级为稳定 ID 并迁移设置文件。
 - `PageId`：文档内页码，从 1 开始展示，内部可用 0-based。
 - `PageGeometry`：PDF 坐标、视口坐标、缩放、旋转。
 - `TextRun`：文本内容、字符范围、页面坐标。
 - `SelectionRange`：起点页、起点字符、终点页、终点字符。
+
+DocumentId 策略：
+
+- `TransientDocumentId = sha256(normalized_path + size + mtime)`，同步生成，用于 1.5 秒首屏目标。
+- `StableDocumentId = sha256(file_content)`，后台低优先级计算，不阻塞第一页渲染。
+- 稳定 ID 完成后，`pdfreader-store` 将临时设置文件原子迁移到稳定 ID；若已有稳定设置，以 `updated_at` 新者为准。
+- 文件路径变化但内容 hash 相同，应恢复同一 PDF 设置；内容 hash 尚未完成时允许先用临时设置。
+
+坐标系约定：
+
+- PDF 坐标：以页面左下角为原点，单位为 PDF point。
+- Viewport 坐标：以页面可视矩形左上角为原点，单位为 CSS pixel。
+- Bitmap 坐标：以渲染位图左上角为原点，单位为 device pixel。
+- `device_pixel_ratio` 只参与 viewport 到 bitmap 的渲染缩放，不进入文本命中模型。
+
+矩阵规则：
+
+```text
+viewport_to_pdf = inverse(page_transform)
+page_transform = translate(page_left, page_top)
+  * scale(zoom)
+  * rotate(page_rotation)
+  * flip_y(page_height)
+```
+
+实现时不允许在 UI 中手写坐标换算。前端只提交 `ViewportPoint { page, x, y, zoom, viewport_size }`，后端返回 PDF 坐标、字符范围和高亮矩形。旋转页面必须通过同一矩阵处理，禁止为 90/180/270 度散落 if 分支。
 
 选择流程：
 
@@ -149,6 +263,16 @@ PDF 页面渲染输出位图或 GPU 可上传纹理；文本选择基于后端�
 3. PDF 文本层命中字符范围。
 4. Rust Core 返回高亮矩形和规范化文本。
 5. 前端绘制高亮；复制时调用后端写剪贴板。
+
+跨页选择状态机：
+
+- `Idle`：无选择。
+- `Anchored`：按下或长按后记录 anchor 页和坐标。
+- `Extending`：移动过程中按页面顺序计算 anchor 到 focus 的规范化范围。
+- `Committed`：松开后固定 `SelectionRange`，显示复制入口。
+- `Cancelled`：Esc、点击空白或文档切换时清理选择。
+
+跨页范围按文档页码排序，反向拖动只影响 anchor/focus，不影响最终复制文本顺序。跨页复制必须保留段落换行，但不能插入页面页眉、页脚或不可见文本，具体规则由 fixture 固化。
 
 对用户的影响：复制出来的是真实文本，不是截图 OCR；跨页选择和缩放后的选择都保持准确。
 
@@ -202,9 +326,9 @@ Tab 关闭策略：
 | `~/.pdfreader/config.json` | 全局默认设置、最近文档、schema 版本 |
 | `~/.pdfreader/documents/{document_id}.json` | 每 PDF 设置 |
 | `~/.pdfreader/cache/` | 可清理渲染缓存 |
-| `~/.pdfreader/logs/` | 诊断日志，默认轮转 |
+| `~/.pdfreader/logs/` | 诊断日志，单文件 5 MB，最多 5 份轮转，保留 14 天 |
 
-Android 没有可靠的 Unix home 语义，应通过 `StorageProvider` 抽象映射到应用私有目录中的 `.pdfreader/`。UI 和 Core 都只感知逻辑路径，避免平台分支泄漏。
+Android 没有可靠的 Unix home 语义，应通过 `StorageProvider` 抽象映射到应用私有目录中的 `.pdfreader/`。首版使用 `getFilesDir()` 下的私有目录保存设置、索引和日志；`getExternalFilesDir()` 只用于用户主动导出的诊断包。UI 和 Core 都只感知逻辑路径，避免平台分支泄漏。
 
 设置 schema 示例只表达结构，不代表需求复制：
 
@@ -235,9 +359,10 @@ Android 没有可靠的 Unix home 语义，应通过 `StorageProvider` 抽象映
 字体：
 
 - 默认使用系统 UI 字体。
-- 用户可为阅读 UI 和可重排文本扩展分别设置字体。
-- 对 PDF 原始页面渲染，不能强行替换 PDF 内嵌字体；自定义字体主要作用于 UI、目录、文本选择浮层和未来可重排模式。
-- 如果需求后续要求替换 PDF 页面中的字体，需要明确为重新排版能力，不能假装是普通渲染设置。
+- 用户可为阅读 UI、目录、页码、浮层、设置面板和未来可重排文本扩展设置字体。
+- 对 PDF 原始页面渲染，不能强行替换 PDF 内嵌字体；首版不承诺“把 PDF 页面里的字体改成用户指定字体”。
+- PDF 缺失字体时允许通过 PDFium/平台字体回退提升可读性，但这属于兼容性处理，不是用户可控的字体替换功能。
+- 如果需求后续要求替换 PDF 页面中的字体，需要明确为重新排版或辅助阅读模式，单独设计文本抽取、分页、版式丢失提示和复制一致性。
 
 背景与主题：
 
@@ -320,11 +445,11 @@ struct DocumentSettings {
 
 ## 构建与发布
 
-目标平台：
+首版固定产物：
 
-- macOS：`.app`、`.dmg` 或压缩包，输出到 `outputs/macos/`。
-- Linux：AppImage、deb/rpm 或 tarball，输出到 `outputs/linux/`。
-- Android：APK 或 AAB，输出到 `outputs/android/`。
+- macOS：`pdfreader.app.tar.gz`，包含 `.app` 和 `libpdfium.dylib`，输出到 `outputs/macos/`。
+- Linux：`pdfreader.AppImage`，包含 `libpdfium.so`，输出到 `outputs/linux/`。
+- Android：`pdfreader-arm64-v8a-debug.apk`，输出到 `outputs/android/`；发布签名和 AAB 延后到明确商店发布需求后再设计。
 
 构建规则：
 
@@ -342,6 +467,19 @@ cargo xtask build --target android --out outputs/android
 ```
 
 `xtask` 用 Rust 实现，避免 shell 脚本堆积平台逻辑。
+
+本地完整验证命令：
+
+```bash
+cargo fmt --all -- --check
+cargo test --workspace
+cargo xtask verify-fixtures
+npm --prefix src-ui run lint
+npm --prefix src-ui run test
+cargo xtask build --target macos --out outputs/macos
+```
+
+Linux 和 Android 构建在对应平台或 CI runner 上执行；本地缺少目标平台依赖时，必须在验证记录中说明未执行原因，不能推断通过。
 
 ## 测试策略
 
@@ -372,6 +510,17 @@ cargo xtask build --target android --out outputs/android
 - `pdfreader settings set/get` 验证写入 `~/.pdfreader/` 的测试替身目录。
 - `pdfreader render` 输出 PNG，并做尺寸和像素快照校验。
 
+### Fixture 管理
+
+fixture 必须可追溯、体积可控、license 清楚：
+
+- `fixtures/pdfs/generated/`：项目自造 PDF，优先用 Rust 测试工具生成，覆盖空白页、目录、内部链接、旋转页、双栏文本、透明背景、加密/损坏样本。
+- `fixtures/pdfs/third-party/`：第三方公开样本，必须附 `SOURCE.md` 记录来源 URL、license、下载日期、SHA256；单文件超过 5 MB 需要说明必要性。
+- `fixtures/expected/`：outline、links、text、geometry、settings 的 JSON 预期输出。
+- `fixtures/golden/`：渲染黄金图只用于少量关键样本；跨平台允许小阈值像素差，默认使用尺寸、主色块、文本区域 bbox 和 perceptual hash，不要求逐像素完全一致。
+
+CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样本必须通过 `xtask fetch-fixtures` 固定 URL 和 SHA256，并在 `CLAUDE.md` 写清缓存清理规则。
+
 ### UI 测试
 
 建议使用 Playwright：
@@ -401,6 +550,13 @@ cargo xtask build --target android --out outputs/android
 
 用户影响：大文档不会因为等待完整解析而卡住，移动端不会因为缓存过度导致系统杀进程。
 
+测量方法：
+
+- 基准 PDF：`fixtures/pdfs/generated/` 中的 10 页文本 PDF、100 页混合图文 PDF、含目录和内部链接 PDF、旋转页 PDF。
+- 指标采集：CLI 用 `cargo xtask bench-open --fixture ...` 记录打开、解析第一页、渲染第一页、文本层提取耗时；GUI 用 Playwright 记录从打开命令到第一页 canvas/图片可见的时间。
+- 设备记录：每次性能报告必须记录 OS、CPU 架构、内存、是否冷启动、PDFium 版本。
+- 通过标准：不能用单次最好值；每项至少 5 次，取中位数，并保留原始 JSON。
+
 ## 安全与隐私
 
 - 默认不上传 PDF，不引入远程解析。
@@ -426,6 +582,7 @@ cargo xtask build --target android --out outputs/android
 
 交付：
 
+- `CLAUDE.md` 项目规范文件。
 - Rust workspace 和 JavaScript UI 工程。
 - Tauri/移动端壳的最小启动。
 - `pdfreader-cli` 输出版本号和 help。
@@ -434,6 +591,7 @@ cargo xtask build --target android --out outputs/android
 
 验收：
 
+- `CLAUDE.md` 已登记所有顶层目录、命令、清理策略和验证命令。
 - `cargo test --workspace` 通过。
 - 前端 lint/test 通过。
 - `pdfreader --help` 可运行。
@@ -449,12 +607,14 @@ cargo xtask build --target android --out outputs/android
 - 页面渲染 API。
 - `pdfreader render` CLI。
 - macOS/Linux 桌面打开 PDF。
+- Android PDFium spike：验证 APK 打包、`libpdfium.so` 加载、第一页渲染和文本提取。
 
 验收：
 
 - fixture PDF 第一页渲染黄金图通过。
 - GUI 打开 PDF 显示第一页。
 - 渲染失败不会导致应用退出。
+- Android spike 通过本设计的包体积、链接、渲染、文本提取标准；失败则切换到 Plan B 评估，不进入 P4。
 
 ### P2：目录、跳转、缩放
 
@@ -515,11 +675,12 @@ cargo xtask build --target android --out outputs/android
 
 | 风险 | 影响 | 应对 |
 | --- | --- | --- |
-| PDFium 体积或 Android 集成复杂 | Android 包体和构建难度上升 | P1 结束前做 Android spike，失败时评估平台特定 renderer |
-| PDF 文本选择坐标不稳定 | 复制体验差 | 早期建立含旋转、双栏、不同字体的 fixture |
-| 自定义字体被误解为替换 PDF 内字体 | 用户预期偏差 | UI 文案区分阅读界面字体与 PDF 原始字体 |
+| PDFium 体积或 Android 集成复杂 | Android 包体和构建难度上升 | P1 做 Android spike；失败时切换到 `Capacitor + Android native shell + Rust cdylib/JNI` 评估 |
+| PDF 文本选择坐标不稳定 | 复制体验差 | 后端统一矩阵换算，早期建立含旋转、双栏、不同字体的 fixture |
+| 自定义字体被误解为替换 PDF 内字体 | 用户预期偏差 | 设计明确首版只影响阅读 UI 和可重排扩展，不改写 PDF 原始页面字体 |
 | 多 tab 缓存占用过高 | 移动端卡顿或被杀 | 按 tab 活跃度限制页面缓存和纹理缓存 |
 | per-pdf 设置路径跨平台差异 | Android 与桌面行为不一致 | 用 StorageProvider 抽象，测试中强制切换后端 |
+| PDFium 二进制许可证或 NOTICE 缺失 | 无法合规分发 | `xtask/pdfium-lock.json` 记录来源、SHA256、license 输入，打包时生成 NOTICE |
 
 ## 立即下一步
 
