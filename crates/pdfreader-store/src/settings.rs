@@ -6,7 +6,6 @@
 //! time via [`crate::paths::StorePaths::ensure_dirs`].
 
 use std::fs::File;
-use std::io::Write;
 use std::path::Path;
 
 use pdfreader_core::error::{Error, Result};
@@ -35,8 +34,7 @@ pub fn load(paths: &StorePaths, id: &DocumentId) -> Result<DocumentSettingsV1> {
 pub fn save(paths: &StorePaths, settings: &DocumentSettingsV1) -> Result<()> {
     let target = paths.document_path(&settings.document_id);
     write_atomic(&target, |writer| {
-        serde_json::to_writer_pretty(writer, settings)
-            .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err))
+        serde_json::to_writer_pretty(writer, settings).map_err(std::io::Error::other)
     })
 }
 
