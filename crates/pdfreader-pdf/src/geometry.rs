@@ -6,7 +6,7 @@ pub struct PageGeometry {
     pub page: PageNumber,
     pub width_pt: f64,
     pub height_pt: f64,
-    pub rotation: u8,
+    pub rotation: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

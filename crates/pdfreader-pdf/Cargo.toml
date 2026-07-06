@@ -9,10 +9,14 @@ repository.workspace = true
 [dependencies]
 pdfreader-core = { path = "../pdfreader-core" }
 pdfium-render = { version = "=0.9.2", features = ["image_025"] }
+image = "=0.25.10"
 serde = { version = "=1.0.228", features = ["derive"] }
+thiserror = "=2.0.18"
 
 [dev-dependencies]
 serde_json = "=1.0.150"
+tempfile = "=3.14.0"
+pdfreader-testkit = { path = "../pdfreader-testkit" }
 
 [lints]
 workspace = true

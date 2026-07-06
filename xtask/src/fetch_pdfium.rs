@@ -65,7 +65,8 @@ pub fn fetch_host(lock: &PdfiumLock, workspace_root: &Path) -> Result<PathBuf, F
     let install_dir = install_root(workspace_root, &lock.version);
     let sentinel = install_dir.join(".installed");
     if sentinel.exists() {
-        return Ok(install_dir.clone());
+        let lib_dir = find_library_dir(&install_dir, &host)?;
+        return Ok(lib_dir);
     }
 
     eprintln!(
@@ -88,11 +89,35 @@ pub fn fetch_host(lock: &PdfiumLock, workspace_root: &Path) -> Result<PathBuf, F
     fs::remove_dir_all(&install_dir).ok();
     fs::create_dir_all(&install_dir)?;
     extract_tgz(&bytes, &install_dir)?;
-    ensure_library_present(&install_dir, &host)?;
 
+    let lib_dir = find_library_dir(&install_dir, &host)?;
     fs::write(&sentinel, &actual)?;
-    eprintln!("fetch-pdfium: installed to {}", install_dir.display());
-    Ok(install_dir)
+    eprintln!("fetch-pdfium: installed to {}", lib_dir.display());
+    Ok(lib_dir)
+}
+
+fn find_library_dir(install_dir: &Path, host: &HostPlatform) -> Result<PathBuf, FetchError> {
+    if let Some(dir) = find_dir_with_library(install_dir, host) {
+        return Ok(dir);
+    }
+    Err(FetchError::ArchiveMissingLibrary)
+}
+
+fn find_dir_with_library(dir: &Path, host: &HostPlatform) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_dir_with_library(&path, host) {
+                return Some(found);
+            }
+        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if host.matches_library_name(name) {
+                return path.parent().map(Path::to_path_buf);
+            }
+        }
+    }
+    None
 }
 
 fn download(url: &str) -> Result<Vec<u8>, FetchError> {
@@ -121,39 +146,4 @@ fn extract_tgz(bytes: &[u8], dest: &Path) -> Result<(), FetchError> {
     let mut archive = tar::Archive::new(decoder);
     archive.unpack(dest)?;
     Ok(())
-}
-
-fn ensure_library_present(install_dir: &Path, host: &HostPlatform) -> Result<(), FetchError> {
-    // bblanchon/pdfium-binaries ships the library under `lib/`.
-    let lib_dir = install_dir.join("lib");
-    if lib_dir.is_dir() {
-        let found = walkdir_has_library(&lib_dir, host);
-        if found {
-            return Ok(());
-        }
-    }
-    // Some archives place the library at the root.
-    if walkdir_has_library(install_dir, host) {
-        return Ok(());
-    }
-    Err(FetchError::ArchiveMissingLibrary)
-}
-
-fn walkdir_has_library(dir: &Path, host: &HostPlatform) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if walkdir_has_library(&path, host) {
-                return true;
-            }
-        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if host.matches_library_name(name) {
-                return true;
-            }
-        }
-    }
-    false
 }
