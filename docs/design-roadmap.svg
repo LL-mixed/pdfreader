@@ -39,6 +39,7 @@
   <text class="text" x="315" y="398">PDFium integration</text>
   <text class="text" x="315" y="422">Open PDF</text>
   <text class="text" x="315" y="446">render CLI</text>
+  <text class="text" x="315" y="458">Android PDFium spike</text>
 
   <circle class="dot" cx="600" cy="300" r="7"/>
   <rect class="phase p2" x="510" y="115" width="190" height="130"/>
