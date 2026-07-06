@@ -28,4 +28,11 @@ impl PdfiumLock {
         serde_json::from_str(&text)
             .map_err(|err| format!("failed to parse {}: {err}", path.display()))
     }
+
+    pub fn write(&self, workspace_root: &Path) -> Result<(), String> {
+        let path = workspace_root.join("xtask").join("pdfium-lock.json");
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|err| format!("failed to serialize lock: {err}"))?;
+        fs::write(&path, text).map_err(|err| format!("failed to write {}: {err}", path.display()))
+    }
 }

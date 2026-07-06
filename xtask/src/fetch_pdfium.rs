@@ -54,11 +54,11 @@ pub fn install_root(workspace_root: &Path, version: &str) -> PathBuf {
 
 /// Fetch the host's PDFium binary and return the directory containing the
 /// dynamic library. The directory is suitable for `PDFIUM_DYNAMIC_LIB_PATH`.
-pub fn fetch_host(lock: &PdfiumLock, workspace_root: &Path) -> Result<PathBuf, FetchError> {
+pub fn fetch_host(lock: &mut PdfiumLock, workspace_root: &Path) -> Result<PathBuf, FetchError> {
     let host = HostPlatform::detect().ok_or_else(|| {
         FetchError::LockFile("no pdfium binary registered for the host platform".into())
     })?;
-    let entry = lock.platforms.get(host.lock_key()).ok_or_else(|| {
+    let entry = lock.platforms.get_mut(host.lock_key()).ok_or_else(|| {
         FetchError::LockFile(format!("platform {} not in lock file", host.lock_key()))
     })?;
 
@@ -79,6 +79,8 @@ pub fn fetch_host(lock: &PdfiumLock, workspace_root: &Path) -> Result<PathBuf, F
 
     if entry.sha256 == "TBD" {
         eprintln!("fetch-pdfium: sha256 was TBD; recording {actual}. Re-run to verify.");
+        entry.sha256 = actual.clone();
+        lock.write(workspace_root).map_err(FetchError::LockFile)?;
     } else if entry.sha256 != actual {
         return Err(FetchError::HashMismatch {
             expected: entry.sha256.clone(),

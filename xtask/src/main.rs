@@ -58,8 +58,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let workspace_root = workspace_root()?;
     match cli.command {
         Commands::FetchPdfium => {
-            let lock = PdfiumLock::read(&workspace_root)?;
-            let install_dir = fetch_pdfium::fetch_host(&lock, &workspace_root)
+            let mut lock = PdfiumLock::read(&workspace_root)?;
+            let install_dir = fetch_pdfium::fetch_host(&mut lock, &workspace_root)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             println!("PDFIUM_DYNAMIC_LIB_PATH={}", install_dir.display());
             Ok(())

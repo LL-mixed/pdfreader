@@ -4,20 +4,20 @@
   "license": "BSD-3-Clause",
   "notice_url": "https://github.com/bblanchon/pdfium-binaries/blob/master/LICENSE",
   "platforms": {
-    "macos-arm64": {
-      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-mac-arm64.tgz",
-      "sha256": "TBD"
-    },
-    "macos-x64": {
-      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-mac-x64.tgz",
-      "sha256": "TBD"
-    },
     "linux-x64": {
       "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-linux-x64.tgz",
       "sha256": "TBD"
     },
+    "macos-arm64": {
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-mac-arm64.tgz",
+      "sha256": "9acf49e46c68992cd40810e88264b1ad171805d02fd41c4cca336aad6653b333"
+    },
     "android-arm64": {
       "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-android-arm64.tgz",
+      "sha256": "TBD"
+    },
+    "macos-x64": {
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-mac-x64.tgz",
       "sha256": "TBD"
     }
   }
