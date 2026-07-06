@@ -1,0 +1,1001 @@
+{
+  "id": "c9b0866c-3fd1-4d2c-bcb3-0812b0c7ce56",
+  "name": "New Flow",
+  "nodes": [
+    {
+      "id": "c855e86a-8890-4ac1-90a1-7ad4382a429f",
+      "node_type": "Start",
+      "x": -100.63788,
+      "y": -100.40557,
+      "label": "Start",
+      "agent_id": "3ad034b4-7c91-4cc3-bfd1-a6a2f2f73108",
+      "agent_overrides": {
+        "sys_prompt": "如果当前目录不是一个 git repo 那么就初始化一个 git repo,创建 gitignore;把 req.md 加到 gitignore 中并提交.\n\n",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 300000,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "ff193669-2c1d-4215-b440-342b47e744f2",
+      "node_type": "Loop",
+      "x": 216.9483,
+      "y": 200.64436,
+      "label": "Loop",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": false
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "5190fded-9126-4782-8e85-842f397139d2",
+      "node_type": "Agent",
+      "x": 552.23047,
+      "y": 57.70703,
+      "label": "Agent",
+      "agent_id": "52e12a29-f72e-4420-b956-2f045fe17b99",
+      "agent_overrides": {
+        "sys_prompt": "review @req.md 和 @design.md 中的内容, 判断是否 90% 确信基于 design.md 可以开始做实现;如果有疑问,把疑问详细的记录到 r0.md 中;",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 1200000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "1310e1e8-2890-465c-b65f-4401061454ca",
+      "node_type": "Break",
+      "x": 1246.8287,
+      "y": 81.62264,
+      "label": "Break",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": "skip_reset_and_break"
+      }
+    },
+    {
+      "id": "7d4f557e-0c73-45d6-a327-47961f282f03",
+      "node_type": "End",
+      "x": 1497.9502,
+      "y": 1037.7405,
+      "label": "End",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "0230fe4e-9bb8-440b-b750-2c6f0c0da02c",
+      "node_type": "Agent",
+      "x": 98.14174,
+      "y": 30.249287,
+      "label": "Agent",
+      "agent_id": "3e1aff98-0047-40ae-bf6c-ae25de8681e2",
+      "agent_overrides": {
+        "sys_prompt": "根据 @req.md 的内容,做一个详细的设计和实施计划,保存到 design.md 中;要求: \n- 在 design.md 中引用 @req.md 但不要修改 req.md 也不要把 req.md 内容拷贝到 design.md 中;\n- 不使用 ascii art, 而是使用 svg 表达为单独矢量图然后在 markdown 中引用; \n- 基于'资深全栈设计师'的人设做系统设计,禁止问问题;\n- 在design.md 中明确,除非特定目标平台,比如 android/IOS ,尽量分为前后端设计,后端实现语言优选 rust,其次为 c++/c;禁止使用 java,go;前端实现语言首选javascript;\n完成后将 design.md 添加到 git 并提交;",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 1200000,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "195776d8-65e2-4280-960a-acdbf9a58759",
+      "node_type": "Agent",
+      "x": 551.9922,
+      "y": 174.05469,
+      "label": "Agent",
+      "agent_id": "3ad034b4-7c91-4cc3-bfd1-a6a2f2f73108",
+      "agent_overrides": {
+        "sys_prompt": "review @req.md 和 @design.md 中的内容, 判断是否 90% 确信基于 design.md 可以开始做实现;如果有疑问,把疑问详细的记录到 r1.md 中;",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 1200000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "a019a064-73af-446e-b34f-2e0c320febdc",
+      "node_type": "Condition",
+      "x": 961.60547,
+      "y": -29.332031,
+      "label": "Condition",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": "d4ce398d-cb60-49bc-95aa-f234972d2e47",
+        "agent_overrides": {
+          "sys_prompt": "评估 @design.md 是否能 95% 确信足够清楚可以满足用来指导实现了.@r0.md 和 @r1.md 中记录的疑问是否能被更新后的 @design.md 回答.如果是就输出'skip_reset_and_break'并返回false否则输出'skip_reset_and_continue'并返回 true;",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": 300000,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "35492b87-c720-42a0-b301-e263c8a0f580",
+      "node_type": "Agent",
+      "x": 841.76953,
+      "y": 113.625,
+      "label": "Agent",
+      "agent_id": "3e1aff98-0047-40ae-bf6c-ae25de8681e2",
+      "agent_overrides": {
+        "sys_prompt": "对于 @design.md 中的设计, agent 的 review 意见 @r0.md 和 @r1.md  记录.对于记录中的疑问,分别进行澄清和设计改进,修订更新 @design.md 以及r0.md 和 r1.md;完成后commit 对 design.md 的修订;",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 1200000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "7cf4fb7a-56e3-46be-979c-b7b9c827412b",
+      "node_type": "Loop",
+      "x": 289.71918,
+      "y": 520.32404,
+      "label": "Loop",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 2,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "4f72db87-54b6-4c82-a0f8-03a6f9bf0511",
+      "node_type": "Agent",
+      "x": 617.0903,
+      "y": 596.6639,
+      "label": "Agent",
+      "agent_id": "3ad034b4-7c91-4cc3-bfd1-a6a2f2f73108",
+      "agent_overrides": {
+        "sys_prompt": " 按照 @docs/design.md 的设计开始做实现;要求:\n- 分为多个小模块分小模块实现的方式进行,小模块实现后及时 commit\n- git 提交时在提交记录中加上 co-worked-with: kimi2.7 & Claude Code",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 600000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "0274588f-9a9e-49ee-a256-f896c5762af9",
+      "node_type": "Agent",
+      "x": 618.5662,
+      "y": 727.66986,
+      "label": "Agent",
+      "agent_id": "52e12a29-f72e-4420-b956-2f045fe17b99",
+      "agent_overrides": {
+        "sys_prompt": " 按照 @docs/design.md 的设计开始做实现;要求:\n- 分为多个小模块分小模块实现的方式进行,小模块实现后及时 commit\n- git 提交时在提交记录中加上 co-worked-with: GLM5.2 & OpenCode",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 600000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "3a9cd8de-b567-4daa-b7ea-daa218ca1b04",
+      "node_type": "Agent",
+      "x": 899.1092,
+      "y": 726.9316,
+      "label": "Agent",
+      "agent_id": "3ad034b4-7c91-4cc3-bfd1-a6a2f2f73108",
+      "agent_overrides": {
+        "sys_prompt": " 按照 @docs/design.md 的设计对齐当前实现状况并做相应的实现和修复补齐缺口;要求:\n- 分为小模块修复的方式进行对齐修复,小模块修复后及时 commit\n- git 提交时在提交记录中加上 co-worked-with: KiMi 2.7 & OpenCode",
+        "input_file": "",
+        "output_file": "o.log",
+        "timeout_ms": 600000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "5be5e873-391d-4393-a538-77add57cb3b3",
+      "node_type": "Agent",
+      "x": 897.6137,
+      "y": 595.6834,
+      "label": "Agent",
+      "agent_id": "7373981e-7a6f-4f82-b779-23b74ee2ba82",
+      "agent_overrides": {
+        "sys_prompt": " 按照 @docs/design.md 的设计对齐当前实现状况并做相应的实现和修复补齐缺口;要求:\n- 分为小模块修复的方式进行对齐修复,小模块修复后及时 commit\n- git 提交时在提交记录中加上 co-worked-with: DeepSeekV4 & OpenCode",
+        "input_file": "",
+        "output_file": "o.log",
+        "timeout_ms": 600000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "8edc2a56-f0f2-4372-ae48-a51e8c445faf",
+      "node_type": "Condition",
+      "x": 1403.9894,
+      "y": 535.5038,
+      "label": "Condition",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": "52e12a29-f72e-4420-b956-2f045fe17b99",
+        "agent_overrides": {
+          "sys_prompt": "根据当前repo 中的现状实现,评估是否完全达成了@docs/design.md 中的设计,是否可以满足 req.md, 如果上述评估都 95% 以上确信达成则输出'skip_rest_and_break'并返回false否则输出'need_continue'并返回 true",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": -1,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "d5ec1986-b2f0-46e2-86ef-92a5859b9f10",
+      "node_type": "Agent",
+      "x": 1175.8341,
+      "y": 650.9611,
+      "label": "Agent",
+      "agent_id": "52e12a29-f72e-4420-b956-2f045fe17b99",
+      "agent_overrides": {
+        "sys_prompt": "对于上述 branch 中的内容进行评估.每个 branch 对应的 workdir 可能是个 git repo;需要将上述 branch 中的内容合并到当前目录;branch 中的 git 历史作为参考即可,不需要 per-commit 合并,而是作为'内容择优合并'的方式进行;合并完成后做 git commit;",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 2400000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "6636a51a-e0b0-4094-87db-a64845b17558",
+      "node_type": "Break",
+      "x": 1628.8234,
+      "y": 753.4938,
+      "label": "Break",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": "skip_rest_and_break"
+      }
+    },
+    {
+      "id": "621754f0-efa6-43ef-9b48-cf742aa8bfd2",
+      "node_type": "Continue",
+      "x": 675.2337,
+      "y": -66.79924,
+      "label": "Continue",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": "skip_reset_and_continue"
+      }
+    },
+    {
+      "id": "79d4aabd-ba21-4e6f-b262-3109919a5bab",
+      "node_type": "Continue",
+      "x": 1146.0392,
+      "y": 442.58,
+      "label": "Continue",
+      "agent_id": null,
+      "agent_overrides": {
+        "sys_prompt": "",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": null,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": "need_continue"
+      }
+    },
+    {
+      "id": "08c6cde6-8b78-40d3-bbcf-d5be07417e66",
+      "node_type": "Agent",
+      "x": 164.58911,
+      "y": 363.32678,
+      "label": "Agent",
+      "agent_id": "52e12a29-f72e-4420-b956-2f045fe17b99",
+      "agent_overrides": {
+        "sys_prompt": "清理 rr*.md 文件,然后将 @designmd 放到 docs 目录中去,如果当前目录不是 git repo 则初始化为 git repo, 并且  git  add docs/design.md 然后 commit; ",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": 1200000,
+        "on_timeout": "skip",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    },
+    {
+      "id": "319bf402-6d7a-45be-b773-45411e171785",
+      "node_type": "Agent",
+      "x": 581.5312,
+      "y": 1036.964,
+      "label": "Agent",
+      "agent_id": "3ad034b4-7c91-4cc3-bfd1-a6a2f2f73108",
+      "agent_overrides": {
+        "sys_prompt": "根据当前repo 中的现状,评估是否达成req.md 中的需求;把必要的文件做 git commit 提交;构建生成交付件放到 output 目录中.构建到 output 中的交付件需要是目标平台上的最终可运行app,比如目标如果是 android app 则 交付件应该是 apk 文件;如果目标平台是 macos 那么交付件应该是打包好的.app",
+        "input_file": "",
+        "output_file": "",
+        "timeout_ms": -1,
+        "on_timeout": "stop",
+        "output_append": false
+      },
+      "loop_config": {
+        "condition_type": "MaxIterations",
+        "max_iterations": 3,
+        "until_output": "",
+        "fork_workdir": true
+      },
+      "condition_config": {
+        "agent_id": null,
+        "agent_overrides": {
+          "sys_prompt": "",
+          "input_file": "",
+          "output_file": "",
+          "timeout_ms": null,
+          "on_timeout": "stop",
+          "output_append": false
+        }
+      },
+      "break_continue_config": {
+        "match_text": ""
+      }
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "ff193669-2c1d-4215-b440-342b47e744f2",
+      "from_port": "Body",
+      "to_node": "5190fded-9126-4782-8e85-842f397139d2",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "c855e86a-8890-4ac1-90a1-7ad4382a429f",
+      "from_port": "Output",
+      "to_node": "0230fe4e-9bb8-440b-b750-2c6f0c0da02c",
+      "to_port": "Input",
+      "start_ctrl": [
+        89.92578,
+        11.761719
+      ],
+      "end_ctrl": [
+        -103.8125,
+        -10.464844
+      ]
+    },
+    {
+      "from_node": "0230fe4e-9bb8-440b-b750-2c6f0c0da02c",
+      "from_port": "Output",
+      "to_node": "ff193669-2c1d-4215-b440-342b47e744f2",
+      "to_port": "Input",
+      "start_ctrl": [
+        121.953125,
+        51.0
+      ],
+      "end_ctrl": [
+        -211.1836,
+        -28.480469
+      ]
+    },
+    {
+      "from_node": "ff193669-2c1d-4215-b440-342b47e744f2",
+      "from_port": "Body",
+      "to_node": "195776d8-65e2-4280-960a-acdbf9a58759",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "5190fded-9126-4782-8e85-842f397139d2",
+      "from_port": "Output",
+      "to_node": "35492b87-c720-42a0-b301-e263c8a0f580",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "195776d8-65e2-4280-960a-acdbf9a58759",
+      "from_port": "Output",
+      "to_node": "35492b87-c720-42a0-b301-e263c8a0f580",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "35492b87-c720-42a0-b301-e263c8a0f580",
+      "from_port": "Output",
+      "to_node": "a019a064-73af-446e-b34f-2e0c320febdc",
+      "to_port": "Input",
+      "start_ctrl": [
+        75.015625,
+        -34.085938
+      ],
+      "end_ctrl": [
+        -113.046875,
+        -3.0234375
+      ]
+    },
+    {
+      "from_node": "a019a064-73af-446e-b34f-2e0c320febdc",
+      "from_port": "Else",
+      "to_node": "1310e1e8-2890-465c-b65f-4401061454ca",
+      "to_port": "Input",
+      "start_ctrl": [
+        98.79143,
+        32.10586
+      ],
+      "end_ctrl": [
+        -71.43426,
+        -23.911585
+      ]
+    },
+    {
+      "from_node": "7cf4fb7a-56e3-46be-979c-b7b9c827412b",
+      "from_port": "Body",
+      "to_node": "4f72db87-54b6-4c82-a0f8-03a6f9bf0511",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "7cf4fb7a-56e3-46be-979c-b7b9c827412b",
+      "from_port": "Body",
+      "to_node": "0274588f-9a9e-49ee-a256-f896c5762af9",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "4f72db87-54b6-4c82-a0f8-03a6f9bf0511",
+      "from_port": "Output",
+      "to_node": "5be5e873-391d-4393-a538-77add57cb3b3",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "0274588f-9a9e-49ee-a256-f896c5762af9",
+      "from_port": "Output",
+      "to_node": "3a9cd8de-b567-4daa-b7ea-daa218ca1b04",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "5be5e873-391d-4393-a538-77add57cb3b3",
+      "from_port": "Output",
+      "to_node": "d5ec1986-b2f0-46e2-86ef-92a5859b9f10",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "3a9cd8de-b567-4daa-b7ea-daa218ca1b04",
+      "from_port": "Output",
+      "to_node": "d5ec1986-b2f0-46e2-86ef-92a5859b9f10",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "d5ec1986-b2f0-46e2-86ef-92a5859b9f10",
+      "from_port": "Output",
+      "to_node": "8edc2a56-f0f2-4372-ae48-a51e8c445faf",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    },
+    {
+      "from_node": "8edc2a56-f0f2-4372-ae48-a51e8c445faf",
+      "from_port": "Else",
+      "to_node": "6636a51a-e0b0-4094-87db-a64845b17558",
+      "to_port": "Input",
+      "start_ctrl": [
+        82.63672,
+        59.717163
+      ],
+      "end_ctrl": [
+        -157.33984,
+        -60.26172
+      ]
+    },
+    {
+      "from_node": "a019a064-73af-446e-b34f-2e0c320febdc",
+      "from_port": "Then",
+      "to_node": "621754f0-efa6-43ef-9b48-cf742aa8bfd2",
+      "to_port": "Input",
+      "start_ctrl": [
+        211.94925,
+        -129.02618
+      ],
+      "end_ctrl": [
+        -397.47995,
+        -116.959045
+      ]
+    },
+    {
+      "from_node": "8edc2a56-f0f2-4372-ae48-a51e8c445faf",
+      "from_port": "Then",
+      "to_node": "79d4aabd-ba21-4e6f-b262-3109919a5bab",
+      "to_port": "Input",
+      "start_ctrl": [
+        247.7893,
+        -192.00551
+      ],
+      "end_ctrl": [
+        -216.28644,
+        -184.46605
+      ]
+    },
+    {
+      "from_node": "ff193669-2c1d-4215-b440-342b47e744f2",
+      "from_port": "Exit",
+      "to_node": "08c6cde6-8b78-40d3-bbcf-d5be07417e66",
+      "to_port": "Input",
+      "start_ctrl": [
+        238.31743,
+        41.85667
+      ],
+      "end_ctrl": [
+        -248.70752,
+        -62.59909
+      ]
+    },
+    {
+      "from_node": "08c6cde6-8b78-40d3-bbcf-d5be07417e66",
+      "from_port": "Output",
+      "to_node": "7cf4fb7a-56e3-46be-979c-b7b9c827412b",
+      "to_port": "Input",
+      "start_ctrl": [
+        142.00645,
+        26.564554
+      ],
+      "end_ctrl": [
+        -160.12115,
+        -19.75244
+      ]
+    },
+    {
+      "from_node": "7cf4fb7a-56e3-46be-979c-b7b9c827412b",
+      "from_port": "Exit",
+      "to_node": "319bf402-6d7a-45be-b773-45411e171785",
+      "to_port": "Input",
+      "start_ctrl": [
+        132.01361,
+        183.95078
+      ],
+      "end_ctrl": [
+        -157.36044,
+        -210.73488
+      ]
+    },
+    {
+      "from_node": "319bf402-6d7a-45be-b773-45411e171785",
+      "from_port": "Output",
+      "to_node": "7d4f557e-0c73-45d6-a327-47961f282f03",
+      "to_port": "Input",
+      "start_ctrl": null,
+      "end_ctrl": null
+    }
+  ],
+  "workdir": "."
+}
