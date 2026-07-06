@@ -418,6 +418,30 @@ mod tests {
     }
 
     #[test]
+    fn generate_golden_sample_if_pdfium_available() {
+        if std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_err() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let root = workspace_root().unwrap();
+        let generated = root.join("fixtures/pdfs/generated");
+        let golden = root.join("fixtures/golden");
+        let _ = fs::create_dir_all(&generated);
+        let _ = fs::create_dir_all(&golden);
+
+        let pdf = generated.join("single_page_text.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "golden sample").unwrap();
+
+        let doc = pdfreader_pdf::Document::open(&pdf).unwrap();
+        let rendered = doc
+            .render_page(pdfreader_core::types::PageNumber::new(1), 1.0)
+            .unwrap();
+        let out = golden.join("single_page_text_p1.png");
+        fs::write(&out, &rendered.bytes).unwrap();
+        println!("wrote golden sample: {}", out.display());
+    }
+
+    #[test]
     fn verify_fixtures_passes_on_valid_tree() {
         let dir = tempfile::tempdir().unwrap();
         write_valid_fixture_tree(dir.path());

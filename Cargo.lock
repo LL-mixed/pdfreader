@@ -2859,8 +2859,10 @@ dependencies = [
 name = "pdfreader-testkit"
 version = "0.1.0"
 dependencies = [
+ "image",
  "pdf-writer",
  "tempfile",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

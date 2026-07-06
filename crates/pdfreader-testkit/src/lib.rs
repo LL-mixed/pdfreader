@@ -4,6 +4,8 @@
 //! test scenarios: blank pages, multi-page documents, outlines, links, and
 //! rotated pages.
 
+pub mod golden;
+
 use pdf_writer::{
     types::ActionType, types::AnnotationType, Content, Finish, Name, Pdf, Rect, Ref, Str, TextStr,
 };
