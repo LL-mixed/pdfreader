@@ -1,0 +1,57 @@
+//! Host platform detection for PDFium binary selection.
+
+#[derive(Debug, Clone, Copy)]
+pub struct HostPlatform {
+    os: &'static str,
+    arch: &'static str,
+}
+
+impl HostPlatform {
+    pub fn detect() -> Option<Self> {
+        let os = std::env::consts::OS;
+        let arch = std::env::consts::ARCH;
+        match (os, arch) {
+            ("macos", "aarch64") => Some(Self {
+                os: "macos",
+                arch: "arm64",
+            }),
+            ("macos", "x86_64") => Some(Self {
+                os: "macos",
+                arch: "x64",
+            }),
+            ("linux", "x86_64") => Some(Self {
+                os: "linux",
+                arch: "x64",
+            }),
+            ("linux", "aarch64") => Some(Self {
+                os: "linux",
+                arch: "arm64",
+            }),
+            ("android", "aarch64") => Some(Self {
+                os: "android",
+                arch: "arm64",
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn lock_key(&self) -> &'static str {
+        match (self.os, self.arch) {
+            ("macos", "arm64") => "macos-arm64",
+            ("macos", "x64") => "macos-x64",
+            ("linux", "x64") => "linux-x64",
+            ("linux", "arm64") => "linux-arm64",
+            ("android", "arm64") => "android-arm64",
+            _ => "unknown",
+        }
+    }
+
+    /// The dynamic library basename this platform expects.
+    pub fn matches_library_name(&self, name: &str) -> bool {
+        match self.os {
+            "macos" => name == "libpdfium.dylib",
+            "linux" | "android" => name == "libpdfium.so" || name.starts_with("libpdfium.so."),
+            _ => false,
+        }
+    }
+}
