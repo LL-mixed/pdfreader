@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780" role="img" aria-labelledby="title desc">
+  <title id="title">PDF Reader system architecture</title>
+  <desc id="desc">Layered architecture showing JavaScript UI, Rust Core, PDF engine, platform services, CLI, storage, and build outputs.</desc>
+  <defs>
+    <style>
+      .bg { fill: #f7f8fa; }
+      .band { fill: #ffffff; stroke: #d0d7de; stroke-width: 2; }
+      .box { fill: #eef6ff; stroke: #4a7ebb; stroke-width: 2; rx: 8; }
+      .core { fill: #ecfdf3; stroke: #2f8a4c; stroke-width: 2; rx: 8; }
+      .engine { fill: #fff7e6; stroke: #b7791f; stroke-width: 2; rx: 8; }
+      .platform { fill: #f3edff; stroke: #7c5cc4; stroke-width: 2; rx: 8; }
+      .output { fill: #f1f5f9; stroke: #64748b; stroke-width: 2; rx: 8; }
+      .text { font-family: Inter, Arial, sans-serif; fill: #172033; font-size: 18px; }
+      .small { font-family: Inter, Arial, sans-serif; fill: #334155; font-size: 14px; }
+      .title { font-family: Inter, Arial, sans-serif; fill: #0f172a; font-size: 26px; font-weight: 700; }
+      .label { font-family: Inter, Arial, sans-serif; fill: #475569; font-size: 15px; font-weight: 700; }
+      .arrow { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrowhead); }
+    </style>
+    <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="1200" height="780"/>
+  <text class="title" x="60" y="58">PDF Reader Architecture</text>
+  <text class="small" x="60" y="86">JavaScript experience layer, Rust business core, PDFium rendering engine, platform adapters, and reproducible outputs.</text>
+
+  <rect class="band" x="50" y="120" width="1100" height="120" rx="12"/>
+  <text class="label" x="75" y="150">Frontend: JavaScript / TypeScript</text>
+  <rect class="box" x="80" y="170" width="190" height="45"/>
+  <text class="text" x="120" y="199">Reader View</text>
+  <rect class="box" x="300" y="170" width="190" height="45"/>
+  <text class="text" x="346" y="199">Tabs</text>
+  <rect class="box" x="520" y="170" width="190" height="45"/>
+  <text class="text" x="568" y="199">Outline</text>
+  <rect class="box" x="740" y="170" width="190" height="45"/>
+  <text class="text" x="782" y="199">Settings</text>
+  <rect class="box" x="960" y="170" width="150" height="45"/>
+  <text class="text" x="1000" y="199">UX State</text>
+
+  <rect class="band" x="50" y="285" width="1100" height="185" rx="12"/>
+  <text class="label" x="75" y="315">Backend: Rust Core</text>
+  <rect class="core" x="80" y="340" width="190" height="55"/>
+  <text class="text" x="112" y="374">Document Model</text>
+  <rect class="core" x="300" y="340" width="190" height="55"/>
+  <text class="text" x="344" y="374">Renderer API</text>
+  <rect class="core" x="520" y="340" width="190" height="55"/>
+  <text class="text" x="560" y="374">Text Layer</text>
+  <rect class="core" x="740" y="340" width="190" height="55"/>
+  <text class="text" x="771" y="374">Navigation</text>
+  <rect class="core" x="960" y="340" width="150" height="55"/>
+  <text class="text" x="992" y="374">Settings</text>
+  <rect class="core" x="300" y="410" width="190" height="38"/>
+  <text class="small" x="343" y="434">CLI Commands</text>
+  <rect class="core" x="520" y="410" width="190" height="38"/>
+  <text class="small" x="557" y="434">Error Model</text>
+  <rect class="core" x="740" y="410" width="190" height="38"/>
+  <text class="small" x="770" y="434">Cache Policy</text>
+
+  <rect class="band" x="50" y="515" width="1100" height="115" rx="12"/>
+  <text class="label" x="75" y="545">Engine and Platform</text>
+  <rect class="engine" x="80" y="565" width="250" height="45"/>
+  <text class="text" x="135" y="594">PDFium C API</text>
+  <rect class="platform" x="365" y="565" width="190" height="45"/>
+  <text class="text" x="402" y="594">Clipboard</text>
+  <rect class="platform" x="585" y="565" width="190" height="45"/>
+  <text class="text" x="623" y="594">Filesystem</text>
+  <rect class="platform" x="805" y="565" width="190" height="45"/>
+  <text class="text" x="849" y="594">Fullscreen</text>
+
+  <rect class="band" x="50" y="675" width="1100" height="65" rx="12"/>
+  <text class="label" x="75" y="714">Outputs</text>
+  <rect class="output" x="200" y="692" width="190" height="34"/>
+  <text class="small" x="245" y="714">outputs/macos</text>
+  <rect class="output" x="505" y="692" width="190" height="34"/>
+  <text class="small" x="551" y="714">outputs/linux</text>
+  <rect class="output" x="810" y="692" width="190" height="34"/>
+  <text class="small" x="851" y="714">outputs/android</text>
+
+  <path class="arrow" d="M 600 240 L 600 285"/>
+  <path class="arrow" d="M 600 470 L 600 515"/>
+  <path class="arrow" d="M 600 630 L 600 675"/>
+  <path class="arrow" d="M 1035 395 L 680 565"/>
+  <path class="arrow" d="M 395 448 L 295 692"/>
+</svg>

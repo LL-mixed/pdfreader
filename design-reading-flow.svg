@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+  <title id="title">PDF Reader reading flow</title>
+  <desc id="desc">Core flow from opening a PDF through settings restore, rendering, selection, hyperlink navigation, and persistence.</desc>
+  <defs>
+    <style>
+      .bg { fill: #fbfbfc; }
+      .step { fill: #ffffff; stroke: #cbd5e1; stroke-width: 2; rx: 10; }
+      .focus { fill: #e8f5ff; stroke: #2673b8; stroke-width: 2; rx: 10; }
+      .persist { fill: #ecfdf3; stroke: #2f8a4c; stroke-width: 2; rx: 10; }
+      .warn { fill: #fff7e6; stroke: #b7791f; stroke-width: 2; rx: 10; }
+      .title { font-family: Inter, Arial, sans-serif; fill: #0f172a; font-size: 26px; font-weight: 700; }
+      .text { font-family: Inter, Arial, sans-serif; fill: #172033; font-size: 17px; font-weight: 700; }
+      .small { font-family: Inter, Arial, sans-serif; fill: #475569; font-size: 13px; }
+      .arrow { stroke: #475569; stroke-width: 2.3; fill: none; marker-end: url(#arrowhead); }
+    </style>
+    <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="1200" height="640"/>
+  <text class="title" x="60" y="58">Reading Interaction Flow</text>
+
+  <rect class="focus" x="70" y="115" width="180" height="78"/>
+  <text class="text" x="110" y="148">Open PDF</text>
+  <text class="small" x="95" y="174">GUI or CLI command</text>
+
+  <rect class="step" x="310" y="115" width="190" height="78"/>
+  <text class="text" x="350" y="148">Identify File</text>
+  <text class="small" x="334" y="174">DocumentId and metadata</text>
+
+  <rect class="persist" x="560" y="115" width="210" height="78"/>
+  <text class="text" x="604" y="148">Restore State</text>
+  <text class="small" x="585" y="174">Per-PDF settings store</text>
+
+  <rect class="focus" x="830" y="115" width="210" height="78"/>
+  <text class="text" x="880" y="148">Render Page</text>
+  <text class="small" x="858" y="174">Bitmap plus text layer</text>
+
+  <path class="arrow" d="M 250 154 L 310 154"/>
+  <path class="arrow" d="M 500 154 L 560 154"/>
+  <path class="arrow" d="M 770 154 L 830 154"/>
+
+  <rect class="step" x="190" y="285" width="210" height="82"/>
+  <text class="text" x="232" y="318">Use Outline</text>
+  <text class="small" x="216" y="344">Jump to destination page</text>
+
+  <rect class="step" x="495" y="285" width="210" height="82"/>
+  <text class="text" x="528" y="318">Click Link</text>
+  <text class="small" x="525" y="344">Push current location</text>
+
+  <rect class="step" x="800" y="285" width="210" height="82"/>
+  <text class="text" x="838" y="318">Select Text</text>
+  <text class="small" x="829" y="344">Map viewport to PDF coords</text>
+
+  <path class="arrow" d="M 935 193 L 600 285"/>
+  <path class="arrow" d="M 935 193 L 905 285"/>
+  <path class="arrow" d="M 935 193 L 295 285"/>
+
+  <rect class="warn" x="190" y="450" width="210" height="82"/>
+  <text class="text" x="236" y="483">Back Stack</text>
+  <text class="small" x="219" y="509">Return restores location</text>
+
+  <rect class="persist" x="495" y="450" width="210" height="82"/>
+  <text class="text" x="526" y="483">Save Settings</text>
+  <text class="small" x="526" y="509">Debounced atomic write</text>
+
+  <rect class="focus" x="800" y="450" width="210" height="82"/>
+  <text class="text" x="855" y="483">Copy Text</text>
+  <text class="small" x="834" y="509">Normalized clipboard text</text>
+
+  <path class="arrow" d="M 600 367 L 315 450"/>
+  <path class="arrow" d="M 905 367 L 905 450"/>
+  <path class="arrow" d="M 935 193 C 1080 270 1080 420 1010 486"/>
+  <path class="arrow" d="M 600 193 L 600 450"/>
+</svg>
