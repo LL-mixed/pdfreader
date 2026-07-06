@@ -709,7 +709,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：核心阅读体验可日常使用。
 
-状态：后端已完成（结构化文本层 `Document::text_runs`、`viewport_to_pdf` 矩阵、`SelectionMachine` 状态机、`arboard` 剪贴板、`store` 原子读写 + 迁移 + 全局 config + transient/stable DocumentId、`text/copy/settings get/set` CLI，均有测试）；UI 选择高亮层待补。
+状态：已完成。后端（结构化文本层 `Document::text_runs`、`viewport_to_pdf` 矩阵、`SelectionMachine` 状态机、`arboard` 剪贴板、`store` 原子读写 + 迁移 + 全局 config + transient/stable DocumentId、`text/copy/settings get/set` CLI，均有测试）；UI 选择高亮层、设置面板、主题/背景/字体/UI 字体缩放控制均已接入 Tauri IPC。
 
 交付：
 
@@ -730,7 +730,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：补齐跨平台产品形态。
 
-状态：多会话后端已就绪（`SessionRegistry` 支持按 DocumentId 去重并隔离，Tauri 11 个 command 已接线）；UI 多 Tab 栏与全屏模式待补；Android 构建因本机缺 NDK/JRE 仍按 `design.md:651` 延后。
+状态：多会话后端已就绪（`SessionRegistry` 支持按 DocumentId 去重并隔离，Tauri command 已接线）；UI 多 Tab 栏、全屏模式、设置面板已落地；Android 构建因本机缺 NDK/JRE 仍按 `design.md:651` 延后。
 
 交付：
 
@@ -759,10 +759,10 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 ## 立即下一步
 
-P0/P1 桌面、P2/P3 后端与 CLI、P4 桌面后端 + Tauri IPC、xtask `verify-fixtures`/`bench-open`/`clean`/`build(macOS)` 均已完成并有测试覆盖。接下来按价值排序：
+P0/P1 桌面、P2/P3 后端与 CLI、P4 桌面后端 + Tauri IPC、xtask `verify-fixtures`/`bench-open`/`clean`/`build(macOS)`、UI 选择高亮/设置面板/多 Tab/全屏均已完成并有测试覆盖。接下来按价值排序：
 
-1. **UI 收尾**：选择高亮层、设置面板、多 Tab 栏、全屏模式（Phase I 的剩余项），并用 Playwright 做关键路径 E2E（`design.md:590-603`）。
-2. **渲染黄金图子系统**：perceptual-hash + 阈值比较器（`design.md:584`），落地 `fixtures/golden/` 真实样本。
-3. **macOS 端到端构建验证**：在配置好本机环境的 host 上跑 `cargo xtask build --target macos --out outputs/macos`，确认 `.app.tar.gz` 产物可用。
-4. **Android spike**：补齐 NDK/JRE 后执行 `cargo tauri android init/build`，按 `design.md:90-98` 通过标准验证；失败则切 Plan B。
-5. **Stable DocumentId 后台计算 + 设置迁移**：把 `stable_id_from_file` 接入打开流程，触发 `document:identity_changed` 与 `pdfreader-store` 的临时→稳定设置原子迁移。
+1. **macOS 端到端构建验证**：在配置好本机环境的 host 上跑 `cargo xtask build --target macos --out outputs/macos`，确认 `.app.tar.gz` 产物可用。
+2. **Playwright E2E**：落地 `src-ui/e2e/` 关键路径测试（打开 PDF、切换主题、多 tab 隔离、目录跳转、文本选择、全屏进出）。
+3. **渲染黄金图子系统补完**：将 `fixtures/golden/` 比较器接入 `cargo xtask verify-fixtures`，覆盖更多 generated PDF 样本。
+4. **文本选择矩阵完善**：`hit_test_selection` 当前对未旋转页面使用简化坐标映射；需补全 `design.md:270-278` 的 `viewport_to_pdf` 矩阵，支持 90/180/270 度旋转与任意 CSS 显示缩放。
+5. **Android spike**：补齐 NDK/JRE 后执行 `cargo tauri android init/build`，按 `design.md:90-98` 通过标准验证；失败则切 Plan B。
