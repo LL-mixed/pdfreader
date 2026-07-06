@@ -1,0 +1,17 @@
+{
+  "comment": "Reference shape of per-PDF DocumentSettingsV1, as written to ~/.pdfreader/documents/{id}.json and emitted by `pdfreader settings get`.",
+  "sample": {
+    "schema_version": 1,
+    "document_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "path_hint": "/books/example.pdf",
+    "reading": {
+      "page": 42,
+      "zoom": 1.25,
+      "theme": "dark",
+      "background": "#111111",
+      "font_family": "Inter",
+      "ui_font_scale": 1.0
+    },
+    "updated_at": "2026-07-06T00:00:00Z"
+  }
+}

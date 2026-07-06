@@ -1,0 +1,25 @@
+{
+  "comment": "Reference shape of `pdfreader inspect --links --page N` output. Coordinates are PDF user-space points (bottom-left origin).",
+  "sample": [
+    {
+      "page": 1,
+      "left": 90.0,
+      "bottom": 690.0,
+      "right": 400.0,
+      "top": 730.0,
+      "target": {
+        "GoTo": { "page": 2 }
+      }
+    },
+    {
+      "page": 1,
+      "left": 90.0,
+      "bottom": 600.0,
+      "right": 400.0,
+      "top": 640.0,
+      "target": {
+        "Uri": "https://example.com"
+      }
+    }
+  ]
+}

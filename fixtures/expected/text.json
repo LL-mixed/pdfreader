@@ -1,0 +1,15 @@
+{
+  "comment": "Reference shape of the structured text layer (`pdfreader text_runs`). Each run carries its PDF-space bounding box and half-open char range within the page.",
+  "sample": [
+    {
+      "text": "Page 1 line 1",
+      "page": 1,
+      "left": 72.0,
+      "bottom": 670.0,
+      "right": 220.0,
+      "top": 690.0,
+      "char_start": 0,
+      "char_end": 13
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "comment": "Reference shape of `pdfreader inspect --outline` output. OutlineNode is recursive.",
+  "sample": [
+    {
+      "title": "Chapter 1",
+      "page": 1,
+      "children": [
+        {
+          "title": "1.1 Section",
+          "page": 3,
+          "children": []
+        }
+      ]
+    },
+    {
+      "title": "Chapter 2",
+      "page": 12,
+      "children": []
+    }
+  ]
+}
