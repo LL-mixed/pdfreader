@@ -12,7 +12,9 @@ import type {
   OutlineNode,
   PageGeometry,
   RenderResult,
+  SelectionResult,
   TextRun,
+  ViewportPoint,
 } from "./types";
 
 // `Location` is serialised as { page, x, y } where page is the PageNumber value.
@@ -51,3 +53,15 @@ export const navigationBack = (documentId: string) =>
 
 export const settingsGet = (documentId: string) =>
   invoke<DocumentSettings>("settings_get", { documentId });
+
+export const settingsSet = (documentId: string, patch: Partial<DocumentSettings["reading"]>) =>
+  invoke<DocumentSettings>("settings_set", { documentId, patch });
+
+export const hitTestSelection = (
+  documentId: string,
+  anchor: ViewportPoint,
+  focus: ViewportPoint,
+) => invoke<SelectionResult>("hit_test_selection", { documentId, anchor, focus });
+
+export const copyText = (documentId: string, text: string) =>
+  invoke<void>("copy_text", { documentId, text });

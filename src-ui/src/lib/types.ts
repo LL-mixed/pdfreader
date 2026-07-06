@@ -61,6 +61,20 @@ export interface CloseDocumentResult {
   warning: string | null;
 }
 
+export interface SelectionResult {
+  rects: Array<[number, number, number, number]>;
+  text: string;
+}
+
+export interface ViewportPoint {
+  page: number;
+  x: number;
+  y: number;
+  zoom: number;
+  viewport_width: number;
+  viewport_height: number;
+}
+
 export type Theme = "light" | "dark" | "system";
 
 export interface ReadingSettings {

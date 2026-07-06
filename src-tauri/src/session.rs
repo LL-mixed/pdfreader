@@ -56,6 +56,17 @@ pub struct CloseDocumentResult {
     pub warning: Option<String>,
 }
 
+/// A viewport point sent by the UI for hit-testing (`design.md:280`).
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct ViewportPoint {
+    pub page: usize,
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+    pub viewport_width: f64,
+    pub viewport_height: f64,
+}
+
 /// Highlight rectangles + normalized text returned by `hit_test_selection`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SelectionResult {
@@ -344,11 +355,116 @@ impl SessionRegistry {
             }),
         }
     }
+
+    /// `settings_set` (`design.md:154`): update in-memory session state. The
+    /// caller flushes to disk via `close_document`.
+    pub fn settings_set(
+        &mut self,
+        id: &DocumentId,
+        patch: ReadingSettings,
+    ) -> CommandResult<DocumentSettingsV1> {
+        let open = self
+            .sessions
+            .get_mut(id)
+            .ok_or_else(|| format!("document not open: {id}"))?;
+        open.session.set_zoom(patch.zoom);
+        open.session.set_theme(patch.theme);
+        open.session.set_background(patch.background);
+        open.session.set_font_family(patch.font_family);
+        open.session.set_ui_font_scale(patch.ui_font_scale);
+        open.session.scroll_to(Location::new(patch.page, 0.0, 0.0));
+        self.settings_get(id)
+    }
+
+    /// `hit_test_selection` (`design.md:150`): map two viewport points to a
+    /// character range and return highlight rectangles + normalized text.
+    ///
+    /// First pass assumes the page is rendered without rotation; rotated pages
+    /// fall back to the axis-aligned bounding-box of the viewport rectangle.
+    pub fn hit_test_selection(
+        &self,
+        id: &DocumentId,
+        anchor: ViewportPoint,
+        focus: ViewportPoint,
+    ) -> CommandResult<SelectionResult> {
+        let open = self
+            .sessions
+            .get(id)
+            .ok_or_else(|| format!("document not open: {id}"))?;
+
+        let page = PageNumber::new(anchor.page);
+        let geometry = open
+            .document
+            .page_geometry(page)
+            .map_err(|e| e.to_string())?;
+        let runs = open.document.text_runs(page).map_err(|e| e.to_string())?;
+
+        let (anchor_pdf, focus_pdf) =
+            viewport_rect_to_pdf(&anchor, &focus, geometry.width_pt, geometry.height_pt);
+        let (left, right) = if anchor_pdf.0 <= focus_pdf.0 {
+            (anchor_pdf.0, focus_pdf.0)
+        } else {
+            (focus_pdf.0, anchor_pdf.0)
+        };
+        let (bottom, top) = if anchor_pdf.1 <= focus_pdf.1 {
+            (anchor_pdf.1, focus_pdf.1)
+        } else {
+            (focus_pdf.1, anchor_pdf.1)
+        };
+
+        let mut selected_runs: Vec<&TextRun> = Vec::new();
+        for run in &runs {
+            if run.right >= left && run.left <= right && run.top >= bottom && run.bottom <= top {
+                selected_runs.push(run);
+            }
+        }
+
+        // Build normalized text in reading order (runs are returned in text
+        // order by pdfium-render for a single page).
+        let text: String = selected_runs.iter().map(|r| r.text.as_str()).collect();
+        let rects: Vec<[f64; 4]> = selected_runs
+            .iter()
+            .map(|r| [r.left, r.bottom, r.right, r.top])
+            .collect();
+
+        Ok(SelectionResult {
+            rects,
+            text: text.trim().to_string(),
+        })
+    }
+
+    /// `copy_text` (`design.md:288`): write text to the OS clipboard.
+    pub fn copy_text(&self, _id: &DocumentId, text: String) -> CommandResult<()> {
+        let cb = pdfreader_platform::OsClipboard::new().map_err(|e| e.to_string())?;
+        pdfreader_platform::Clipboard::set_text(&cb, &text).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+/// Map two viewport points to a PDF-space rectangle.
+///
+/// Viewport coordinates have their origin at the top-left of the displayed
+/// page image; PDF coordinates have their origin at the bottom-left of the
+/// page. The viewport dimensions let us handle arbitrary CSS display sizes.
+fn viewport_rect_to_pdf(
+    anchor: &ViewportPoint,
+    focus: &ViewportPoint,
+    width_pt: f64,
+    height_pt: f64,
+) -> ((f64, f64), (f64, f64)) {
+    let to_pdf = |p: &ViewportPoint| {
+        let _ = (p.page, p.zoom); // reserved for cross-page / rotated selection
+        let x = (p.x / p.viewport_width) * width_pt;
+        let y = height_pt - (p.y / p.viewport_height) * height_pt;
+        (x, y)
+    };
+    (to_pdf(anchor), to_pdf(focus))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pdfreader_core::types::{Color, DocumentId, FontScale, PageNumber, Theme, ZoomLevel};
 
     fn pdfium_ready() -> bool {
         std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_ok()
@@ -486,6 +602,81 @@ mod tests {
         assert_eq!(outline.len(), 1);
         let runs = reg.text_layer(&id, PageNumber::new(1)).unwrap();
         assert!(!runs.is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn settings_set_updates_session_state() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("s.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "settings").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+
+        let updated = reg
+            .settings_set(
+                &id,
+                ReadingSettings {
+                    page: PageNumber::new(1),
+                    zoom: ZoomLevel::new(2.0),
+                    theme: Theme::Dark,
+                    background: Color::new("#101010".to_string()),
+                    font_family: Some("Inter".to_string()),
+                    ui_font_scale: FontScale::new(1.1),
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.reading.zoom, ZoomLevel::new(2.0));
+        assert_eq!(updated.reading.theme, Theme::Dark);
+        assert_eq!(updated.reading.background.as_str(), "#101010");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn hit_test_selection_returns_text_and_rects() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("sel.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "select this text").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+
+        let anchor = ViewportPoint {
+            page: 1,
+            x: 0.0,
+            y: 0.0,
+            zoom: 1.0,
+            viewport_width: snap.geometry.width_pt,
+            viewport_height: snap.geometry.height_pt,
+        };
+        let focus = ViewportPoint {
+            page: 1,
+            x: snap.geometry.width_pt,
+            y: snap.geometry.height_pt,
+            zoom: 1.0,
+            viewport_width: snap.geometry.width_pt,
+            viewport_height: snap.geometry.height_pt,
+        };
+        let result = reg.hit_test_selection(&id, anchor, focus).unwrap();
+        assert!(
+            result.text.contains("select") || result.text.contains("this"),
+            "expected selected text, got: {}",
+            result.text
+        );
+        assert!(!result.rects.is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
 }

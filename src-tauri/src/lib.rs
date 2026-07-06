@@ -24,9 +24,12 @@ pub fn run() {
             commands::get_page_geometry,
             commands::render_page,
             commands::get_text_layer,
+            commands::hit_test_selection,
             commands::navigate_to,
             commands::navigation_back,
             commands::settings_get,
+            commands::settings_set,
+            commands::copy_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

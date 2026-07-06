@@ -11,8 +11,10 @@ use tauri::{AppHandle, Emitter, State};
 use pdfreader_core::types::{Location, PageNumber};
 
 use crate::session::{
-    CloseDocumentResult, CommandResult, DocumentSessionSnapshot, RenderResult, SessionRegistry,
+    CloseDocumentResult, CommandResult, DocumentSessionSnapshot, RenderResult, SelectionResult,
+    SessionRegistry, ViewportPoint,
 };
+use pdfreader_store::schema::ReadingSettings;
 
 /// Shared state type managed by Tauri.
 pub type Registry = Mutex<SessionRegistry>;
@@ -166,4 +168,39 @@ pub fn settings_get(
 ) -> CommandResult<pdfreader_store::schema::DocumentSettingsV1> {
     let reg = lock(&state)?;
     reg.settings_get(&pdfreader_core::types::DocumentId::new(document_id))
+}
+
+#[tauri::command]
+pub fn settings_set(
+    state: State<'_, Registry>,
+    document_id: String,
+    patch: ReadingSettings,
+) -> CommandResult<pdfreader_store::schema::DocumentSettingsV1> {
+    let mut reg = lock(&state)?;
+    reg.settings_set(&pdfreader_core::types::DocumentId::new(document_id), patch)
+}
+
+#[tauri::command]
+pub fn hit_test_selection(
+    state: State<'_, Registry>,
+    document_id: String,
+    anchor: ViewportPoint,
+    focus: ViewportPoint,
+) -> CommandResult<SelectionResult> {
+    let reg = lock(&state)?;
+    reg.hit_test_selection(
+        &pdfreader_core::types::DocumentId::new(document_id),
+        anchor,
+        focus,
+    )
+}
+
+#[tauri::command]
+pub fn copy_text(
+    state: State<'_, Registry>,
+    document_id: String,
+    text: String,
+) -> CommandResult<()> {
+    let reg = lock(&state)?;
+    reg.copy_text(&pdfreader_core::types::DocumentId::new(document_id), text)
 }
