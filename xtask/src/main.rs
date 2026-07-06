@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use pdfreader_core::types::PageNumber;
 use pdfreader_pdf::Document;
 use serde_json::json;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 #[derive(Parser)]
@@ -70,10 +70,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("PDFIUM_DYNAMIC_LIB_PATH={}", install_dir.display());
             Ok(())
         }
-        Commands::Build { target, out } => {
-            println!("build: target={target:?}, out={out} - to be implemented in P1+");
-            Ok(())
-        }
+        Commands::Build { target, out } => build(&workspace_root, target, &out),
         Commands::VerifyFixtures { fixture } => {
             verify_fixtures(&workspace_root, fixture.as_deref())
         }
@@ -210,6 +207,106 @@ fn median(values: &mut [u128]) -> Option<u128> {
     values.sort_unstable();
     let mid = values.len() / 2;
     Some(values[mid])
+}
+
+/// `cargo xtask build` (`design.md:509-523`). Linux/Android must be built on
+/// the target platform or CI runner (`design.md:546`); on the host we only
+/// build the macOS bundle. The flow is: ensure PDFium is fetched, build the
+/// frontend, run `cargo tauri build`, copy `libpdfium.dylib` into the `.app`'s
+/// Frameworks, then tar+gzip into the output directory.
+fn build(root: &Path, target: Target, out: &str) -> Result<(), Box<dyn std::error::Error>> {
+    match target {
+        Target::Macos => build_macos(root, out),
+        Target::Linux => {
+            Err("linux build must run on a linux host/CI runner (design.md:546)".into())
+        }
+        Target::Android => Err(
+            "android build requires NDK/JRE not present on this host (design.md:651, deferred)"
+                .into(),
+        ),
+    }
+}
+
+fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let out_dir = PathBuf::from(out);
+    std::fs::create_dir_all(&out_dir)?;
+
+    // 1. Ensure PDFium is fetched for the host.
+    let mut lock = PdfiumLock::read(root)?;
+    let pdfium_install = fetch_pdfium::fetch_host(&mut lock, root)?;
+    let lib_name = pdfium_install
+        .read_dir()?
+        .filter_map(Result::ok)
+        .find(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n == "libpdfium.dylib" || n.starts_with("libpdfium.dylib")
+        })
+        .map(|e| e.path())
+        .ok_or_else(|| "libpdfium.dylib not found in pdfium install dir".to_string())?;
+
+    // 2. Build the frontend (pnpm build).
+    let pnpm_status = std::process::Command::new("pnpm")
+        .args(["--dir", "src-ui", "run", "build"])
+        .env("COREPACK_INTEGRITY_KEYS", "0")
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("failed to run pnpm build: {e}"))?;
+    if !pnpm_status.success() {
+        return Err("frontend build (pnpm --dir src-ui run build) failed".into());
+    }
+
+    // 3. Build the Tauri app.
+    let tauri_status = std::process::Command::new("cargo")
+        .args(["tauri", "build"])
+        .env(
+            "PDFIUM_DYNAMIC_LIB_PATH",
+            pdfium_install.display().to_string(),
+        )
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("failed to run cargo tauri build: {e}"))?;
+    if !tauri_status.success() {
+        return Err("cargo tauri build failed".into());
+    }
+
+    // 4. Locate the produced .app and bundle PDFium into it.
+    let app = locate_macos_app(root)?;
+    let frameworks = app.join("Contents/Frameworks");
+    std::fs::create_dir_all(&frameworks)?;
+    std::fs::copy(&lib_name, frameworks.join("libpdfium.dylib"))?;
+
+    // 5. Tar+gzip to outputs/macos/pdfreader.app.tar.gz.
+    let archive = out_dir.join("pdfreader.app.tar.gz");
+    tar_gz(&app, &archive)?;
+    println!("build: wrote {}", archive.display());
+    Ok(())
+}
+
+/// Find the `.app` bundle produced by `cargo tauri build`.
+fn locate_macos_app(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let search = root.join("src-tauri/target/release/bundle/macos");
+    let app = std::fs::read_dir(&search)?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| p.extension().and_then(|e| e.to_str()) == Some("app"))
+        .ok_or_else(|| format!("no .app found under {}", search.display()))?;
+    Ok(app)
+}
+
+/// Create a gzip-compressed tar archive of `src` (the directory itself becomes
+/// the top-level entry) at `out`.
+fn tar_gz(src: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::fs::File::create(out)?;
+    let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut builder = tar::Builder::new(encoder);
+    builder.append_dir_all(
+        src.file_name()
+            .unwrap_or_else(|| std::ffi::OsStr::new("app")),
+        src,
+    )?;
+    builder.finish()?;
+    Ok(())
 }
 
 /// `cargo xtask bench-open`: time open / page_count / page_geometry /
@@ -367,5 +464,22 @@ mod tests {
         // Capture stdout from bench_open by intercepting is not trivial; instead
         // assert it succeeds and that the underlying logic runs without panic.
         assert!(bench_open(pdf.to_str().unwrap(), 3).is_ok());
+    }
+
+    #[test]
+    fn tar_gz_produces_non_empty_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("FakeApp.app");
+        std::fs::create_dir_all(src.join("Contents/MacOS")).unwrap();
+        std::fs::write(src.join("Contents/MacOS/pdfreader"), b"binary").unwrap();
+        let archive = dir.path().join("out.tar.gz");
+
+        tar_gz(&src, &archive).unwrap();
+
+        let meta = std::fs::metadata(&archive).unwrap();
+        assert!(meta.len() > 0, "archive should be non-empty");
+        // Sanity: gzip magic bytes.
+        let bytes = std::fs::read(&archive).unwrap();
+        assert_eq!(&bytes[..2], &[0x1f, 0x8b]);
     }
 }
