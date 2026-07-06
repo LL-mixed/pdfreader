@@ -126,6 +126,8 @@ CI 不允许临时从网络下载未锁定 fixture。
 | `tauri-plugin-dialog`（P1+） | `2.7.1` |
 | `tauri-plugin-fs`（P1+） | `2.5.1` |
 | `pdfium-render`（P1） | `0.9.2` |
+| `arboard`（P3） | `3.6.1` |
+| `sha2`（P3） | `0.10.9` |
 | `clap` | `4.6.1` |
 | `serde` | `1.0.228` |
 | `serde_json` | `1.0.150` |

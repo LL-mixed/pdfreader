@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 thiserror = "=2.0.18"
+arboard = "=3.6.1"
 
 [lints]
 workspace = true
