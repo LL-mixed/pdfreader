@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pdfreader-core",
+    "crates/pdfreader-store",
+    "crates/pdfreader-platform",
+    "crates/pdfreader-pdf",
+    "crates/pdfreader-cli",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94.0"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/local/pdfreader"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

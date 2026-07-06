@@ -1,0 +1,52 @@
+use chrono::{DateTime, Utc};
+use pdfreader_core::types::{Color, DocumentId, FontScale, PageNumber, Theme, ZoomLevel};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadingSettings {
+    pub page: PageNumber,
+    pub zoom: ZoomLevel,
+    pub theme: Theme,
+    pub background: Color,
+    pub font_family: Option<String>,
+    pub ui_font_scale: FontScale,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentSettingsV1 {
+    pub schema_version: u32,
+    pub document_id: DocumentId,
+    pub path_hint: Option<PathBuf>,
+    pub reading: ReadingSettings,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl DocumentSettingsV1 {
+    pub const SCHEMA_VERSION: u32 = 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_version_is_one() {
+        assert_eq!(DocumentSettingsV1::SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn reading_settings_roundtrips() {
+        let settings = ReadingSettings {
+            page: PageNumber::new(41),
+            zoom: ZoomLevel::new(1.25),
+            theme: Theme::Dark,
+            background: Color::new("#111111".to_string()),
+            font_family: Some("Inter".to_string()),
+            ui_font_scale: FontScale::new(1.0),
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let parsed: ReadingSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(settings, parsed);
+    }
+}

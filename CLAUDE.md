@@ -1,0 +1,172 @@
+# CLAUDE.md — PDF Reader 项目规范
+
+本文件是本仓库所有工程行为的唯一约束来源。design.md 描述设计，req.md 描述需求，本文档描述"什么能改、什么不能改、改完怎么验证"。任何 AI 或人在新增目录、命令、构建产物或持久化文件之前，必须先修改本文档对应章节，再提交实际代码。
+
+执行规则：测试或 review 发现未登记目录、未登记命令、未登记产物时，视为工程约束失败。
+
+## 目录职责与命名
+
+所有顶层目录必须在此登记。新增目录必须先在此登记再创建。
+
+| 路径 | 职责 |
+| --- | --- |
+| `CLAUDE.md` | 项目规范（本文件） |
+| `Cargo.toml` | Rust workspace 根配置 |
+| `package.json` | UI workspace 与脚本入口（仅作为 monorepo 元信息，实际前端代码在 `src-ui/`） |
+| `rust-toolchain.toml` | 锁定 Rust toolchain 版本 |
+| `.cargo/config.toml` | cargo 别名（`xtask` 等） |
+| `docs/` | 设计文档、实施计划、评审记录 |
+| `docs/design.md` | 系统设计与实施路线（单一设计来源） |
+| `docs/plans/` | 按 `YYYY-MM-DD-<feature>.md` 命名的实施计划 |
+| `src-ui/` | React + TypeScript + Vite 前端应用 |
+| `src-tauri/` | Tauri 2 桌面与移动壳；含 `tauri.conf.json`、capabilities、main 入口、移动工程 |
+| `src-tauri/gen/android/` | Tauri 生成的 Android 工程；P0 阶段为占位骨架 |
+| `crates/pdfreader-core/` | 文档状态、设置模型、命令处理、错误类型 |
+| `crates/pdfreader-store/` | `~/.pdfreader/` 持久化、索引、迁移 |
+| `crates/pdfreader-platform/` | 剪贴板、路径、全屏、文件打开等平台能力抽象 |
+| `crates/pdfreader-pdf/` | PDFium 绑定封装、页面渲染、文本层、链接、目录 |
+| `crates/pdfreader-cli/` | 命令行接口（`pdfreader` 二进制） |
+| `xtask/` | Rust 实现的下载、构建、打包、清理、验证任务 |
+| `fixtures/` | 测试 PDF、字体、预期文本、预期结构化输出 |
+| `fixtures/pdfs/generated/` | 项目自造 PDF（Rust 测试工具生成） |
+| `fixtures/pdfs/third-party/` | 第三方公开 PDF；每个文件必须附 `SOURCE.md` |
+| `fixtures/expected/` | outline、links、text、geometry、settings 的 JSON 预期输出 |
+| `fixtures/golden/` | 渲染黄金图；跨平台允许小阈值像素差 |
+| `outputs/` | macOS/Linux/Android 构建产物；默认不入库 |
+
+禁止目录：任何未在此清单出现的顶层目录。新增前先修改本表。
+
+## 开发命令
+
+所有命令在仓库根目录执行。前端命令通过 `pnpm --dir src-ui` 调用。本机 pnpm 通过 corepack 提供，corepack 签名密钥与本机 Node 23.5 不匹配，必须设环境变量 `COREPACK_INTEGRITY_KEYS=0` 才能调用 pnpm。
+
+| 操作 | 命令 |
+| --- | --- |
+| Format Rust | `cargo fmt --all` |
+| Lint Rust | `cargo clippy --workspace --all-targets --all-features -- -D warnings` |
+| Typecheck / Format JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run lint` |
+| Test Rust | `cargo test --workspace` |
+| Test JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run test` |
+| Build JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run build` |
+| Run UI dev server | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run dev` |
+| Run CLI | `cargo run -p pdfreader-cli -- <args>` |
+| Run desktop shell (GUI) | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run tauri:dev` |
+| xtask 别名 | `cargo xtask <subcommand>` |
+
+CI 等价命令：`cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace`。
+
+## 测试策略
+
+| 类型 | 命令 | fixture 位置 | 通过标准 |
+| --- | --- | --- | --- |
+| Rust 单元测试 | `cargo test -p <crate>` | crate 内 `#[cfg(test)]` | 全部通过 |
+| Rust 集成测试 | `cargo test --workspace` | `fixtures/`（P1+ 启用） | 全部通过 |
+| CLI 黄金测试 | `cargo test -p pdfreader-cli` | `fixtures/pdfs/` + `fixtures/expected/` | 输出与预期 JSON 一致 |
+| JS 单元测试 | `pnpm --dir src-ui run test` | `src-ui/src/**/*.test.tsx` | 全部通过 |
+| UI E2E（P3+） | Playwright | `src-ui/e2e/` | 全部通过 |
+| Fixture 校验 | `cargo xtask verify-fixtures` | `fixtures/` | SHA256、结构匹配 |
+
+测试约束（来自全局规范）：每次改动后必须通过所有测试用例；禁止基于推论报告完成。
+
+## 构建与发布
+
+发布命令必须本地可复现，不依赖 `git push`，所有产物进入 `outputs/`。
+
+```bash
+cargo xtask build --target macos   --out outputs/macos
+cargo xtask build --target linux   --out outputs/linux
+cargo xtask build --target android --out outputs/android
+```
+
+产物形态（design.md 第 503-507 行）：
+- macOS：`outputs/macos/pdfreader.app.tar.gz`，含 `.app` 与 `libpdfium.dylib`
+- Linux：`outputs/linux/pdfreader.AppImage`，含 `libpdfium.so`
+- Android：`outputs/android/pdfreader-arm64-v8a-debug.apk`（P4 落地）
+
+`xtask` 用 Rust 实现，禁止 shell 脚本堆积平台逻辑。`xtask/pdfium-lock.json`（P1 引入）记录 PDFium 版本、URL、SHA256、许可证输入。
+
+签名边界：P0/P1 不签名；macOS 公证、Linux AppImage 密钥、Android 签名等延后到明确发布需求时单独设计，密钥不进仓库。
+
+## 清理策略
+
+| 目标 | 命令 | 规则 |
+| --- | --- | --- |
+| Rust 编译产物 | `cargo clean` | 删除 `target/` |
+| UI 依赖与产物 | `rm -rf src-ui/node_modules src-ui/dist` | 手动；CI 不自动 |
+| 构建产物 | `cargo xtask clean`（P1 实现）或 `rm -rf outputs/*` | 保留 `outputs/.gitkeep` |
+| 渲染缓存 | 由 Rust Core 在文档关闭、内存压力或 `cargo xtask clean` 时回收 | UI 不得持久化 cache asset path |
+| 日志 | `~/.pdfreader/logs/` 单文件 5 MB，最多 5 份轮转，保留 14 天 | 由 store 自动滚动 |
+| 第三方 fixture cache | `cargo xtask fetch-fixtures` 下载到受控 cache，再复制到 `fixtures/pdfs/third-party/` | SHA256 不匹配即删除并失败 |
+
+CI 不允许临时从网络下载未锁定 fixture。
+
+## 代码约束
+
+- Unix 换行（`LF`），绝对禁止 DOS 换行。
+- 行末无空字符、无 trailing whitespace。
+- 密钥、token、密码不进代码、不进日志、不进 fixture。
+- 禁止用 shell 脚本堆积平台逻辑（design.md 第 524 行）；所有跨平台构建逻辑放 `xtask/` 用 Rust 实现。
+- 改完主动跑 format/lint/test，禁止以"让代码跑起来"为由注释掉报错。
+- 任何功能必须有对应 CLI 接口和测试用例（design.md 第 408 行）。
+- Rust：`unsafe_code = "deny"`，clippy `all` 启用。
+- TS：strict mode，flat config ESLint。
+
+## 版本基线（P0 启动当天 2026-07-06）
+
+锁文件 `Cargo.lock` 与 `src-ui/pnpm-lock.yaml` 必须记录以下确切版本，禁止使用宽松范围（design.md 第 32 行）。
+
+### Rust
+
+| 依赖 | 版本 |
+| --- | --- |
+| rust toolchain | `1.94.0` |
+| `tauri` | `2.11.5` |
+| `tauri-build` | `2.6.3` |
+| `tauri-plugin-dialog`（P1+） | `2.7.1` |
+| `tauri-plugin-fs`（P1+） | `2.5.1` |
+| `pdfium-render`（P1） | `0.9.2` |
+| `clap` | `4.6.1` |
+| `serde` | `1.0.228` |
+| `serde_json` | `1.0.150` |
+| `thiserror` | `2.0.18` |
+| `anyhow` | `1.0.103` |
+| `chrono` | `0.4.45` |
+
+### npm
+
+| 依赖 | 版本 |
+| --- | --- |
+| `@tauri-apps/api` | `2.11.1` |
+| `@tauri-apps/cli` | `2.11.4` |
+| `@tauri-apps/plugin-dialog`（P1+） | `2.7.1` |
+| `@tauri-apps/plugin-fs`（P1+） | `2.5.1` |
+| `react` / `react-dom` | `19.2.7` |
+| `typescript` | `6.0.3` |
+| `vite` | `8.1.3` |
+| `@vitejs/plugin-react` | `6.0.3` |
+| `vitest` | `4.1.9` |
+| `eslint` | `10.6.0` |
+| `@types/react` | `19.2.17` |
+| `@types/react-dom` | `19.2.3` |
+
+## Android 环境状态
+
+P0 启动时本机环境（design.md 第 651 行要求"P0 只生成并登记骨架，不构建 APK"）：
+
+- `~/Library/Android/sdk` 存在；build-tools `34.0.0`、`36.0.0`、`36.1.0` 在位。
+- NDK：缺失。
+- cmdline-tools：缺失。
+- JRE/JDK：仅有 `/usr/bin/java` stub，无可用 Java runtime。
+- 因此 P0 阶段 `cargo tauri android init` 无法执行；`src-tauri/gen/android/` 为占位目录，附 README 说明前置依赖。
+
+环境就绪后必须执行 `cargo tauri android init` 才能进入 P1 Android spike。
+
+## 阶段交付对照
+
+| 阶段 | 状态 | 关键产物 |
+| --- | --- | --- |
+| P0 工程骨架 | 进行中 | CLAUDE.md、workspace、UI 骨架、Tauri 壳、CLI/xtask 骨架 |
+| P1 打开与渲染 | 未开始 | PDFium 集成、`pdfreader render` CLI、Android spike |
+| P2 目录、跳转、缩放 | 未开始 | outline、link、navigation stack |
+| P3 文本、复制、主题、持久化 | 未开始 | text layer、clipboard、settings 文件 |
+| P4 多 Tab、全屏、Android | 未开始 | tab 会话、全屏模式、APK 构建 |
