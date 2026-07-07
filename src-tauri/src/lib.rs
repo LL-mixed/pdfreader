@@ -1,3 +1,4 @@
+pub mod cache_protocol;
 pub mod commands;
 pub mod session;
 
@@ -16,6 +17,26 @@ pub fn build_registry() -> session::SessionRegistry {
 pub fn run() {
     tauri::Builder::default()
         .manage::<commands::Registry>(Mutex::new(build_registry()))
+        .register_uri_scheme_protocol("cache", |_app, request| -> tauri::http::Response<Vec<u8>> {
+            // design.md:130-138,769 — serve rendered page bitmaps via an
+            // opaque scoped protocol so the frontend never holds a real
+            // filesystem path and traversal can't escape the cache root.
+            let root = StorePaths::new(StorePaths::default_root())
+                .cache_dir()
+                .to_path_buf();
+            match cache_protocol::resolve(&root, request.uri().to_string().as_str()) {
+                cache_protocol::CacheResolution::Bytes(bytes) => tauri::http::Response::builder()
+                    .status(200)
+                    .header("content-type", "image/png")
+                    .header("cache-control", "no-cache")
+                    .body(bytes)
+                    .unwrap(),
+                cache_protocol::CacheResolution::NotFound => tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap(),
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::open_document,
             commands::close_document,

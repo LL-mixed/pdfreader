@@ -384,7 +384,13 @@ impl SessionRegistry {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let file = dir.join(format!("page-{}-scale-{scale}.png", page.get()));
         std::fs::write(&file, &bytes).map_err(|e| e.to_string())?;
-        let cache_url = format!("file://{}", file.display());
+        // design.md:130-138,769 — serve via the scoped cache:// protocol so the
+        // frontend only ever sees an opaque URL, never the absolute cache path.
+        let cache_url = format!(
+            "cache://pdfreader/{}/page-{}-scale-{scale}.png",
+            id,
+            page.get()
+        );
         Ok(RenderResult {
             cache_url,
             page: page.get(),
@@ -776,11 +782,23 @@ mod tests {
         let snap = reg.open(&pdf, None).unwrap();
         let id = DocumentId::new(snap.document_id.clone());
         let result = reg.render_page(&id, PageNumber::new(1), 1.0).unwrap();
-        assert!(result.cache_url.starts_with("file://"));
+        assert!(
+            result.cache_url.starts_with("cache://"),
+            "cache_url must use the scoped cache:// protocol, got: {}",
+            result.cache_url
+        );
         assert!(result.cache_url.ends_with(".png"));
         assert!(result.width > 0);
-        let path = result.cache_url.trim_start_matches("file://");
-        assert!(std::path::Path::new(path).exists());
+        // The actual PNG must exist under the cache root for the protocol to
+        // be able to serve it.
+        let expected_file = home
+            .join("cache")
+            .join(id.to_string())
+            .join("page-1-scale-1.png");
+        assert!(
+            expected_file.exists(),
+            "expected cached PNG at {expected_file:?}"
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 
