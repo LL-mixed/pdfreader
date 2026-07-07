@@ -357,7 +357,13 @@ impl SessionRegistry {
             }
         };
         let flushed = warning.is_none();
+        let cache_dir = self.paths.cache_dir().join(id.to_string());
         self.sessions.remove(id);
+        std::thread::spawn(move || {
+            if cache_dir.exists() {
+                let _ = std::fs::remove_dir_all(&cache_dir);
+            }
+        });
         Ok(CloseDocumentResult {
             settings_flushed: flushed,
             warning,
@@ -734,6 +740,43 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn close_cleans_up_render_cache_in_background() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("cacheclose.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "cache me").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+        reg.render_page(&id, PageNumber::new(1), 1.0).unwrap();
+
+        let cache_dir = home.join("cache").join(id.to_string());
+        assert!(cache_dir.exists(), "cache dir should exist after render");
+
+        let closed = reg.close_document(&id).unwrap();
+        assert!(closed.settings_flushed);
+
+        // Give the background cleanup thread a moment to finish.
+        for _ in 0..50 {
+            if !cache_dir.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !cache_dir.exists(),
+            "cache dir should be removed after close"
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
