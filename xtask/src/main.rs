@@ -1,6 +1,7 @@
 //! xtask: download, build, package, clean, verify tasks for pdfreader.
 
 mod fetch_pdfium;
+mod fixtures_lock;
 mod golden;
 mod lock;
 mod platform;
@@ -80,10 +81,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             fixture,
             update_golden,
         } => verify_fixtures(&workspace_root, fixture.as_deref(), update_golden),
-        Commands::FetchFixtures => {
-            println!("fetch-fixtures - to be implemented in P1+");
-            Ok(())
-        }
+        Commands::FetchFixtures => fixtures_lock::fetch_all(&workspace_root)
+            .map_err(|err| Box::new(err) as Box<dyn std::error::Error>),
         Commands::BenchOpen { fixture, runs } => bench_open(&fixture, runs),
         Commands::Clean => clean(&workspace_root),
     }
@@ -123,14 +122,21 @@ fn verify_fixtures(
         }
     }
 
-    // Every third-party PDF must have a sibling SOURCE.md (design.md:582).
+    // Every third-party PDF must have a sibling `<filename>.SOURCE.md`
+    // recording its provenance (`design.md:582`).
     let third_party = fixtures.join("pdfs/third-party");
     if third_party.is_dir() {
         for entry in std::fs::read_dir(&third_party)? {
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("pdf") {
-                let source = path.with_file_name("SOURCE.md");
+                let source_name = format!(
+                    "{}.SOURCE.md",
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("fixture")
+                );
+                let source = path.with_file_name(source_name);
                 if !source.exists() {
                     problems.push(format!(
                         "third-party PDF without SOURCE.md: {}",
@@ -468,10 +474,10 @@ mod tests {
             )
             .unwrap();
         }
-        // A third-party PDF with its SOURCE.md.
+        // A third-party PDF with its per-file SOURCE.md.
         fs::write(root.join("fixtures/pdfs/third-party/sample.pdf"), b"%PDF-").unwrap();
         fs::write(
-            root.join("fixtures/pdfs/third-party/SOURCE.md"),
+            root.join("fixtures/pdfs/third-party/sample.pdf.SOURCE.md"),
             "origin: example\n",
         )
         .unwrap();
@@ -512,7 +518,11 @@ mod tests {
     fn verify_fixtures_fails_when_source_md_missing() {
         let dir = tempfile::tempdir().unwrap();
         write_valid_fixture_tree(dir.path());
-        fs::remove_file(dir.path().join("fixtures/pdfs/third-party/SOURCE.md")).unwrap();
+        fs::remove_file(
+            dir.path()
+                .join("fixtures/pdfs/third-party/sample.pdf.SOURCE.md"),
+        )
+        .unwrap();
         let err = verify_fixtures(dir.path(), None, false).unwrap_err();
         assert!(err.to_string().contains("SOURCE.md"));
     }

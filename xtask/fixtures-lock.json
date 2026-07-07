@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "comment": "Locked manifest of third-party fixture PDFs (design.md:532, 586). Each entry is downloaded by `cargo xtask fetch-fixtures`, SHA256-verified, copied to fixtures/pdfs/third-party/<filename>, and given a SOURCE.md generated from these fields. CI must never download fixtures that are not listed here with a non-TBD sha256. To add a fixture: set url + filename + license + source, run `cargo xtask fetch-fixtures` once to backfill sha256 (or compute it yourself), then commit the updated lock + the downloaded PDF + its SOURCE.md.",
+  "fixtures": []
+}
