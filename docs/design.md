@@ -148,6 +148,8 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 | `render_page` | document_id, page, scale, rotation | cache asset path + pixel size |
 | `get_text_layer` | document_id, page | `TextRun[]` |
 | `hit_test_selection` | document_id, anchor, focus | highlight rects + normalized text |
+| `get_links` | document_id, page | `LinkAnnotation[]` |
+| `copy_text` | document_id, text | `()` |
 | `navigate_to` | document_id, location, source | updated session snapshot |
 | `navigation_back` | document_id | updated session snapshot |
 | `settings_get` | document_id | `DocumentSettings` |
@@ -730,7 +732,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：补齐跨平台产品形态。
 
-状态：多会话后端已就绪（`SessionRegistry` 支持按 DocumentId 去重并隔离，Tauri command 已接线）；UI 多 Tab 栏、全屏模式、设置面板已落地；Android 构建因本机缺 NDK/JRE 仍按 `design.md:651` 延后。
+状态：桌面部分已完成（多会话后端 `SessionRegistry`、Tauri IPC command/event 接线、UI 多 Tab 栏/全屏模式/设置面板/选择高亮层、`xtask` macOS 构建编排均已完成并有测试覆盖）。Android 构建因本机缺 NDK/JRE 仍按 `design.md:651` 延后。
 
 交付：
 
@@ -759,10 +761,10 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 ## 立即下一步
 
-P0/P1 桌面、P2/P3 后端与 CLI、P4 桌面后端 + Tauri IPC、xtask `verify-fixtures`/`bench-open`/`clean`/`build(macOS)`、UI 选择高亮/设置面板/多 Tab/全屏均已完成并有测试覆盖。接下来按价值排序：
+P0/P1 桌面、P2/P3 后端与 CLI、P4 桌面后端 + Tauri IPC + UI 均已对齐 `design.md` 并有测试覆盖。本次对齐修复了 `xtask build` 的 `current_dir`、`settings_set` 未立即落盘、`PageView` 点击而非拖选的问题，并更新了全局默认设置/最近文档的恢复路径。按价值排序：
 
 1. **macOS 端到端构建验证**：在配置好本机环境的 host 上跑 `cargo xtask build --target macos --out outputs/macos`，确认 `.app.tar.gz` 产物可用。
-2. **Playwright E2E**：落地 `src-ui/e2e/` 关键路径测试（打开 PDF、切换主题、多 tab 隔离、目录跳转、文本选择、全屏进出）。
-3. **渲染黄金图子系统补完**：将 `fixtures/golden/` 比较器接入 `cargo xtask verify-fixtures`，覆盖更多 generated PDF 样本。
-4. **文本选择矩阵完善**：`hit_test_selection` 当前对未旋转页面使用简化坐标映射；需补全 `design.md:270-278` 的 `viewport_to_pdf` 矩阵，支持 90/180/270 度旋转与任意 CSS 显示缩放。
-5. **Android spike**：补齐 NDK/JRE 后执行 `cargo tauri android init/build`，按 `design.md:90-98` 通过标准验证；失败则切 Plan B。
+2. **Android spike**：补齐 NDK/JRE 后执行 `cargo tauri android init/build`，按 `design.md:90-98` 通过标准验证；失败则切 Plan B。
+3. **PDF 内链接点击 UI**：将 `get_links` 结果渲染为可点击热区，GoTo 链接入导航栈，URI 链接显示外部跳转确认并交给系统浏览器。
+4. **跨页文本选择**：扩展 `hit_test_selection` 支持 anchor/focus 位于不同页面。
+5. **渲染 cache 协议统一**：桌面评估从 `file://` cache 路径迁移到 Tauri 自定义协议，避免暴露任意本地路径；Android 按 `design.md:93-94` 决策。
