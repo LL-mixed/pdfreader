@@ -30,6 +30,7 @@ pub fn run() {
             commands::settings_get,
             commands::settings_set,
             commands::copy_text,
+            commands::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

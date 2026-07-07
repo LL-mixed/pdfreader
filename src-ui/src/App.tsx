@@ -25,6 +25,7 @@ function App() {
     selectText,
     clearSelection,
     copySelection,
+    openExternal,
   } = useTabs();
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -150,10 +151,14 @@ function App() {
           <PageView
             render={activeTab?.render ?? null}
             selection={activeTab?.selection ?? null}
+            links={activeTab?.links ?? []}
+            geometry={snapshot?.geometry ?? null}
             loading={activeTab?.loading ?? false}
             error={activeTab?.error ?? null}
             onSelectStart={() => id && clearSelection(id)}
             onSelect={handleSelect}
+            onNavigateLink={(page) => id && void goTo(id, page)}
+            onOpenExternalLink={(url) => void openExternal(url)}
           />
           {activeTab?.selection && id && (
             <button

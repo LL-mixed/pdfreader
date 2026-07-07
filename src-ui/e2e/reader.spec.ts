@@ -60,7 +60,22 @@ function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
       content_revision: 1,
     }),
     get_text_layer: () => [],
-    get_links: () => [],
+    get_links: (args: Record<string, unknown>) => {
+      // Page 1 carries a GoTo link to page 4 (design.md:312-319).
+      const page = Number(args.page ?? 1);
+      if (page !== 1) return [];
+      return [
+        {
+          page: 1,
+          left: 90,
+          bottom: 690,
+          right: 400,
+          top: 730,
+          target: { GoTo: { page: 4 } },
+        },
+      ];
+    },
+    open_external_url: () => undefined,
     navigate_to: (args: Record<string, unknown>) => {
       const loc = args.location as { page: number };
       const base = lookup(args);
@@ -224,5 +239,19 @@ test.describe("reading key paths", () => {
     // Sanity: no failures leaked into the invoke log's unhandled set.
     const cmds = (await tauri.log()).map((e) => e.cmd);
     expect(cmds).toContain("open_document");
+  });
+
+  test("7. click a PDF GoTo link hot zone and navigate (design.md:766)", async ({
+    page,
+  }) => {
+    await openPdf(page);
+    await expect(page.getByTestId("page-indicator")).toHaveText("1 / 5");
+    // The link overlay renders transparent hot zones over the page.
+    const zone = page.locator(".link-zone").first();
+    await expect(zone).toBeVisible();
+    await zone.click();
+    // navigate_to fires with the GoTo target (page 4) and the back stack grows.
+    await expect(page.getByTestId("page-indicator")).toHaveText("4 / 5");
+    await expect(page.locator('button[title="Go back"]')).toBeVisible();
   });
 });

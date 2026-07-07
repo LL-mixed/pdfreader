@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import * as api from "../lib/tauri";
 import type {
   DocumentSessionSnapshot,
+  LinkAnnotation,
   OutlineNode,
   RenderResult,
   SelectionResult,
@@ -16,6 +17,7 @@ export interface TabState {
   outline: OutlineNode[];
   render: RenderResult | null;
   selection: SelectionResult | null;
+  links: LinkAnnotation[];
   zoom: number;
   theme: Theme;
   background: string;
@@ -40,6 +42,7 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
     outline: [],
     render: null,
     selection: null,
+    links: [],
     zoom: clampZoom(snapshot.zoom),
     theme: snapshot.theme,
     background: snapshot.background,
@@ -77,7 +80,12 @@ export function useTabs() {
   const renderForTab = useCallback(
     async (id: string, snap: DocumentSessionSnapshot, scale: number) => {
       const render = await api.renderPage(id, snap.current_page, scale);
-      updateTab(id, { render });
+      // Fetch link annotations for the page so the UI can render hot zones
+      // (design.md:312-319). A missing link layer must not block rendering.
+      const links = await api
+        .getLinks(id, snap.current_page)
+        .catch(() => [] as LinkAnnotation[]);
+      updateTab(id, { render, links });
     },
     [updateTab],
   );
@@ -100,7 +108,10 @@ export function useTabs() {
       try {
         const outline = await api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
         const render = await api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
-        updateTab(tab.id, { outline, render, loading: false });
+        const links = await api
+          .getLinks(tab.id, tab.snapshot.current_page)
+          .catch(() => [] as LinkAnnotation[]);
+        updateTab(tab.id, { outline, render, links, loading: false });
       } catch (err) {
         updateTab(tab.id, { loading: false, error: String(err) });
       }
@@ -250,6 +261,28 @@ export function useTabs() {
     [state.tabs, updateTab],
   );
 
+  const openExternal = useCallback(
+    async (url: string) => {
+      // design.md:317 — show external-jump intent before handing off.
+      const ok =
+        typeof window !== "undefined" && typeof window.confirm === "function"
+          ? window.confirm(`Open this link in your browser?\n\n${url}`)
+          : true;
+      if (!ok) return;
+      try {
+        await api.openExternalUrl(url);
+      } catch (err) {
+        setState((prev) => ({
+          ...prev,
+          tabs: prev.tabs.map((t) =>
+            t.id === prev.activeId ? { ...t, error: String(err) } : t,
+          ),
+        }));
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     listen("document:identity_changed", (event) => {
@@ -304,5 +337,6 @@ export function useTabs() {
     selectText,
     clearSelection,
     copySelection,
+    openExternal,
   };
 }

@@ -1,13 +1,18 @@
 import { useRef } from "react";
-import type { RenderResult, SelectionResult } from "../lib/types";
+import { LinkOverlay } from "./LinkOverlay";
+import type { LinkAnnotation, RenderResult, SelectionResult } from "../lib/types";
 
 interface PageViewProps {
   render: RenderResult | null;
   selection: SelectionResult | null;
+  links: LinkAnnotation[];
+  geometry: { width_pt: number; height_pt: number } | null;
   loading: boolean;
   error: string | null;
   onSelectStart?: () => void;
   onSelect?: (anchor: { x: number; y: number }, focus: { x: number; y: number }) => void;
+  onNavigateLink?: (page: number) => void;
+  onOpenExternalLink?: (url: string) => void;
 }
 
 interface DragState {
@@ -19,10 +24,14 @@ interface DragState {
 export function PageView({
   render,
   selection,
+  links,
+  geometry,
   loading,
   error,
   onSelectStart,
   onSelect,
+  onNavigateLink,
+  onOpenExternalLink,
 }: PageViewProps) {
   const dragRef = useRef<DragState | null>(null);
 
@@ -93,6 +102,17 @@ export function PageView({
         data-testid="page-bitmap"
         draggable={false}
       />
+      {geometry && onNavigateLink && onOpenExternalLink && (
+        <LinkOverlay
+          links={links}
+          widthPt={geometry.width_pt}
+          heightPt={geometry.height_pt}
+          widthPx={render.width}
+          heightPx={render.height}
+          onNavigate={onNavigateLink}
+          onOpenExternal={onOpenExternalLink}
+        />
+      )}
       {selection && (
         <div className="selection-layer" data-testid="selection-layer">
           {selection.rects.map((rect, i) => {

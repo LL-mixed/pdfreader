@@ -5,7 +5,15 @@ import type { RenderResult, SelectionResult } from "../lib/types";
 
 describe("PageView", () => {
   it("prompts to open a PDF when there is no render", () => {
-    render(<PageView render={null} selection={null} loading={false} error={null} />,
+    render(
+      <PageView
+        render={null}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error={null}
+      />,
     );
     expect(screen.getByText("Open a PDF to begin reading.")).toBeTruthy();
   });
@@ -20,7 +28,14 @@ describe("PageView", () => {
       content_revision: 1,
     };
     const { container } = render(
-      <PageView render={render0} selection={null} loading={false} error={null} />,
+      <PageView
+        render={render0}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error={null}
+      />,
     );
     const img = container.querySelector("img");
     expect(img?.getAttribute("src")).toBe("file:///cache/page.png");
@@ -28,7 +43,15 @@ describe("PageView", () => {
   });
 
   it("shows an error message", () => {
-    render(<PageView render={null} selection={null} loading={false} error="boom" />,
+    render(
+      <PageView
+        render={null}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error="boom"
+      />,
     );
     expect(screen.getByText("boom")).toBeTruthy();
   });
@@ -50,6 +73,8 @@ describe("PageView", () => {
       <PageView
         render={render0}
         selection={selection}
+        links={[]}
+        geometry={null}
         loading={false}
         error={null}
       />,
@@ -71,6 +96,8 @@ describe("PageView", () => {
       <PageView
         render={render0}
         selection={null}
+        links={[]}
+        geometry={null}
         loading={false}
         error={null}
         onSelect={onSelect}

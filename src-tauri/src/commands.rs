@@ -223,3 +223,12 @@ pub fn copy_text(
     let reg = lock(&state)?;
     reg.copy_text(&pdfreader_core::types::DocumentId::new(document_id), text)
 }
+
+/// Open an external URL in the system default browser
+/// (`design.md:317` — URI link annotations hand off to the OS after the UI
+/// has shown a confirmation). Only `http`/`https` URLs reach the launcher;
+/// everything else is rejected by [`pdfreader_platform::is_safe_url`].
+#[tauri::command]
+pub fn open_external_url(url: String) -> CommandResult<()> {
+    pdfreader_platform::open_url(&url).map_err(|e| e.to_string())
+}

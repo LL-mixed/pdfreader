@@ -65,3 +65,6 @@ export const hitTestSelection = (
 
 export const copyText = (documentId: string, text: string) =>
   invoke<void>("copy_text", { documentId, text });
+
+export const openExternalUrl = (url: string) =>
+  invoke<void>("open_external_url", { url });
