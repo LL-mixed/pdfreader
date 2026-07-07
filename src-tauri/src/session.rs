@@ -160,6 +160,20 @@ impl SessionRegistry {
         path: &std::path::Path,
         page: Option<usize>,
     ) -> CommandResult<DocumentSessionSnapshot> {
+        // Path-based deduplication comes first so renaming or moving a file
+        // does not break tab identity while the same absolute path is already
+        // open (`design.md:338`).
+        let normalized = pdfreader_store::normalize_path(path);
+        if let Some(id) = self.find_id_by_path(&normalized) {
+            if let Some(open) = self.sessions.get_mut(&id) {
+                if let Some(p) = page {
+                    open.session
+                        .scroll_to(Location::new(PageNumber::new(p), 0.0, 0.0));
+                }
+                return self.snapshot(&id);
+            }
+        }
+
         let id = pdfreader_store::transient_id_for_path(path).map_err(|e| e.to_string())?;
         if let Some(open) = self.sessions.get_mut(&id) {
             if let Some(p) = page {
@@ -203,6 +217,16 @@ impl SessionRegistry {
         );
         self.spawn_identity_computation(id.clone(), path.to_path_buf());
         self.snapshot(&id)
+    }
+
+    fn find_id_by_path(&self, normalized: &std::path::Path) -> Option<DocumentId> {
+        self.sessions.iter().find_map(|(id, open)| {
+            if pdfreader_store::normalize_path(&open.session.path) == normalized {
+                Some(id.clone())
+            } else {
+                None
+            }
+        })
     }
 
     fn spawn_identity_computation(&mut self, transient_id: DocumentId, path: PathBuf) {
@@ -745,6 +769,42 @@ mod tests {
         assert_eq!(first.document_id, second.document_id);
         assert_eq!(reg.len(), 1);
         assert_eq!(second.current_page, 3);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn open_dedupes_by_path_when_mtime_changes() {
+        // design.md:338 — path-based dedup must run before transient-id dedup
+        // so the same absolute path stays a single tab even when mtime (and
+        // therefore TransientDocumentId) changes between the two opens.
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("mtime-dedup.pdf");
+        pdfreader_testkit::multi_page_text(&pdf, 3).unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let first = reg.open(&pdf, Some(1)).unwrap();
+
+        // Bump mtime far into the future so transient_id_for_path (which hashes
+        // path + size + mtime) would compute a different id on the next open.
+        let future = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400 * 365);
+        let times = std::fs::FileTimes::new().set_modified(future);
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&pdf)
+            .and_then(|f| f.set_times(times));
+
+        let second = reg.open(&pdf, Some(2)).unwrap();
+        assert_eq!(
+            first.document_id, second.document_id,
+            "path-based dedup must keep the same tab even when mtime changed"
+        );
+        assert_eq!(reg.len(), 1, "no second tab should have been opened");
+        assert_eq!(second.current_page, 2);
         let _ = std::fs::remove_dir_all(&home);
     }
 
