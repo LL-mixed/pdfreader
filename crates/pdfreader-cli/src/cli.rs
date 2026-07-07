@@ -59,6 +59,10 @@ pub enum Commands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// List recently opened documents from the global config.
+    Recent {},
+    /// List curated UI font families available on this platform.
+    Fonts {},
 }
 
 #[derive(Subcommand)]
@@ -113,8 +117,26 @@ pub fn run(cli: Cli) -> Result<()> {
             scale,
             out,
         }) => render(file, page, scale, out),
+        Some(Commands::Recent {}) => list_recent(),
+        Some(Commands::Fonts {}) => list_fonts(),
         None => bail!("no subcommand provided"),
     }
+}
+
+fn list_recent() -> Result<()> {
+    let paths = StorePaths::new(StorePaths::default_root());
+    let config = pdfreader_store::load_config(&paths).unwrap_or_default();
+    println!("{}", serde_json::to_string_pretty(&config.recent)?);
+    Ok(())
+}
+
+fn list_fonts() -> Result<()> {
+    let fonts: Vec<String> = pdfreader_platform::curated_fonts()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    println!("{}", serde_json::to_string_pretty(&fonts)?);
+    Ok(())
 }
 
 fn text(file: PathBuf, page: Option<usize>) -> Result<()> {

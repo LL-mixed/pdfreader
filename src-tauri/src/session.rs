@@ -512,12 +512,14 @@ impl SessionRegistry {
         let ids: Vec<DocumentId> = self.sessions.keys().cloned().collect();
         let mut results = Vec::new();
         for id in ids {
-            let result = self.close_document(&id).unwrap_or_else(|err| CloseDocumentResult {
-                settings_flushed: false,
-                warning: Some(CloseWarning::SettingsNotFlushed {
-                    reason: err.to_string(),
-                }),
-            });
+            let result = self
+                .close_document(&id)
+                .unwrap_or_else(|err| CloseDocumentResult {
+                    settings_flushed: false,
+                    warning: Some(CloseWarning::SettingsNotFlushed {
+                        reason: err.to_string(),
+                    }),
+                });
             if !result.settings_flushed {
                 let reason = result
                     .warning
@@ -1951,9 +1953,19 @@ mod tests {
         .unwrap();
 
         let results = reg.flush_all();
-        assert_eq!(results.len(), 1, "flush_all should close the single open session");
-        assert!(results[0].1.settings_flushed, "settings should flush synchronously");
-        assert!(reg.is_empty(), "all sessions should be closed after flush_all");
+        assert_eq!(
+            results.len(),
+            1,
+            "flush_all should close the single open session"
+        );
+        assert!(
+            results[0].1.settings_flushed,
+            "settings should flush synchronously"
+        );
+        assert!(
+            reg.is_empty(),
+            "all sessions should be closed after flush_all"
+        );
 
         let loaded = pdfreader_store::load(&reg.paths, &id).unwrap();
         assert_eq!(loaded.reading.zoom, ZoomLevel::new(1.5));

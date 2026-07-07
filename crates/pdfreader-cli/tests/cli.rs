@@ -17,6 +17,40 @@ fn help_lists_subcommands() {
     assert!(stdout.contains("inspect"));
     assert!(stdout.contains("render"));
     assert!(stdout.contains("settings"));
+    assert!(stdout.contains("recent"));
+    assert!(stdout.contains("fonts"));
+}
+
+#[test]
+fn list_fonts_outputs_curated_array() {
+    let mut cmd = Command::cargo_bin("pdfreader").unwrap();
+    cmd.arg("fonts");
+    let output = cmd.assert().success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("Helvetica"), "stdout={stdout}");
+    assert!(
+        stdout.starts_with("["),
+        "stdout must be a JSON array, got={stdout}"
+    );
+}
+
+#[test]
+fn list_recent_outputs_empty_by_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+
+    let mut cmd = Command::cargo_bin("pdfreader").unwrap();
+    cmd.env("PDFREADER_HOME", home.to_str().unwrap())
+        .arg("recent");
+    let output = cmd.assert().success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone())
+        .unwrap()
+        .trim()
+        .to_string();
+    assert_eq!(
+        stdout, "[]",
+        "recent must default to empty array, got={stdout}"
+    );
 }
 
 #[test]

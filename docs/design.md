@@ -203,6 +203,8 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 | `navigation_back` | document_id | updated session snapshot |
 | `settings_get` | document_id | `DocumentSettings` |
 | `settings_set` | document_id, patch | updated settings |
+| `list_recent` | — | recent documents array |
+| `list_fonts` | — | curated font families array |
 
 首版 event 清单：
 
@@ -218,8 +220,9 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 关闭语义：
 
 - `close_document` 必须先把当前阅读位置和 `DocumentSettings` 同步 flush 到 store，再返回 `CloseDocumentResult`；设置文件很小，不能为了关闭动画牺牲恢复可靠性。
+- 前端在调用 `close_document` 之前必须先取消尚未触发的 settings debounce，并把最新的 UI 状态同步推送到后端，避免 500 ms  debounce 窗口内关闭 tab 导致设置丢失。
 - 渲染 cache 回收不阻塞 `close_document`，只需要进入后台清理队列。
-- 若 flush 失败，后端返回 recoverable warning 并保留待重试的内存快照；UI 可以关闭 tab，但必须提示“设置未保存，正在后台重试”并监听 `settings:saved` 或 `settings:save_failed`。窗口退出时必须再次同步 flush，失败则写诊断日志。
+- 若 flush 失败，后端返回 recoverable warning 并保留待重试的内存快照；UI 可以关闭 tab，但必须提示“设置未保存，正在后台重试”并监听 `settings:saved` 或 `settings:save_failed`；成功保存后 UI 应清除警告。窗口退出时必须再次同步 flush，失败则写诊断日志。
 
 ### macOS 打开后不渲染缺陷闭环
 
@@ -509,12 +512,14 @@ pdfreader settings set <file> --background <hex>
 pdfreader settings set <file> --font <family>
 pdfreader settings set <file> --ui-font-scale <value>
 pdfreader render <file> --page <n> --scale <value> --out <png>
+pdfreader recent
+pdfreader fonts
 ```
 
 CLI 验收要求：
 
 - 每个 GUI 设置动作都有等价 `settings set`。
-- 目录、链接、文本提取可通过 `inspect` 或 `text` 验证。
+- 目录、链接、文本提取可通过 `inspect` 或 `text` 验证；最近文档和字体列表可通过 `recent` 和 `fonts` 验证。
 - 渲染结果可通过 `render` 生成黄金图测试。
 - `pdfreader` CLI 只覆盖最终用户和自动化测试可见的阅读能力；发布构建不放进产品 CLI，统一由 `cargo xtask build --target <macos|linux|android> --out outputs/...` 执行，避免实现两套构建逻辑。
 - 构建命令必须把产物放到 `outputs/`。
