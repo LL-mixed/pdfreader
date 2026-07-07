@@ -54,6 +54,7 @@ pub fn run() {
             commands::copy_text,
             commands::open_external_url,
             commands::list_recent,
+            commands::list_fonts,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

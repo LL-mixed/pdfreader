@@ -17,6 +17,7 @@ describe("App", () => {
     invokeMock.mockReset();
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "list_recent") return Promise.resolve([]);
+      if (cmd === "list_fonts") return Promise.resolve(["Helvetica", "Arial"]);
       return Promise.reject(new Error(`unhandled invoke ${cmd}`));
     });
   });

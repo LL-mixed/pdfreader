@@ -32,10 +32,27 @@ function App() {
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [recent, setRecent] = useState<RecentDocument[]>([]);
+  const [fonts, setFonts] = useState<string[]>([]);
+  const [recentFonts, setRecentFonts] = useState<string[]>([]);
 
   const id = activeTab?.id;
   const snapshot = activeTab?.snapshot;
   const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen } = useFullscreen();
+
+  // Curated system font list for the picker (design.md:243).
+  useEffect(() => {
+    api.listFonts().then(setFonts).catch(() => setFonts([]));
+  }, []);
+
+  // Track recently-used font families per session for the picker's Recent
+  // optgroup. Surfaces the active tab's family plus any previously chosen.
+  useEffect(() => {
+    const current = activeTab?.fontFamily;
+    if (!current) return;
+    setRecentFonts((prev) =>
+      [current, ...prev.filter((f) => f !== current)].slice(0, 5),
+    );
+  }, [activeTab?.fontFamily]);
 
   // Load the recent-documents list for the App Shell entry point
   // (design.md:182-186,359). Fails harmlessly outside the Tauri shell.
@@ -181,6 +198,8 @@ function App() {
                 background={activeTab.background}
                 fontFamily={activeTab.fontFamily}
                 uiFontScale={activeTab.uiFontScale}
+                fonts={fonts}
+                recentFonts={recentFonts}
                 onThemeChange={(theme) => setTheme(id, theme)}
                 onBackgroundChange={(bg) => setBackground(id, bg)}
                 onFontFamilyChange={(font) => setFontFamily(id, font)}

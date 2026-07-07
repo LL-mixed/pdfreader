@@ -74,6 +74,9 @@ export const openExternalUrl = (url: string) =>
 export const listRecent = () =>
   invoke<RecentDocument[]>("list_recent");
 
+export const listFonts = () =>
+  invoke<string[]>("list_fonts");
+
 /**
  * Show the native file-open dialog filtered to PDFs (`design.md:183`).
  * Returns the chosen path or null if the user cancelled. Outside the Tauri

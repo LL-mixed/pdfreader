@@ -127,6 +127,7 @@ function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
     },
     close_document: () => ({ settings_flushed: true, warning: null }),
     list_recent: () => [],
+    list_fonts: () => ["Helvetica", "Arial", "system-ui"],
   };
 }
 

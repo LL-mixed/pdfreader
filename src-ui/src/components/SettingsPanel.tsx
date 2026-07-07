@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Theme } from "../lib/types";
 
 export interface SettingsPanelProps {
@@ -5,22 +6,40 @@ export interface SettingsPanelProps {
   background: string;
   fontFamily: string | null;
   uiFontScale: number;
+  /** Curated system font families from `list_fonts` (design.md:243). */
+  fonts: string[];
+  /** Recently-used families, surfaced in a dedicated optgroup. */
+  recentFonts: string[];
   onThemeChange: (theme: Theme) => void;
   onBackgroundChange: (background: string) => void;
   onFontFamilyChange: (fontFamily: string | null) => void;
   onUiFontScaleChange: (scale: number) => void;
 }
 
+const OTHER_SENTINEL = "__other__";
+
 export function SettingsPanel({
   theme,
   background,
   fontFamily,
   uiFontScale,
+  fonts,
+  recentFonts,
   onThemeChange,
   onBackgroundChange,
   onFontFamilyChange,
   onUiFontScaleChange,
 }: SettingsPanelProps) {
+  const inList =
+    fontFamily !== null && (fonts.includes(fontFamily) || recentFonts.includes(fontFamily));
+  const [otherMode, setOtherMode] = useState(!inList && fontFamily !== null);
+
+  const current = otherMode
+    ? OTHER_SENTINEL
+    : inList
+      ? fontFamily
+      : "";
+
   return (
     <form className="settings-panel" onSubmit={(e) => e.preventDefault()}>
       <fieldset>
@@ -51,14 +70,52 @@ export function SettingsPanel({
 
       <label className="settings-row">
         UI font
+        <select
+          value={current ?? ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === OTHER_SENTINEL) {
+              setOtherMode(true);
+            } else if (v === "") {
+              setOtherMode(false);
+              onFontFamilyChange(null);
+            } else {
+              setOtherMode(false);
+              onFontFamilyChange(v);
+            }
+          }}
+          aria-label="ui font family"
+        >
+          <option value="">System default</option>
+          {recentFonts.length > 0 && (
+            <optgroup label="Recent">
+              {recentFonts.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <optgroup label="System fonts">
+            {fonts.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </optgroup>
+          <option value={OTHER_SENTINEL}>Other…</option>
+        </select>
+      </label>
+      {otherMode && (
         <input
           type="text"
+          className="settings-row"
           value={fontFamily ?? ""}
-          placeholder="System font"
+          placeholder="Custom font family"
           onChange={(e) => onFontFamilyChange(e.target.value || null)}
-          aria-label="ui font family"
+          aria-label="custom ui font"
         />
-      </label>
+      )}
 
       <label className="settings-row">
         UI font scale

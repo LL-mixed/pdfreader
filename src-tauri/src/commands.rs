@@ -242,3 +242,16 @@ pub fn list_recent(
     let reg = lock(&state)?;
     Ok(reg.recent())
 }
+
+/// Return a curated list of common cross-platform UI font families
+/// (`design.md:243` — "字体选择优先列出系统字体"). First version ships a
+/// hand-picked set guaranteed to exist on at least one target platform; a
+/// later version can enumerate the actual system fonts via fontconfig /
+/// Core Text. The list is deterministic so the test snapshot is stable.
+#[tauri::command]
+pub fn list_fonts() -> CommandResult<Vec<String>> {
+    Ok(pdfreader_platform::curated_fonts()
+        .iter()
+        .map(|s| s.to_string())
+        .collect())
+}
