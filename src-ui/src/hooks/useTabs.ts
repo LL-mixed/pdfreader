@@ -183,6 +183,24 @@ export function useTabs() {
       const tab = state.tabs.find((t) => t.id === id);
       let warning: string | null = null;
       if (tab && !tab.pending) {
+        // Cancel any pending debounced settings call and flush the latest UI
+        // state to the backend before closing (design.md:218-222).
+        if (debounceRefs.current[id]) {
+          clearTimeout(debounceRefs.current[id]);
+          delete debounceRefs.current[id];
+        }
+        try {
+          await api.settingsSet(id, {
+            zoom: tab.zoom,
+            theme: tab.theme,
+            background: tab.background,
+            font_family: tab.fontFamily,
+            ui_font_scale: tab.uiFontScale,
+          });
+        } catch {
+          // close_document below will still attempt to flush; the warning path
+          // handles any remaining failure.
+        }
         try {
           const result = await api.closeDocument(id);
           if (!result.settings_flushed && result.warning) {
