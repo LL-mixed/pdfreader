@@ -358,6 +358,23 @@ export function useTabs() {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    listen("settings:saved", () => {
+      setState((prev) => ({ ...prev, settingsWarning: null }));
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // Tauri event listening is only available inside the Tauri shell;
+        // tests run in jsdom and will hit this path.
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
     listen("settings:save_failed", (event) => {
       const payload = event.payload as {
         document_id?: string;
@@ -401,6 +418,14 @@ export function useTabs() {
               }
             : t,
         );
+        if (zoomRefs.current[payload.old_document_id] !== undefined) {
+          zoomRefs.current[payload.new_document_id] = zoomRefs.current[payload.old_document_id];
+          delete zoomRefs.current[payload.old_document_id];
+        }
+        if (debounceRefs.current[payload.old_document_id] !== undefined) {
+          debounceRefs.current[payload.new_document_id] = debounceRefs.current[payload.old_document_id];
+          delete debounceRefs.current[payload.old_document_id];
+        }
         return {
           tabs,
           activeId:
