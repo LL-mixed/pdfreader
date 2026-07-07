@@ -32,6 +32,12 @@ pub enum PdfError {
     #[error("cannot open '{path}': {reason}")]
     OpenFailed { path: PathBuf, reason: String },
 
+    #[error("'{path}' is encrypted; open it with a password or remove encryption")]
+    Encrypted { path: PathBuf },
+
+    #[error("'{path}' is damaged or not a valid PDF")]
+    Corrupt { path: PathBuf },
+
     #[error("invalid page number {page}; document has {pages} pages")]
     InvalidPage { page: usize, pages: usize },
 
@@ -77,12 +83,43 @@ impl Document {
             .map_err(|_| PdfError::LibraryUnavailable("pdfium lock poisoned".to_string()))?;
         guard
             .load_pdf_from_file(&path, None)
-            .map_err(|err| PdfError::OpenFailed {
-                path: path.clone(),
-                reason: err.to_string(),
-            })?;
+            .map_err(|err| Self::classify_open_error(&path, &err.to_string()))?;
         drop(guard);
         Ok(Self { path, pdfium })
+    }
+
+    /// Classify a PDFium load failure as encrypted, corrupt, or a generic open
+    /// failure. The returned error keeps the path and produces a suggestion for
+    /// actionable UI messages (`design.md:249-254`).
+    pub(crate) fn classify_open_error(path: &Path, reason: &str) -> PdfError {
+        // Compare against a whitespace-stripped lower-case form so multi-word
+        // pdfium error tokens (e.g. `FormatError`, `PdfiumLibraryInternalError`)
+        // still match regardless of capitalisation or punctuation.
+        let lower = reason.to_lowercase();
+        let compact: String = lower.chars().filter(|c| c.is_alphanumeric()).collect();
+        if compact.contains("encrypted")
+            || compact.contains("password")
+            || compact.contains("secured")
+        {
+            PdfError::Encrypted {
+                path: path.to_path_buf(),
+            }
+        } else if compact.contains("damaged")
+            || compact.contains("corrupt")
+            || compact.contains("invalid")
+            || compact.contains("cannotparse")
+            || compact.contains("formaterror")
+            || compact.contains("formaterror")
+        {
+            PdfError::Corrupt {
+                path: path.to_path_buf(),
+            }
+        } else {
+            PdfError::OpenFailed {
+                path: path.to_path_buf(),
+                reason: reason.to_string(),
+            }
+        }
     }
 
     /// Return the number of pages in the document.

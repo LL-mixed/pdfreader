@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use pdfreader_core::types::{Location, PageNumber};
 
+use crate::error::CommandError;
 use crate::session::{
     CloseDocumentResult, CommandResult, DocumentSessionSnapshot, RenderResult, SelectionResult,
     SessionRegistry, SettingsPatch, ViewportPoint,
@@ -23,7 +24,7 @@ fn lock<'a>(
 ) -> CommandResult<std::sync::MutexGuard<'a, SessionRegistry>> {
     state
         .lock()
-        .map_err(|_| "session registry lock poisoned".to_string())
+        .map_err(|_| CommandError::internal("session registry lock poisoned"))
 }
 
 fn poll_and_emit(app: &AppHandle, reg: &mut SessionRegistry) {
@@ -129,12 +130,12 @@ pub fn render_page(
             let _ = app.emit("document:rendered", &result);
             Ok(result)
         }
-        Err(reason) => {
+        Err(err) => {
             let _ = app.emit(
                 "document:render_failed",
-                serde_json::json!({ "page": page, "reason": reason }),
+                serde_json::json!({ "page": page, "kind": err.kind(), "message": err.to_string() }),
             );
-            Err(reason)
+            Err(err)
         }
     }
 }
@@ -230,7 +231,7 @@ pub fn copy_text(
 /// everything else is rejected by [`pdfreader_platform::is_safe_url`].
 #[tauri::command]
 pub fn open_external_url(url: String) -> CommandResult<()> {
-    pdfreader_platform::open_url(&url).map_err(|e| e.to_string())
+    pdfreader_platform::open_url(&url).map_err(CommandError::from)
 }
 
 /// Return the recent-documents list (`design.md:182-186,359`) for the App

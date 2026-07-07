@@ -1,5 +1,6 @@
 pub mod cache_protocol;
 pub mod commands;
+pub mod error;
 pub mod session;
 
 use pdfreader_store::StorePaths;

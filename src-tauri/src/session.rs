@@ -24,6 +24,8 @@ use pdfreader_pdf::Document;
 use pdfreader_store::schema::{DocumentSettingsV1, ReadingSettings};
 use pdfreader_store::{self as store, StorePaths};
 
+use crate::error::CommandError;
+
 /// A transient document id used before the stable content hash is known.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(transparent)]
@@ -116,9 +118,11 @@ pub struct SessionRegistry {
     identity_threads: HashMap<DocumentId, JoinHandle<DocumentId>>,
 }
 
-/// IPC-level error string. Tauri commands need serialisable errors, so the
-/// registry flattens domain errors into a human-readable `String`.
-pub type CommandResult<T> = Result<T, String>;
+/// Typed IPC error (`design.md:249-254`). Replaces the previous lossy
+/// `Result<T, String>` so the UI can branch on `kind` instead of parsing
+/// human-readable strings, and so encrypted / corrupt PDFs surface as
+/// first-class variants.
+pub type CommandResult<T> = Result<T, CommandError>;
 
 impl SessionRegistry {
     pub fn new(paths: StorePaths) -> Self {
@@ -160,6 +164,17 @@ impl SessionRegistry {
         path: &std::path::Path,
         page: Option<usize>,
     ) -> CommandResult<DocumentSessionSnapshot> {
+        // Surface missing / unreadable files as actionable `FileOpen` errors
+        // before computing the transient id, so the UI can branch on `kind`
+        // (`design.md:249-254`).
+        if !path.exists() {
+            return Err(CommandError::FileOpen {
+                path: path.to_path_buf(),
+                reason: "file not found".to_string(),
+                suggestion: "check the path and try again".to_string(),
+            });
+        }
+
         // Path-based deduplication comes first so renaming or moving a file
         // does not break tab identity while the same absolute path is already
         // open (`design.md:338`).
@@ -174,7 +189,12 @@ impl SessionRegistry {
             }
         }
 
-        let id = pdfreader_store::transient_id_for_path(path).map_err(|e| e.to_string())?;
+        let id =
+            pdfreader_store::transient_id_for_path(path).map_err(|err| CommandError::FileOpen {
+                path: path.to_path_buf(),
+                reason: err.to_string(),
+                suggestion: "check the file exists and is readable".to_string(),
+            })?;
         if let Some(open) = self.sessions.get_mut(&id) {
             if let Some(p) = page {
                 open.session
@@ -183,8 +203,8 @@ impl SessionRegistry {
             return self.snapshot(&id);
         }
 
-        let document = Document::open(path).map_err(|e| e.to_string())?;
-        let page_count = document.page_count().map_err(|e| e.to_string())?;
+        let document = Document::open(path)?;
+        let page_count = document.page_count()?;
         let initial = PageNumber::new(page.unwrap_or(1).min(page_count.max(1)));
         let mut session = DocumentSession::new(id.clone(), path.to_path_buf(), initial);
 
@@ -257,10 +277,10 @@ impl SessionRegistry {
                 continue;
             };
             let stable = handle.join().map_err(|e| {
-                format!(
+                CommandError::internal(format!(
                     "identity thread panicked for {transient}: {:?}",
                     e.downcast_ref::<&str>()
-                )
+                ))
             })?;
             if stable == transient {
                 continue;
@@ -301,13 +321,10 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
-        let page_count = open.document.page_count().map_err(|e| e.to_string())?;
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
+        let page_count = open.document.page_count()?;
         let current_page = open.session.current_page;
-        let geometry = open
-            .document
-            .page_geometry(current_page)
-            .map_err(|e| e.to_string())?;
+        let geometry = open.document.page_geometry(current_page)?;
         Ok(DocumentSessionSnapshot {
             document_id: id.to_string(),
             path: open.session.path.clone(),
@@ -374,24 +391,26 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
-        open.document.outline().map_err(|e| e.to_string())
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
+        open.document.outline().map_err(CommandError::from)
     }
 
     pub fn links(&self, id: &DocumentId, page: PageNumber) -> CommandResult<Vec<LinkAnnotation>> {
         let open = self
             .sessions
             .get(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
-        open.document.links(page).map_err(|e| e.to_string())
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
+        open.document.links(page).map_err(CommandError::from)
     }
 
     pub fn page_geometry(&self, id: &DocumentId, page: PageNumber) -> CommandResult<PageGeometry> {
         let open = self
             .sessions
             .get(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
-        open.document.page_geometry(page).map_err(|e| e.to_string())
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
+        open.document
+            .page_geometry(page)
+            .map_err(CommandError::from)
     }
 
     /// `render_page` (`design.md:148`): render into the cache root and return
@@ -405,22 +424,19 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get_mut(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         let RenderedPage {
             width,
             height,
             bytes,
             ..
-        } = open
-            .document
-            .render_page(page, scale)
-            .map_err(|e| e.to_string())?;
+        } = open.document.render_page(page, scale)?;
         open.render_revision = open.render_revision.saturating_add(1);
 
         let dir = self.paths.cache_dir().join(id.to_string());
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("page-{}-scale-{scale}.png", page.get()));
-        std::fs::write(&file, &bytes).map_err(|e| e.to_string())?;
+        std::fs::write(&file, &bytes)?;
         // design.md:130-138,769 — serve via the scoped cache:// protocol so the
         // frontend only ever sees an opaque URL, never the absolute cache path.
         let cache_url = format!(
@@ -442,8 +458,8 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
-        open.document.text_runs(page).map_err(|e| e.to_string())
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
+        open.document.text_runs(page).map_err(CommandError::from)
     }
 
     /// `navigate_to` (`design.md:151`): record history and move.
@@ -455,7 +471,7 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get_mut(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         open.session.navigate(location);
         self.snapshot(id)
     }
@@ -465,9 +481,9 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get_mut(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         if open.session.navigation.can_back() {
-            open.session.back().map_err(|e| e.to_string())?;
+            open.session.back()?;
         }
         self.snapshot(id)
     }
@@ -476,7 +492,7 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         match pdfreader_store::load(&self.paths, id) {
             Ok(s) => Ok(s),
             Err(_) => Ok(DocumentSettingsV1 {
@@ -507,7 +523,7 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get_mut(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         if let Some(z) = patch.zoom {
             open.session.set_zoom(ZoomLevel::new(z));
         }
@@ -528,7 +544,7 @@ impl SessionRegistry {
                 .scroll_to(Location::new(PageNumber::new(p), 0.0, 0.0));
         }
         let updated = self.settings_get(id)?;
-        store::save(&self.paths, &updated).map_err(|e| e.to_string())?;
+        store::save(&self.paths, &updated)?;
         Ok(updated)
     }
 
@@ -557,21 +573,15 @@ impl SessionRegistry {
         let open = self
             .sessions
             .get(id)
-            .ok_or_else(|| format!("document not open: {id}"))?;
+            .ok_or_else(|| CommandError::not_open(id.to_string()))?;
 
         let anchor_page = PageNumber::new(anchor.page);
         let focus_page = PageNumber::new(focus.page);
 
         // Same-page: rectangular marquee over the single page's runs.
         if anchor_page == focus_page {
-            let geometry = open
-                .document
-                .page_geometry(anchor_page)
-                .map_err(|e| e.to_string())?;
-            let runs = open
-                .document
-                .text_runs(anchor_page)
-                .map_err(|e| e.to_string())?;
+            let geometry = open.document.page_geometry(anchor_page)?;
+            let runs = open.document.text_runs(anchor_page)?;
             let anchor_pdf = viewport_point_to_pdf(&anchor, &geometry);
             let focus_pdf = viewport_point_to_pdf(&focus, &geometry);
             let (left, right) = if anchor_pdf.x <= focus_pdf.x {
@@ -603,8 +613,8 @@ impl SessionRegistry {
         let mut page = start_page.get();
         while page <= end_page.get() {
             let pn = PageNumber::new(page);
-            let geometry = open.document.page_geometry(pn).map_err(|e| e.to_string())?;
-            let runs = open.document.text_runs(pn).map_err(|e| e.to_string())?;
+            let geometry = open.document.page_geometry(pn)?;
+            let runs = open.document.text_runs(pn)?;
 
             // The selection band on this page. Boundary pages use the dragged
             // endpoint to delimit one edge; intermediate pages are full-page.
@@ -634,8 +644,8 @@ impl SessionRegistry {
 
     /// `copy_text` (`design.md:288`): write text to the OS clipboard.
     pub fn copy_text(&self, _id: &DocumentId, text: String) -> CommandResult<()> {
-        let cb = pdfreader_platform::OsClipboard::new().map_err(|e| e.to_string())?;
-        pdfreader_platform::Clipboard::set_text(&cb, &text).map_err(|e| e.to_string())?;
+        let cb = pdfreader_platform::OsClipboard::new()?;
+        pdfreader_platform::Clipboard::set_text(&cb, &text)?;
         Ok(())
     }
 
@@ -1297,6 +1307,50 @@ mod tests {
         let loaded = pdfreader_store::load(&reg.paths, &stable.0).unwrap();
         assert_eq!(loaded.document_id.to_string(), stable.0.to_string());
 
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `design.md:249-254` — a damaged PDF must surface as a typed
+    /// `CommandError::PdfCorrupt` (not a generic string) so the UI can offer a
+    /// targeted next action.
+    #[test]
+    fn open_corrupt_pdf_yields_typed_pdf_corrupt_error() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("corrupt.pdf");
+        // Header looks PDF-ish so pdfium reaches the parser, then fails.
+        std::fs::write(&pdf, b"%PDF-1.4\nthis is not a real pdf body\n%%EOF").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        match reg.open(&pdf, None) {
+            Err(CommandError::PdfCorrupt { .. }) => {}
+            Err(other) => panic!("expected PdfCorrupt, got {other:?}"),
+            Ok(_) => panic!("expected PdfCorrupt, but open succeeded"),
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `design.md:249-254` — a missing file must surface as
+    /// `CommandError::FileOpen` carrying a suggested next action.
+    #[test]
+    fn open_missing_file_yields_typed_file_open_error_with_suggestion() {
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let path = std::path::Path::new("/nonexistent/pdfreader-b1-missing.pdf");
+        match reg.open(path, None) {
+            Err(CommandError::FileOpen {
+                suggestion, reason, ..
+            }) => {
+                assert!(!suggestion.is_empty(), "suggestion must guide next action");
+                assert!(!reason.is_empty());
+            }
+            Err(other) => panic!("expected FileOpen, got {other:?}"),
+            Ok(_) => panic!("expected FileOpen, but open succeeded"),
+        }
         let _ = std::fs::remove_dir_all(&home);
     }
 }
