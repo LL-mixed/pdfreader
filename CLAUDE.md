@@ -55,7 +55,9 @@
 | Run UI dev server | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run dev` |
 | Run CLI | `cargo run -p pdfreader-cli -- <args>` |
 | Run desktop shell (GUI) | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run tauri:dev` |
-| xtask 别名 | `cargo xtask <subcommand>` |
+| Fetch PDFium host binary | `cargo xtask fetch-pdfium` | sets `PDFIUM_DYNAMIC_LIB_PATH` for tests/build |
+| Clean build artifacts | `cargo xtask clean` | keeps `outputs/.gitkeep` |
+| xtask 别名 | `cargo xtask <subcommand>` | build / verify-fixtures / fetch-fixtures / bench-open / clean / fetch-pdfium |
 
 CI 等价命令：`cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace`。
 
@@ -175,4 +177,4 @@ P0 启动时本机环境（design.md 第 651 行要求"P0 只生成并登记骨�
 | P1 打开与渲染 | 桌面完成 / Android 延后 | `xtask/pdfium-lock.json`、PDFium 主机二进制获取、`pdfreader render` CLI、outline/links/text-layer 能力验证；Android spike 待 NDK/JRE |
 | P2 目录、跳转、缩放 | 后端完成 | outline、link、`NavigationStack`、`DocumentSession`、`inspect` CLI、UI 目录树与导航 |
 | P3 文本、复制、主题、持久化 | 后端完成 | `text_runs`、`viewport_to_pdf` 矩阵、`SelectionMachine`、arboard 剪贴板、`store`（原子读写/迁移/config/identity）、`text/copy/settings` CLI |
-| P4 多 Tab、全屏、Android | 后端完成 / UI+Android 待补 | `SessionRegistry` 多会话隔离、Tauri 11 command 接线、`xtask build(macOS)`；UI Tab/全屏、Android 构建延后 |
+| P4 多 Tab、全屏、Android | 桌面后端/UI/IPC/测试已完成；macOS 产物待真实 smoke，Linux/Android 产物未实现 | `SessionRegistry` 多会话隔离、Tauri 11 command 接线、`xtask build(macOS)`；UI Tab/全屏、Android 构建延后 |
