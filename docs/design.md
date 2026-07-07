@@ -119,7 +119,7 @@ P0 启动决策：
 
 - Rust 绑定：`pdfium-render`，封装在 `crates/pdfreader-pdf` 内，UI 和 Core 不直接依赖第三方 PDF API。
 - 二进制来源：P0/P1 使用 `bblanchon/pdfium-binaries` 的无 V8 预编译包固定版本；进入发布前评估是否自建 PDFium 以锁定供应链和裁剪体积。
-- 版本锁定：在 `xtask/pdfium-lock.json` 记录 PDFium 版本、下载 URL、SHA256、目标平台、许可证 NOTICE 输入文件。
+- 版本锁定：在 `xtask/pdfium-lock.json` 记录 PDFium 版本、下载 URL、SHA256、目标平台、许可证 NOTICE 输入文件；本地开发通过 `cargo xtask fetch-pdfium` 下载并校验主机平台 PDFium 二进制，输出 `PDFIUM_DYNAMIC_LIB_PATH` 供测试与构建使用。
 - P1 必须验证 `pdfium-render` 是否能提供 outline、link annotation、逐字符 bounding box 和页面旋转信息。若绑定层能力不足，只允许在 `pdfreader-pdf` 内补 PDFium FFI；UI、Core 和 CLI 仍只能依赖本项目封装的接口。
 
 三平台链接策略：
@@ -619,10 +619,12 @@ cargo xtask build --target android --out outputs/android
 
 | 子命令 | 输入 | 输出/副作用 | 验收 |
 | --- | --- | --- | --- |
+| `fetch-pdfium` | 读取 `xtask/pdfium-lock.json` | 下载并校验主机平台 PDFium 二进制，输出 `PDFIUM_DYNAMIC_LIB_PATH` | SHA256 不匹配即失败；支持 `TBD` 回填但不得进入 CI |
 | `build` | `--target <macos|linux|android> --out <dir>` | 目标平台产物和 NOTICE 文件 | 产物只写入指定 `outputs/...`，失败返回非 0 |
 | `verify-fixtures` | 可选 `--fixture <name>` | fixture 结构、SHA256、预期 JSON、黄金图阈值报告 | 任一 fixture 缺来源或预期不匹配即失败 |
-| `fetch-fixtures` | 锁定的 URL + SHA256 清单 | 下载到受控 cache，再复制到 `fixtures/pdfs/third-party/` | SHA256 不匹配即删除并失败 |
+| `fetch-fixtures` | 读取 `xtask/fixtures-lock.json`（URL + SHA256 清单） | 下载到受控 cache，再复制到 `fixtures/pdfs/third-party/` | SHA256 不匹配即删除并失败；`TBD` 回填不得提交 |
 | `bench-open` | `--fixture <path> --runs <n>` | 打开、解析第一页、渲染第一页、文本层提取耗时 JSON | 默认至少 5 次，报告中位数和原始样本 |
+| `clean` | 读取 `outputs/`、缓存目录 | 删除 `outputs/*`（保留 `.gitkeep`）、`target/render-cache` 与 `~/.pdfreader/cache/` | 受控目录按规则清理，不删除锁文件或源码 |
 
 本地完整验证命令：
 
@@ -676,7 +678,7 @@ fixture 必须可追溯、体积可控、license 清楚：
 - `fixtures/expected/`：outline、links、text、geometry、settings 的 JSON 预期输出。
 - `fixtures/golden/`：渲染黄金图只用于少量关键样本；跨平台允许小阈值像素差，默认使用尺寸、主色块、文本区域 bbox 和 perceptual hash，不要求逐像素完全一致。
 
-CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样本必须通过 `xtask fetch-fixtures` 固定 URL 和 SHA256，并在 `CLAUDE.md` 写清缓存清理规则。
+CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样本必须通过 `xtask fetch-fixtures` 固定 URL 和 SHA256；清单保存在 `xtask/fixtures-lock.json`，下载时校验 hash、生成 `SOURCE.md` 并复制到 `fixtures/pdfs/third-party/`。缓存清理规则见 `CLAUDE.md`。
 
 ### UI 测试
 
