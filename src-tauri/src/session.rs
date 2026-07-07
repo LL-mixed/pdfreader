@@ -505,6 +505,37 @@ impl SessionRegistry {
         }
     }
 
+    /// Flush and close every open session. Used at application exit so that
+    /// per-PDF settings are synchronously persisted and any failure is written
+    /// to the diagnostic log (`design.md:222`).
+    pub fn flush_all(&mut self) -> Vec<(DocumentId, CloseDocumentResult)> {
+        let ids: Vec<DocumentId> = self.sessions.keys().cloned().collect();
+        let mut results = Vec::new();
+        for id in ids {
+            let result = self.close_document(&id).unwrap_or_else(|err| CloseDocumentResult {
+                settings_flushed: false,
+                warning: Some(CloseWarning::SettingsNotFlushed {
+                    reason: err.to_string(),
+                }),
+            });
+            if !result.settings_flushed {
+                let reason = result
+                    .warning
+                    .as_ref()
+                    .map(CloseWarning::reason)
+                    .unwrap_or("unknown")
+                    .to_string();
+                let logger = pdfreader_store::Logger::new(&self.paths);
+                let _ = logger.log(
+                    pdfreader_store::Level::Error,
+                    &format!("exit flush failed for {id}: {reason}"),
+                );
+            }
+            results.push((id, result));
+        }
+        results
+    }
+
     /// Spawn a background thread that re-attempts the settings save with a
     /// short backoff. Each retry either succeeds (pushing `FlushOutcome::Saved`)
     /// or, after the attempts are exhausted, pushes
@@ -1884,6 +1915,50 @@ mod tests {
         }
         // The settings file actually exists on disk now.
         assert!(reg.paths.document_path(&id).exists());
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `design.md:222` — on application exit the registry must synchronously
+    /// flush every open session's settings and close all sessions, logging any
+    /// failure to the diagnostic log.
+    #[test]
+    fn flush_all_persists_settings_and_closes_sessions() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("flush-all.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "flush all").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+
+        reg.settings_set(
+            &id,
+            SettingsPatch {
+                page: None,
+                zoom: Some(1.5),
+                theme: Some(Theme::Dark),
+                background: Some(Color::new("#101010".to_string())),
+                font_family: Some(Some("Inter".to_string())),
+                ui_font_scale: Some(1.1),
+            },
+        )
+        .unwrap();
+
+        let results = reg.flush_all();
+        assert_eq!(results.len(), 1, "flush_all should close the single open session");
+        assert!(results[0].1.settings_flushed, "settings should flush synchronously");
+        assert!(reg.is_empty(), "all sessions should be closed after flush_all");
+
+        let loaded = pdfreader_store::load(&reg.paths, &id).unwrap();
+        assert_eq!(loaded.reading.zoom, ZoomLevel::new(1.5));
+        assert_eq!(loaded.reading.theme, Theme::Dark);
+        assert_eq!(loaded.reading.ui_font_scale, FontScale::new(1.1));
 
         let _ = std::fs::remove_dir_all(&home);
     }

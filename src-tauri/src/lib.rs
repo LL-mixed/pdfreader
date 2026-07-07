@@ -5,6 +5,7 @@ pub mod session;
 
 use pdfreader_store::StorePaths;
 use std::sync::Mutex;
+use tauri::Manager;
 
 /// Build the [`session::SessionRegistry`] backing the Tauri commands. Reads
 /// `PDFREADER_HOME` (falling back to `~/.pdfreader/`), as the CLI does.
@@ -16,7 +17,7 @@ pub fn build_registry() -> session::SessionRegistry {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage::<commands::Registry>(Mutex::new(build_registry()))
         .register_uri_scheme_protocol("cache", |_app, request| -> tauri::http::Response<Vec<u8>> {
@@ -57,6 +58,16 @@ pub fn run() {
             commands::list_recent,
             commands::list_fonts,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { .. } = event {
+            if let Some(registry) = app_handle.try_state::<commands::Registry>() {
+                if let Ok(mut reg) = registry.lock() {
+                    let _ = reg.flush_all();
+                }
+            }
+        }
+    });
 }
