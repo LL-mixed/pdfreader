@@ -116,6 +116,36 @@ pub fn normalized_range(range: &SelectionRange) -> (TextPosition, TextPosition) 
     }
 }
 
+/// Default header/footer exclusion threshold: 6% of the page height at the
+/// top and bottom edges (`design.md:329` — "不能插入页面页眉、页脚或不可见文
+/// 本"). Tunable for fixtures that need a different band.
+pub const HEADER_FOOTER_THRESHOLD: f64 = 0.06;
+
+/// Return `true` if a text run sitting in the PDF user-space vertical band
+/// `[bottom, top]` on a page of height `page_height` should be excluded from
+/// the copied text. A run is excluded when its vertical centre falls inside
+/// the header band (top `threshold` fraction of the page), the footer band
+/// (bottom `threshold` fraction), or when the run text is empty / whitespace
+/// only (`design.md:329`).
+///
+/// `bottom`/`top` use PDF user space: origin at the page's lower-left corner,
+/// `page_height` is the page's height in the same unit. The vertical centre
+/// is used so a run straddling the threshold line is classified consistently.
+pub fn is_header_or_footer(
+    bottom: f64,
+    top: f64,
+    page_height: f64,
+    threshold: f64,
+    text: &str,
+) -> bool {
+    if text.trim().is_empty() {
+        return true;
+    }
+    let band = page_height * threshold;
+    let centre = 0.5 * (bottom + top);
+    centre >= page_height - band || centre <= band
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,5 +230,57 @@ mod tests {
         };
         let (start, end) = normalized_range(&range);
         assert_eq!((start, end), (pos(1, 40), pos(2, 0)));
+    }
+
+    #[test]
+    fn header_filter_excludes_top_band() {
+        // A4 height 842, threshold 0.06 -> band = ~50.5pt.
+        assert!(is_header_or_footer(
+            800.0,
+            815.0,
+            842.0,
+            HEADER_FOOTER_THRESHOLD,
+            "hdr"
+        ));
+    }
+
+    #[test]
+    fn header_filter_excludes_bottom_band() {
+        assert!(is_header_or_footer(
+            20.0,
+            35.0,
+            842.0,
+            HEADER_FOOTER_THRESHOLD,
+            "ftr"
+        ));
+    }
+
+    #[test]
+    fn header_filter_keeps_body() {
+        assert!(!is_header_or_footer(
+            400.0,
+            420.0,
+            842.0,
+            HEADER_FOOTER_THRESHOLD,
+            "body"
+        ));
+    }
+
+    #[test]
+    fn header_filter_excludes_empty_runs() {
+        assert!(is_header_or_footer(
+            400.0,
+            420.0,
+            842.0,
+            HEADER_FOOTER_THRESHOLD,
+            "   \n\t "
+        ));
+        assert!(!is_header_or_footer(
+            400.0,
+            420.0,
+            842.0,
+            HEADER_FOOTER_THRESHOLD,
+            "body"
+        ));
     }
 }

@@ -235,7 +235,7 @@ pub fn hit_test_selection(
     anchor: ViewportPoint,
     focus: ViewportPoint,
 ) -> CommandResult<SelectionResult> {
-    let reg = lock(&state)?;
+    let mut reg = lock(&state)?;
     reg.hit_test_selection(
         &pdfreader_core::types::DocumentId::new(document_id),
         anchor,

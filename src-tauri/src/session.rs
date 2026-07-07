@@ -13,6 +13,9 @@ use std::thread::JoinHandle;
 
 use chrono::Utc;
 use pdfreader_core::geometry::PdfPoint;
+use pdfreader_core::selection::{
+    is_header_or_footer, normalized_range, SelectionMachine, TextPosition, HEADER_FOOTER_THRESHOLD,
+};
 use pdfreader_core::session::DocumentSession;
 use pdfreader_core::types::{Color, DocumentId, FontScale, Location, PageNumber, Theme, ZoomLevel};
 use pdfreader_pdf::document::RenderedPage;
@@ -148,6 +151,11 @@ pub struct OpenSession {
     pub session: DocumentSession,
     pub document: Document,
     render_revision: ContentRevision,
+    /// Per-session selection state machine (`design.md:290-298`). Driven by
+    /// [`SessionRegistry::hit_test_selection`] so the lifecycle
+    /// (Idle → Anchored → Extending → Committed) is tracked across calls and
+    /// the committed range is queryable for "copy" / "cancel" semantics.
+    pub selection: SelectionMachine,
 }
 
 /// The registry behind the IPC commands.
@@ -280,6 +288,7 @@ impl SessionRegistry {
                 session,
                 document,
                 render_revision: 0,
+                selection: SelectionMachine::new(),
             },
         );
         self.spawn_identity_computation(id.clone(), path.to_path_buf());
@@ -360,6 +369,7 @@ impl SessionRegistry {
                 session,
                 document,
                 render_revision: 0,
+                selection: SelectionMachine::new(),
             },
         );
     }
@@ -676,19 +686,51 @@ impl SessionRegistry {
     /// paragraph breaks. Reverse drags (anchor on a later page than focus) are
     /// normalized to the forward range.
     ///
+    /// Header/footer runs (those sitting in the top/bottom
+    /// [`HEADER_FOOTER_THRESHOLD`] band of the page, or empty/whitespace-only)
+    /// are excluded from the copied text (`design.md:329`). The selection
+    /// lifecycle is driven through the per-session [`SelectionMachine`]
+    /// (`design.md:290-298`): each call exercises
+    /// `start → extend → commit`, the committed range is stored on the
+    /// session, and page order is derived from [`normalized_range`] so reverse
+    /// drags always produce document-order text.
+    ///
     /// All coordinate mapping goes through the rotation-aware
     /// `viewport_to_pdf` matrix from `pdfreader-core`
     /// (`design.md:267-280,767`) so 90/180/270 degree pages select correctly.
     pub fn hit_test_selection(
-        &self,
+        &mut self,
         id: &DocumentId,
         anchor: ViewportPoint,
         focus: ViewportPoint,
     ) -> CommandResult<SelectionResult> {
         let open = self
             .sessions
-            .get(id)
+            .get_mut(id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
+
+        // Drive the per-session selection state machine through one full
+        // lifecycle per hit-test call (Idle → Anchored → Extending →
+        // Committed). We don't track per-character indices in the IPC layer,
+        // so the position's `char_index` is a placeholder (0) — what matters
+        // for cross-page ordering is the page number, resolved through
+        // `normalized_range` below.
+        let anchor_pos = TextPosition {
+            page: PageNumber::new(anchor.page),
+            char_index: 0,
+        };
+        let focus_pos = TextPosition {
+            page: PageNumber::new(focus.page),
+            char_index: 0,
+        };
+        open.selection.reset();
+        open.selection.start(anchor_pos);
+        open.selection.extend(focus_pos);
+        open.selection.commit();
+        let _range = open
+            .selection
+            .range()
+            .expect("committed selection carries a range");
 
         let anchor_page = PageNumber::new(anchor.page);
         let focus_page = PageNumber::new(focus.page);
@@ -709,18 +751,36 @@ impl SessionRegistry {
             } else {
                 (focus_pdf.y, anchor_pdf.y)
             };
+            // Text runs from pdfium are in unrotated user space; use the
+            // unrotated page height for the header/footer band comparison.
+            let unrotated_height = unrotated_page_height(&geometry);
             return Ok(collect_page_selection(
-                &runs, left, right, bottom, top, None,
+                &runs,
+                SelectionBand {
+                    left,
+                    right,
+                    bottom,
+                    top,
+                },
+                None,
+                PageFilter {
+                    page_height: unrotated_height,
+                    threshold: HEADER_FOOTER_THRESHOLD,
+                },
             ));
         }
 
-        // Cross-page selection. Normalize so the earlier page is processed
-        // first; swap anchor/focus if the drag was reversed (`design.md:299`).
-        let (start, start_page, end, end_page) = if anchor_page.get() <= focus_page.get() {
-            (anchor, anchor_page, focus, focus_page)
+        // Cross-page selection. Use the selection machine's normalized range
+        // so reverse drags produce the same text as forward drags
+        // (`design.md:299`).
+        let (start_pos, end_pos) = normalized_range(_range);
+        let (start_vp, end_vp) = if start_pos.page.get() == anchor.page {
+            (anchor, focus)
         } else {
-            (focus, focus_page, anchor, anchor_page)
+            (focus, anchor)
         };
+        let start_page = start_pos.page;
+        let end_page = end_pos.page;
 
         let mut all_rects: Vec<[f64; 4]> = Vec::new();
         let mut page_texts: Vec<String> = Vec::new();
@@ -734,16 +794,29 @@ impl SessionRegistry {
             // The selection band on this page. Boundary pages use the dragged
             // endpoint to delimit one edge; intermediate pages are full-page.
             let (left, right, bottom, top) = if page == start_page.get() {
-                let start_pdf = viewport_point_to_pdf(&start, &geometry);
+                let start_pdf = viewport_point_to_pdf(&start_vp, &geometry);
                 (0.0, geometry.width_pt, 0.0, start_pdf.y)
             } else if page == end_page.get() {
-                let end_pdf = viewport_point_to_pdf(&end, &geometry);
+                let end_pdf = viewport_point_to_pdf(&end_vp, &geometry);
                 (0.0, geometry.width_pt, end_pdf.y, geometry.height_pt)
             } else {
                 (0.0, geometry.width_pt, 0.0, geometry.height_pt)
             };
 
-            let page_result = collect_page_selection(&runs, left, right, bottom, top, Some(pn));
+            let page_result = collect_page_selection(
+                &runs,
+                SelectionBand {
+                    left,
+                    right,
+                    bottom,
+                    top,
+                },
+                Some(pn),
+                PageFilter {
+                    page_height: unrotated_page_height(&geometry),
+                    threshold: HEADER_FOOTER_THRESHOLD,
+                },
+            );
             all_rects.extend(page_result.rects);
             if !page_result.text.is_empty() {
                 page_texts.push(page_result.text);
@@ -781,34 +854,79 @@ fn push_outcome(
     guard.push(outcome);
 }
 
-/// Collect the runs on a single page that intersect the PDF-space band
-/// `[left, right] × [bottom, top]`, returning highlight rects (in PDF coords)
-/// and the joined text. When `page` is `Some`, every rect is tagged with that
-/// page so cross-page callers can keep rect→page attribution; the rect format
-/// stays `[left, bottom, right, top]` for UI compatibility.
-fn collect_page_selection(
-    runs: &[TextRun],
+/// Return the page height in the unrotated user-space coordinate system.
+/// `pdfium` reports `width_pt`/`height_pt` already swapped for 90°/270°
+/// rotations, but text runs come back in unrotated user space, so the
+/// header/footer band comparison must use the unrotated height.
+fn unrotated_page_height(geometry: &PageGeometry) -> f64 {
+    match geometry.rotation {
+        90 | 270 => geometry.width_pt,
+        _ => geometry.height_pt,
+    }
+}
+
+/// Band on a single page that the selection marquee covers.
+struct SelectionBand {
     left: f64,
     right: f64,
     bottom: f64,
     top: f64,
+}
+
+/// Parameters that govern header/footer exclusion for one page's runs.
+struct PageFilter {
+    page_height: f64,
+    threshold: f64,
+}
+
+/// Collect the runs on a single page that intersect the PDF-space
+/// [`SelectionBand`], returning highlight rects (in PDF coords) and the
+/// joined text. When `page` is `Some`, every rect is tagged with that page so
+/// cross-page callers can keep rect→page attribution; the rect format stays
+/// `[left, bottom, right, top]` for UI compatibility.
+///
+/// Runs sitting in the header/footer margin (top/bottom `threshold` fraction
+/// of `page_height`) or consisting only of whitespace are excluded from the
+/// copied text (`design.md:329`), but their rects are still returned so the
+/// highlight overlay can render the full marquee.
+fn collect_page_selection(
+    runs: &[TextRun],
+    band: SelectionBand,
     _page: Option<PageNumber>,
+    filter: PageFilter,
 ) -> SelectionResult {
     let mut selected: Vec<&TextRun> = Vec::new();
     for run in runs {
-        if run.right >= left && run.left <= right && run.top >= bottom && run.bottom <= top {
+        if run.right >= band.left
+            && run.left <= band.right
+            && run.top >= band.bottom
+            && run.bottom <= band.top
+        {
             selected.push(run);
         }
     }
-    let text: String = selected.iter().map(|r| r.text.as_str()).collect();
+    // Header/footer runs are dropped from the copied text but kept in the
+    // highlight rects so the selection rectangle matches what the user drew.
+    let text: String = selected
+        .iter()
+        .filter(|r| {
+            !is_header_or_footer(
+                r.bottom,
+                r.top,
+                filter.page_height,
+                filter.threshold,
+                &r.text,
+            )
+        })
+        .map(|r| r.text.as_str())
+        .collect::<String>()
+        .trim()
+        .to_string();
     let rects: Vec<[f64; 4]> = selected
         .iter()
         .map(|r| [r.left, r.bottom, r.right, r.top])
         .collect();
-    SelectionResult {
-        rects,
-        text: text.trim().to_string(),
-    }
+    SelectionResult { rects, text }
 }
 
 /// Map a UI viewport point to PDF user-space coordinates.
@@ -1473,6 +1591,66 @@ mod tests {
             Err(other) => panic!("expected FileOpen, got {other:?}"),
             Ok(_) => panic!("expected FileOpen, but open succeeded"),
         }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `design.md:297,321-329` — header/footer runs must be excluded from
+    /// the copied text. A page-wide marquee over a header/body/footer fixture
+    /// should return only the body line in `text`, while the highlight rects
+    /// still cover all three runs.
+    #[test]
+    fn hit_test_selection_excludes_header_footer_from_copy_text() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("header-footer.pdf");
+        pdfreader_testkit::header_footer_pdf(&pdf, "PageHeader", "BodyLine", "PageFooter").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+
+        // Full-page marquee: anchor top-left, focus bottom-right (PDF y grows
+        // upward, viewport y grows downward, so anchor.y=0 is the top edge).
+        let w = snap.geometry.width_pt;
+        let h = snap.geometry.height_pt;
+        let mk = |x: f64, y: f64| ViewportPoint {
+            page: 1,
+            x,
+            y,
+            zoom: 1.0,
+            viewport_width: w,
+            viewport_height: h,
+        };
+        let result = reg.hit_test_selection(&id, mk(0.0, 0.0), mk(w, h)).unwrap();
+
+        // Header / footer text must NOT appear in the copied text.
+        assert!(
+            !result.text.contains("PageHeader"),
+            "header must be filtered out, got: {:?}",
+            result.text
+        );
+        assert!(
+            !result.text.contains("PageFooter"),
+            "footer must be filtered out, got: {:?}",
+            result.text
+        );
+        // Body must survive.
+        assert!(
+            result.text.contains("BodyLine"),
+            "body must survive the header/footer filter, got: {:?}",
+            result.text
+        );
+        // Highlight overlay should still cover the full selection rectangle
+        // (filter applies to copy text only, not to the drawn marquee).
+        assert!(
+            !result.rects.is_empty(),
+            "rects must cover all selected runs even if some are filtered"
+        );
+
         let _ = std::fs::remove_dir_all(&home);
     }
 

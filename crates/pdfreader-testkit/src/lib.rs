@@ -401,6 +401,63 @@ pub fn multi_page_text<P: AsRef<Path>>(path: P, page_count: usize) -> std::io::R
     std::fs::write(path, writer.finish())
 }
 
+/// Create a single-page A4 PDF with a header line near the top edge, a body
+/// line in the middle, and a footer line near the bottom edge. Used to
+/// validate that the selection layer excludes header/footer runs from copied
+/// text (`design.md:297,321-329`).
+///
+/// Coordinates: PDF user space, origin bottom-left, A4 = 595×842.
+/// Header sits at y≈810 (≈32pt from the top edge), body at y≈420, footer at
+/// y≈30. With the default 6% header/footer threshold (~50pt), only the body
+/// line should survive the selection filter.
+pub fn header_footer_pdf<P: AsRef<Path>>(
+    path: P,
+    header: &str,
+    body: &str,
+    footer: &str,
+) -> std::io::Result<()> {
+    let mut refs = RefAllocator::new();
+    let mut writer = Pdf::new();
+
+    let catalog_id = refs.alloc();
+    let pages_id = refs.alloc();
+    let page_id = refs.alloc();
+    let content_id = refs.alloc();
+    let font_id = refs.alloc();
+
+    writer.catalog(catalog_id).pages(pages_id);
+    writer
+        .pages(pages_id)
+        .kids([page_id])
+        .count(1)
+        .media_box(a4_box());
+
+    let mut page = writer.page(page_id);
+    page.parent(pages_id)
+        .media_box(a4_box())
+        .contents(content_id)
+        .resources()
+        .fonts()
+        .pair(Name(b"F1"), font_id);
+    page.finish();
+
+    writer.type1_font(font_id).base_font(Name(b"Helvetica"));
+
+    let mut content = Content::new();
+    content.begin_text();
+    content.set_font(Name(b"F1"), 14.0);
+    content.next_line(72.0, 810.0);
+    content.show(Str(header.as_bytes()));
+    content.next_line(0.0, -390.0);
+    content.show(Str(body.as_bytes()));
+    content.next_line(0.0, -390.0);
+    content.show(Str(footer.as_bytes()));
+    content.end_text();
+    writer.stream(content_id, &content.finish());
+
+    std::fs::write(path, writer.finish())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,6 +522,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("multi.pdf");
         multi_page_text(&path, 2).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn header_footer_pdf_produces_valid_pdf() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hf.pdf");
+        header_footer_pdf(&path, "Header", "Body", "Footer").unwrap();
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.starts_with(b"%PDF-"));
     }
