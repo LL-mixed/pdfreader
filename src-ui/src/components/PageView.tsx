@@ -10,7 +10,11 @@ interface PageViewProps {
   loading: boolean;
   error: string | null;
   onSelectStart?: () => void;
-  onSelect?: (anchor: { x: number; y: number }, focus: { x: number; y: number }) => void;
+  onSelect?: (
+    anchor: { x: number; y: number },
+    focus: { x: number; y: number },
+    viewport: { width: number; height: number },
+  ) => void;
   onNavigateLink?: (page: number) => void;
   onOpenExternalLink?: (url: string) => void;
 }
@@ -94,6 +98,7 @@ export function PageView({
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     const focus = pointerOffset(e);
+    const rect = e.currentTarget.getBoundingClientRect();
     const dx = focus.x - drag.anchor.x;
     const dy = focus.y - drag.anchor.y;
     if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
@@ -102,7 +107,7 @@ export function PageView({
       // commit a text selection.
       return;
     }
-    onSelect?.(drag.anchor, focus);
+    onSelect?.(drag.anchor, focus, { width: rect.width, height: rect.height });
   };
 
   if (loading) {

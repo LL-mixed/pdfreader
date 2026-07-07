@@ -95,6 +95,7 @@ function App() {
   const handleSelect = (
     anchor: { x: number; y: number },
     focus: { x: number; y: number },
+    viewport: { width: number; height: number },
   ) => {
     if (!id || !snapshot) return;
     const viewportFor = (p: { x: number; y: number }) => ({
@@ -102,8 +103,8 @@ function App() {
       x: p.x,
       y: p.y,
       zoom: activeTab.zoom,
-      viewport_width: snapshot.geometry.width_pt * activeTab.zoom,
-      viewport_height: snapshot.geometry.height_pt * activeTab.zoom,
+      viewport_width: viewport.width,
+      viewport_height: viewport.height,
     });
     void selectText(id, viewportFor(anchor), viewportFor(focus));
   };

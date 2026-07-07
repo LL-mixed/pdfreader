@@ -352,7 +352,7 @@ DocumentId 策略：
 坐标系约定：
 
 - PDF 坐标：以页面左下角为原点，单位为 PDF point。
-- Viewport 坐标：以页面可视矩形左上角为原点，单位为 CSS pixel。
+- Viewport 坐标：以页面可视矩形左上角为原点，单位为 CSS pixel。前端提交 `ViewportPoint` 时，`viewport_width`/`viewport_height` 必须取页面元素实际渲染后的 CSS 边界尺寸，避免 CSS 缩放或高 DPI 导致命中偏差。
 - Bitmap 坐标：以渲染位图左上角为原点，单位为 device pixel。
 - `device_pixel_ratio` 只参与 viewport 到 bitmap 的渲染缩放，不进入文本命中模型。
 

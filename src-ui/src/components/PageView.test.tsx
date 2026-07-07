@@ -134,7 +134,11 @@ describe("PageView", () => {
     });
     Object.defineProperty(upEvent, "pointerId", { value: 1 });
     fireEvent(view, upEvent);
-    expect(onSelect).toHaveBeenCalled();
+    expect(onSelect).toHaveBeenCalledWith(
+      { x: 20, y: 30 },
+      { x: 50, y: 60 },
+      { width: 595, height: 842 },
+    );
   });
 
   it("does not call onSelect for a click below the drag threshold", () => {
