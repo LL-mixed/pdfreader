@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="title desc">
   <title id="title">PDF Reader implementation roadmap</title>
-  <desc id="desc">Phased roadmap from engineering skeleton through rendering, navigation, selection, persistence, tabs, fullscreen, and Android packaging.</desc>
+  <desc id="desc">Phased roadmap from engineering skeleton through rendering, macOS defect closure, navigation, daily reading features, and platform packaging.</desc>
   <defs>
     <style>
       .bg { fill: #f8fafc; }
@@ -8,12 +8,13 @@
       .phase { fill: #ffffff; stroke: #cbd5e1; stroke-width: 2; rx: 10; }
       .p0 { fill: #eef6ff; stroke: #2673b8; }
       .p1 { fill: #ecfdf3; stroke: #2f8a4c; }
+      .p15 { fill: #fef2f2; stroke: #c2413d; }
       .p2 { fill: #fff7e6; stroke: #b7791f; }
       .p3 { fill: #f3edff; stroke: #7c5cc4; }
-      .p4 { fill: #fef2f2; stroke: #c2413d; }
+      .p4 { fill: #f1f5f9; stroke: #64748b; }
       .title { font-family: Inter, Arial, sans-serif; fill: #0f172a; font-size: 26px; font-weight: 700; }
-      .phase-title { font-family: Inter, Arial, sans-serif; fill: #172033; font-size: 18px; font-weight: 700; }
-      .text { font-family: Inter, Arial, sans-serif; fill: #475569; font-size: 13px; }
+      .phase-title { font-family: Inter, Arial, sans-serif; fill: #172033; font-size: 17px; font-weight: 700; }
+      .text { font-family: Inter, Arial, sans-serif; fill: #475569; font-size: 12px; }
       .dot { fill: #334155; }
       .arrow { stroke: #64748b; stroke-width: 2.5; fill: none; marker-end: url(#arrowhead); }
     </style>
@@ -21,44 +22,53 @@
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
     </marker>
   </defs>
-  <rect class="bg" width="1200" height="560"/>
+  <rect class="bg" width="1200" height="620"/>
   <text class="title" x="60" y="58">Implementation Roadmap</text>
-  <line class="axis" x1="110" y1="300" x2="1090" y2="300"/>
-  <path class="arrow" d="M 1090 300 L 1130 300"/>
+  <text class="text" x="60" y="86">Each phase closes a user-visible loop through GUI, Rust Core, CLI, and tests.</text>
+  <line class="axis" x1="80" y1="330" x2="1090" y2="330"/>
+  <path class="arrow" d="M 1090 330 L 1130 330"/>
 
-  <circle class="dot" cx="160" cy="300" r="7"/>
-  <rect class="phase p0" x="70" y="115" width="190" height="130"/>
-  <text class="phase-title" x="110" y="148">P0 Skeleton</text>
-  <text class="text" x="95" y="178">Rust workspace</text>
-  <text class="text" x="95" y="202">JavaScript UI</text>
-  <text class="text" x="95" y="226">CLI help and tests</text>
+  <circle class="dot" cx="130" cy="330" r="7"/>
+  <rect class="phase p0" x="50" y="130" width="160" height="135"/>
+  <text class="phase-title" x="82" y="164">P0 Skeleton</text>
+  <text class="text" x="76" y="194">Rust workspace</text>
+  <text class="text" x="76" y="216">JavaScript UI</text>
+  <text class="text" x="76" y="238">CLI help and tests</text>
 
-  <circle class="dot" cx="380" cy="300" r="7"/>
-  <rect class="phase p1" x="290" y="335" width="190" height="130"/>
-  <text class="phase-title" x="330" y="368">P1 Render</text>
-  <text class="text" x="315" y="398">PDFium integration</text>
-  <text class="text" x="315" y="422">Open PDF</text>
-  <text class="text" x="315" y="446">render CLI</text>
-  <text class="text" x="315" y="458">Android PDFium spike</text>
+  <circle class="dot" cx="310" cy="330" r="7"/>
+  <rect class="phase p1" x="230" y="380" width="160" height="145"/>
+  <text class="phase-title" x="268" y="414">P1 Render</text>
+  <text class="text" x="256" y="444">PDFium integration</text>
+  <text class="text" x="256" y="466">Open PDF</text>
+  <text class="text" x="256" y="488">render CLI</text>
+  <text class="text" x="256" y="510">Android spike</text>
 
-  <circle class="dot" cx="600" cy="300" r="7"/>
-  <rect class="phase p2" x="510" y="115" width="190" height="130"/>
-  <text class="phase-title" x="546" y="148">P2 Navigate</text>
-  <text class="text" x="535" y="178">Outline tree</text>
-  <text class="text" x="535" y="202">Internal links</text>
-  <text class="text" x="535" y="226">Zoom and back</text>
+  <circle class="dot" cx="490" cy="330" r="7"/>
+  <rect class="phase p15" x="410" y="130" width="160" height="145"/>
+  <text class="phase-title" x="448" y="164">P1.5 Fix</text>
+  <text class="text" x="436" y="194">macOS open flow</text>
+  <text class="text" x="436" y="216">cache asset load</text>
+  <text class="text" x="436" y="238">IPC E2E</text>
+  <text class="text" x="436" y="260">real PDF smoke</text>
 
-  <circle class="dot" cx="820" cy="300" r="7"/>
-  <rect class="phase p3" x="730" y="335" width="190" height="130"/>
-  <text class="phase-title" x="768" y="368">P3 Daily Use</text>
-  <text class="text" x="755" y="398">Text selection</text>
-  <text class="text" x="755" y="422">Clipboard copy</text>
-  <text class="text" x="755" y="446">Per-PDF settings</text>
+  <circle class="dot" cx="670" cy="330" r="7"/>
+  <rect class="phase p2" x="590" y="380" width="160" height="135"/>
+  <text class="phase-title" x="628" y="414">P2 Navigate</text>
+  <text class="text" x="616" y="444">Outline tree</text>
+  <text class="text" x="616" y="466">Internal links</text>
+  <text class="text" x="616" y="488">Zoom and back</text>
 
-  <circle class="dot" cx="1040" cy="300" r="7"/>
-  <rect class="phase p4" x="950" y="115" width="190" height="130"/>
-  <text class="phase-title" x="986" y="148">P4 Platforms</text>
-  <text class="text" x="975" y="178">Multi tab</text>
-  <text class="text" x="975" y="202">Fullscreen</text>
-  <text class="text" x="975" y="226">Android output</text>
+  <circle class="dot" cx="850" cy="330" r="7"/>
+  <rect class="phase p3" x="770" y="130" width="160" height="135"/>
+  <text class="phase-title" x="806" y="164">P3 Daily Use</text>
+  <text class="text" x="796" y="194">Text selection</text>
+  <text class="text" x="796" y="216">Clipboard copy</text>
+  <text class="text" x="796" y="238">Per-PDF settings</text>
+
+  <circle class="dot" cx="1030" cy="330" r="7"/>
+  <rect class="phase p4" x="950" y="380" width="160" height="135"/>
+  <text class="phase-title" x="986" y="414">P4 Platforms</text>
+  <text class="text" x="976" y="444">Multi tab</text>
+  <text class="text" x="976" y="466">Fullscreen</text>
+  <text class="text" x="976" y="488">Android output</text>
 </svg>

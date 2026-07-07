@@ -8,6 +8,7 @@
 - `design-architecture.svg`：系统分层与模块关系图。
 - `design-requirement-map.svg`：需求到体验、后端、CLI、测试的覆盖关系图。
 - `design-reading-flow.svg`：打开、阅读、选择、跳转、持久化的核心流程图。
+- `design-macos-open-render-fix.svg`：macOS 打开 PDF 后不渲染缺陷的诊断与修复闭环图。
 - `design-roadmap.svg`：分阶段交付路线图。
 - 所有设计图使用独立 SVG 文件，并在 Markdown 中引用；本文档不使用 ASCII art。
 
@@ -36,6 +37,8 @@ P0 启动决策：
 
 目标不是做一个功能堆叠型阅读器，而是做一个跨 macOS、Linux、Android 的长期可维护 PDF Reader：启动快、翻页稳、文本选择准、跳转可回退、设置能按文档记住。用户感知优先级高于内部实现优雅度：阅读连续性、输入响应、复制准确性、全屏和多标签体验必须优先保证。
 
+本文档采用“资深全栈设计师”的工作边界：先定义用户完成阅读任务时必须感知到的状态，再定义前端交互、后端能力、CLI 验证和测试门禁。技术选型服务于体验闭环，不为框架完整性牺牲打开速度、错误反馈和可验证性。
+
 除非面向特定目标平台的原生适配层必须例外，系统尽量拆分为前端和后端：
 
 - 后端实现语言首选 Rust，其次才考虑 C++/C；禁止使用 Java、Go。
@@ -46,7 +49,7 @@ P0 启动决策：
 
 ## 需求覆盖索引
 
-本节只建立 [req.md](../req.md) 中需求条目的设计映射，不复制需求原文。编号 `F1` 到 `F8` 对应 `req.md` 的目标功能条目，`P1` 到 `P3` 对应目标平台，`B1` 对应构建输出，`V1` 对应 macOS 验证出口。
+本节只建立 [req.md](../req.md) 中需求条目的设计映射，不复制需求原文。编号 `F1` 到 `F8` 对应 `req.md` 的目标功能条目，`P1` 到 `P3` 对应目标平台，`B1` 对应构建输出，`V1` 对应 macOS 验证出口，`BUG1` 对应 `req.md` 中记录的当前 macOS 打开后不渲染问题。
 
 ![Requirement coverage](./design-requirement-map.svg)
 
@@ -65,6 +68,7 @@ P0 启动决策：
 | `P3` | Android 移动阅读体验 | Tauri/Plan B 壳、Rust cdylib、PDFium so、私有存储 | 非 Android 本机 CLI；核心能力由 Rust tests 覆盖 | APK smoke、触控选择、返回键、沉浸式全屏 |
 | `B1` | 用户拿到对应平台可运行产物 | `xtask build` 统一编排 | `cargo xtask build --target ... --out ...` | 产物路径、NOTICE、动态库存在性检查 |
 | `V1` | 用真实 PDF 逐项验收 macOS 主路径 | 打开、解析、渲染、导航、选择、持久化链路 | CLI 先验，GUI 再验 | `fixtures` + 指定真实文件 smoke checklist |
+| `BUG1` | 打开对话框选中 PDF 后必须进入可见状态：加载中、第一页、或可行动错误 | Tauri open dialog 到 `open_document`、session registry、cache protocol、render event 全链路可观测 | `render`、`inspect`、`text` 先验证同一文件 Core 能力 | macOS GUI smoke、IPC mock E2E、真实文件回归 |
 
 覆盖规则：
 
@@ -79,6 +83,7 @@ P0 启动决策：
 3. 设置贴着文档走：字体、背景、主题、缩放等设置按 PDF 持久化，换文档时自动切换，不要求用户反复配置。
 4. 目录优先于预览：需求明确不需要页面预览，因此导航资源投入目录树、页码跳转、内部链接回退栈。
 5. 复杂性由系统承担：PDF 文本层、坐标变换、剪贴板、平台路径、渲染缓存由后端统一处理，前端只表达阅读意图和显示状态。
+6. 打开失败必须可解释：用户选择文件后，界面不能静默；每一步至少落到加载中、第一页可见、或带下一步行动的错误。
 
 ## 技术选型
 
@@ -200,6 +205,41 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 - `close_document` 必须先把当前阅读位置和 `DocumentSettings` 同步 flush 到 store，再返回 `CloseDocumentResult`；设置文件很小，不能为了关闭动画牺牲恢复可靠性。
 - 渲染 cache 回收不阻塞 `close_document`，只需要进入后台清理队列。
 - 若 flush 失败，后端返回 recoverable warning 并保留待重试的内存快照；UI 可以关闭 tab，但必须提示“设置未保存，正在后台重试”并监听 `settings:saved` 或 `settings:save_failed`。窗口退出时必须再次同步 flush，失败则写诊断日志。
+
+### macOS 打开后不渲染缺陷闭环
+
+`req.md` 记录的当前缺陷必须按产品阻断级别处理：用户通过 macOS open 对话框选择 PDF 后没有任何效果，这比渲染失败更严重，因为系统没有告诉用户正在发生什么，也没有给出下一步行动。
+
+![macOS open render fix](./design-macos-open-render-fix.svg)
+
+用户体验标准：
+
+- 选择文件后 100 ms 内进入 tab loading 状态，显示文件名和当前阶段。
+- 1.5 秒内显示第一页、低清占位页或明确的可行动错误。
+- 如果路径、PDFium、cache protocol、IPC event 任一环节失败，错误必须落到当前 tab，不允许静默留在空白页。
+- 重复选择已打开文件时切换到已有 tab，并保留阅读位置。
+
+诊断顺序必须从后端到前端，不能先改 UI 猜测原因：
+
+1. 用 `pdfreader inspect <file> --outline`、`pdfreader text <file> --page 1`、`pdfreader render <file> --page 1 --scale 1.0 --out <png>` 证明同一 PDF 在 Rust Core 中可打开、可解析、可渲染。
+2. 在 Tauri command 边界验证 `open_document` 收到的路径、返回的 `DocumentSessionSnapshot`、第一页 `render_page` 返回的 cache asset path 和 pixel size。
+3. 验证 cache protocol 只暴露受控 cache 根目录，且前端 `<img>` 或 canvas 能加载返回的 asset URL。
+4. 验证 UI 状态机：`Idle -> Opening -> Rendering -> Ready` 或 `Idle -> Opening -> Failed`，不存在“已选择文件但没有状态变化”的路径。
+5. 用 macOS GUI smoke 打开 `req.md` 指定真实 PDF，记录命令输出或测试结果。
+
+实现边界：
+
+- 后端负责路径规范化、session 创建、PDFium 错误、渲染缓存和事件发出。
+- 前端负责打开入口、loading/error/ready 状态、tab 切换和错误行动按钮。
+- CLI 负责在没有 GUI 的情况下复现 Core 能力，不能作为 GUI 成功的替代证明。
+- 测试必须覆盖正常打开、渲染失败、asset 加载失败、重复打开四类路径。
+
+完成标准：
+
+- 自动化测试包含一个 IPC mock E2E：open dialog 返回路径后，UI 必须显示 loading，再显示第一页或错误。
+- Rust 测试覆盖 `open_document -> render_page` 的 session 生命周期。
+- macOS smoke 使用真实文件完成打开和首屏渲染，结果写入验证记录或提交说明。
+- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --all-features -- -D warnings`、`cargo test --workspace`、`COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run lint`、`COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run test` 全部通过后，才能声明缺陷关闭。
 
 ## 模块设计
 
@@ -567,10 +607,11 @@ cargo xtask build --target android --out outputs/android
 
 ```bash
 cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 cargo xtask verify-fixtures
-pnpm --dir src-ui run lint
-pnpm --dir src-ui run test
+COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run lint
+COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run test
 cargo xtask build --target macos --out outputs/macos
 ```
 
@@ -695,6 +736,19 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 | 构建产物 | `outputs/<platform>/...` | `cargo xtask build` 生成指定产物和 NOTICE |
 | 验证记录 | 测试命令、真实文件 smoke 结果 | 结果来自命令输出，不基于推断 |
 
+实施工作分解：
+
+| 顺序 | 闭环目标 | 后端/Rust | 前端/JavaScript | CLI | 测试与验证 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | macOS 打开后可见反馈 | 串通 `open_document`、session registry、`render_page`、cache asset URL 和错误类型 | 打开对话框后立即创建 tab 状态，展示 opening/rendering/ready/failed | `inspect`、`text`、`render` 验证同一文件 | Rust session 测试、IPC mock E2E、真实 PDF GUI smoke |
+| 2 | 目录和内部链接导航 | `outline`、`links`、`NavigationStack`、页内位置模型 | 目录树、链接 hover/click、返回按钮 | `inspect --outline`、`inspect --links` | outline/link 黄金 JSON、目录跳转 E2E |
+| 3 | 文本选择与复制 | `TextRun`、坐标矩阵、`SelectionMachine`、剪贴板抽象 | 拖选高亮、复制按钮、成功/失败反馈 | `text`、`copy` | 跨页/旋转/缩放选择单测、剪贴板替身测试 |
+| 4 | per-pdf 设置持久化 | `DocumentId`、store schema、原子写、迁移、关闭 flush | 设置面板、主题/背景/字体/缩放即时反馈 | `settings get/set` | store 迁移测试、重开恢复 E2E、写入失败注入 |
+| 5 | 多 tab 与全屏 | `SessionRegistry`、平台全屏接口、关闭语义 | 标签栏、活动 tab 隔离、沉浸式阅读控件 | `open --fullscreen` | 多 session 隔离测试、全屏位置恢复 E2E |
+| 6 | 平台构建输出 | `xtask build`、PDFium 二进制锁定、NOTICE 生成 | 打包后资源路径和 asset 协议验证 | `cargo xtask build --target ... --out ...` | macOS 产物 smoke、Linux runner、Android spike |
+
+每个闭环按同一顺序推进：先补或确认设计与规范，再实现 Rust Core 和 CLI，随后接前端交互，最后跑自动化测试和真实路径 smoke。这样可以避免只在 GUI 中“看起来能用”，但 Core、CLI 或构建产物无法复现。
+
 完成定义：
 
 1. 功能在目标平台 UI 中可完成，且失败时给出下一步行动。
@@ -747,6 +801,27 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 - GUI 打开 PDF 显示第一页。
 - 渲染失败不会导致应用退出。
 - Android spike 通过本设计的包体积、链接、渲染、文本提取标准；失败则切换到 Plan B 评估，不进入 P4。
+
+### P1.5：macOS 打开后不渲染缺陷修复
+
+目标：关闭 `BUG1`，保证 macOS open 对话框选中文件后进入可见阅读状态。
+
+状态：待执行。该阶段优先级高于新增功能，因为它阻断 `V1` macOS 主路径验收。
+
+交付：
+
+- Tauri open dialog 到 `open_document` 的路径传递和错误反馈。
+- `open_document -> render_page -> cache asset -> UI ready` 的可观测状态链。
+- 前端打开状态机和 tab loading/error UI。
+- IPC mock E2E 覆盖成功、失败、重复打开。
+- macOS 真实 PDF smoke 验证记录。
+
+验收：
+
+- CLI 对同一真实 PDF 的 `inspect`、`text`、`render` 均通过。
+- GUI 选择真实 PDF 后显示第一页或可行动错误，不能静默。
+- asset URL 在 macOS 打包形态下可加载。
+- 完整验证命令通过；未执行项必须说明环境阻塞和风险。
 
 ### P2：目录、跳转、缩放
 
@@ -824,10 +899,11 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 按用户价值和风险排序，后续实施只推进能被测试验证的闭环：
 
-1. **macOS 主路径验收**：以 `req.md` 指定的真实 PDF 作为 smoke 文件，验证打开、第一页渲染、目录跳转、内部链接返回、文本选择复制、主题/背景/字体/缩放持久化、多 tab、全屏和重新打开恢复。CLI 先用 `inspect`、`text`、`render`、`settings` 证明 Core 能力，再跑 GUI smoke。
-2. **Android spike**：补齐 JDK、NDK、cmdline-tools 后执行 `cargo tauri android init/build`，验证 APK 打包、`libpdfium.so` 加载、第一页渲染、文本提取、触控选择、返回键和沉浸式全屏。任一关键项连续两次失败，进入 Plan B 评估。
-3. **Linux 产物闭环**：在 Linux runner 或 VM 中执行 `cargo xtask build --target linux --out outputs/linux`，检查 AppImage 启动、PDFium `.so`、字体发现和剪贴板。
-4. **构建副作用收敛**：所有构建临时文件必须进入受控 cache、`target/`、`src-ui/` 或 `outputs/`；若命令会在仓库根目录产生未登记文件，先更新 `CLAUDE.md` 或调整 `xtask`。
+1. **关闭 macOS 打开不渲染缺陷**：先用 CLI 证明 Core 能打开和渲染 `req.md` 指定真实 PDF，再验证 Tauri IPC、cache asset、UI 状态机和 macOS GUI smoke。缺陷未关闭前，不推进新增体验。
+2. **macOS 主路径验收**：以 `req.md` 指定的真实 PDF 作为 smoke 文件，验证打开、第一页渲染、目录跳转、内部链接返回、文本选择复制、主题/背景/字体/缩放持久化、多 tab、全屏和重新打开恢复。CLI 先用 `inspect`、`text`、`render`、`settings` 证明 Core 能力，再跑 GUI smoke。
+3. **Android spike**：补齐 JDK、NDK、cmdline-tools 后执行 `cargo tauri android init/build`，验证 APK 打包、`libpdfium.so` 加载、第一页渲染、文本提取、触控选择、返回键和沉浸式全屏。任一关键项连续两次失败，进入 Plan B 评估。
+4. **Linux 产物闭环**：在 Linux runner 或 VM 中执行 `cargo xtask build --target linux --out outputs/linux`，检查 AppImage 启动、PDFium `.so`、字体发现和剪贴板。
+5. **构建副作用收敛**：所有构建临时文件必须进入受控 cache、`target/`、`src-ui/` 或 `outputs/`；若命令会在仓库根目录产生未登记文件，先更新 `CLAUDE.md` 或调整 `xtask`。
 
 macOS smoke checklist：
 

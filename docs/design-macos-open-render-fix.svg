@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
+  <title id="title">macOS open and render defect closure</title>
+  <desc id="desc">Diagnostic and implementation loop for the macOS issue where selecting a PDF from the open dialog does not render a visible page.</desc>
+  <defs>
+    <style>
+      .bg { fill: #f8fafc; }
+      .lane { fill: #ffffff; stroke: #cbd5e1; stroke-width: 2; rx: 12; }
+      .ux { fill: #eef6ff; stroke: #2673b8; stroke-width: 2; rx: 8; }
+      .ipc { fill: #f3edff; stroke: #7c5cc4; stroke-width: 2; rx: 8; }
+      .core { fill: #ecfdf3; stroke: #2f8a4c; stroke-width: 2; rx: 8; }
+      .render { fill: #fff7e6; stroke: #b7791f; stroke-width: 2; rx: 8; }
+      .test { fill: #fef2f2; stroke: #c2413d; stroke-width: 2; rx: 8; }
+      .title { font-family: Inter, Arial, sans-serif; fill: #0f172a; font-size: 26px; font-weight: 700; }
+      .label { font-family: Inter, Arial, sans-serif; fill: #334155; font-size: 15px; font-weight: 700; }
+      .text { font-family: Inter, Arial, sans-serif; fill: #172033; font-size: 16px; font-weight: 700; }
+      .small { font-family: Inter, Arial, sans-serif; fill: #475569; font-size: 13px; }
+      .arrow { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrowhead); }
+    </style>
+    <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="1200" height="680"/>
+  <text class="title" x="60" y="58">macOS Open and Render Defect Closure</text>
+  <text class="small" x="60" y="86">The user must see progress, the first rendered page, or an actionable error after choosing a PDF.</text>
+
+  <rect class="lane" x="55" y="125" width="1090" height="120"/>
+  <text class="label" x="80" y="155">User-visible flow</text>
+  <rect class="ux" x="100" y="175" width="190" height="46"/>
+  <text class="text" x="139" y="204">Choose PDF</text>
+  <rect class="ux" x="370" y="175" width="190" height="46"/>
+  <text class="text" x="417" y="204">Loading</text>
+  <rect class="ux" x="640" y="175" width="190" height="46"/>
+  <text class="text" x="682" y="204">First Page</text>
+  <rect class="ux" x="910" y="175" width="190" height="46"/>
+  <text class="text" x="956" y="204">Error CTA</text>
+
+  <rect class="lane" x="55" y="285" width="1090" height="140"/>
+  <text class="label" x="80" y="315">Implementation chain</text>
+  <rect class="ipc" x="100" y="340" width="175" height="50"/>
+  <text class="text" x="136" y="369">Dialog Path</text>
+  <rect class="core" x="320" y="340" width="175" height="50"/>
+  <text class="text" x="353" y="369">Open Session</text>
+  <rect class="core" x="540" y="340" width="175" height="50"/>
+  <text class="text" x="581" y="369">Render Page</text>
+  <rect class="render" x="760" y="340" width="175" height="50"/>
+  <text class="text" x="790" y="369">Cache Asset</text>
+  <rect class="ipc" x="980" y="340" width="125" height="50"/>
+  <text class="text" x="1008" y="369">Event</text>
+
+  <rect class="lane" x="55" y="465" width="1090" height="135"/>
+  <text class="label" x="80" y="495">Verification gates</text>
+  <rect class="test" x="100" y="520" width="210" height="48"/>
+  <text class="text" x="145" y="550">CLI Render</text>
+  <rect class="test" x="370" y="520" width="210" height="48"/>
+  <text class="text" x="410" y="550">IPC E2E</text>
+  <rect class="test" x="640" y="520" width="210" height="48"/>
+  <text class="text" x="676" y="550">Real PDF Smoke</text>
+  <rect class="test" x="910" y="520" width="190" height="48"/>
+  <text class="text" x="958" y="550">All Tests</text>
+
+  <path class="arrow" d="M 290 198 L 370 198"/>
+  <path class="arrow" d="M 560 198 L 640 198"/>
+  <path class="arrow" d="M 830 198 L 910 198"/>
+  <path class="arrow" d="M 275 365 L 320 365"/>
+  <path class="arrow" d="M 495 365 L 540 365"/>
+  <path class="arrow" d="M 715 365 L 760 365"/>
+  <path class="arrow" d="M 935 365 L 980 365"/>
+  <path class="arrow" d="M 205 221 L 187 340"/>
+  <path class="arrow" d="M 1042 390 L 735 520"/>
+  <path class="arrow" d="M 205 520 L 407 390"/>
+  <path class="arrow" d="M 475 520 L 475 390"/>
+  <path class="arrow" d="M 745 520 L 847 390"/>
+  <path class="arrow" d="M 850 544 L 910 544"/>
+</svg>
