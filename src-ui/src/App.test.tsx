@@ -59,7 +59,7 @@ describe("App", () => {
       font_family: null,
       ui_font_scale: 1.2,
     };
-    invokeMock.mockImplementation((cmd: string, args?: unknown) => {
+    invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "list_recent") return Promise.resolve([]);
       if (cmd === "list_fonts") return Promise.resolve(["Helvetica"]);
       if (cmd === "open_document") return Promise.resolve(scaledSnapshot);
@@ -91,5 +91,59 @@ describe("App", () => {
     });
     const app = container.querySelector(".app");
     expect(app).toHaveStyle({ fontSize: "120%" });
+  });
+
+  it("navigates pages with keyboard (design.md:719)", async () => {
+    const pagedSnapshot = {
+      document_id: "sha256:paged",
+      path: "/books/paged.pdf",
+      page_count: 5,
+      current_page: 1,
+      geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+      can_go_back: false,
+      zoom: 1.0,
+      theme: "light",
+      background: "#ffffff",
+      font_family: null,
+      ui_font_scale: 1.0,
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_recent") return Promise.resolve([]);
+      if (cmd === "list_fonts") return Promise.resolve(["Helvetica"]);
+      if (cmd === "open_document") return Promise.resolve(pagedSnapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        return Promise.resolve({
+          cache_url:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+          page: 1,
+          scale: 1.0,
+          width: 100,
+          height: 100,
+          content_revision: 1,
+        });
+      }
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "navigate_to") {
+        return Promise.resolve({ ...pagedSnapshot, current_page: 2 });
+      }
+      return Promise.reject(new Error(`unhandled invoke ${cmd}`));
+    });
+
+    render(<App />);
+    const pathInput = screen.getByLabelText("pdf path");
+    fireEvent.change(pathInput, { target: { value: "/books/paged.pdf" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open", exact: true }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("page-bitmap")).toBeInTheDocument();
+    });
+    fireEvent.keyDown(window, { key: "PageDown" });
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("navigate_to", {
+        documentId: "sha256:paged",
+        location: { page: 2, x: 0, y: 0 },
+      });
+    });
   });
 });

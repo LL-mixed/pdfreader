@@ -117,6 +117,32 @@ function App() {
     }
   };
 
+  // Keyboard page navigation (design.md:719).
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (!id || !snapshot) return;
+      const target = e.target as HTMLElement;
+      if (
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable
+      ) {
+        return;
+      }
+      if (e.key === "PageDown" || e.key === "ArrowDown" || e.key === "ArrowRight") {
+        e.preventDefault();
+        const next = Math.min(snapshot.current_page + 1, snapshot.page_count);
+        if (next !== snapshot.current_page) void goTo(id, next);
+      } else if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        const prev = Math.max(snapshot.current_page - 1, 1);
+        if (prev !== snapshot.current_page) void goTo(id, prev);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [id, snapshot, goTo]);
+
   return (
     <div
       className={`app ${fullscreen ? "fullscreen" : ""}`}
