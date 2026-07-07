@@ -10,6 +10,7 @@
 - `design-reading-flow.svg`：打开、阅读、选择、跳转、持久化的核心流程图。
 - `design-macos-open-render-fix.svg`：macOS 打开 PDF 后不渲染缺陷的诊断与修复闭环图。
 - `design-roadmap.svg`：分阶段交付路线图。
+- `design-implementation-loop.svg`：需求、设计、实现、验证和提交的详细实施闭环图。
 - 所有设计图使用独立 SVG 文件，并在 Markdown 中引用；本文档不使用 ASCII art。
 
 ## 项目规范约束
@@ -39,13 +40,27 @@ P0 启动决策：
 
 本文档采用“资深全栈设计师”的工作边界：先定义用户完成阅读任务时必须感知到的状态，再定义前端交互、后端能力、CLI 验证和测试门禁。技术选型服务于体验闭环，不为框架完整性牺牲打开速度、错误反馈和可验证性。
 
-除非面向特定目标平台的原生适配层必须例外，系统尽量拆分为前端和后端：
+除非面向 Android、iOS 等特定目标平台的原生适配层必须例外，系统尽量拆分为前端和后端：
 
 - 后端实现语言首选 Rust，其次才考虑 C++/C；禁止使用 Java、Go。
 - 前端实现语言首选 JavaScript。建议使用 TypeScript 作为工程化约束，但运行时和生态仍归入 JavaScript 技术栈。
 - Android 只允许保留最薄的系统桥接层；业务逻辑、PDF 状态、设置模型、CLI 能力都必须沉到 Rust Core 和 JavaScript UI，不在平台壳里扩散。
 
 ![System architecture](./design-architecture.svg)
+
+## 设计决策摘要
+
+本设计基于 [req.md](../req.md) 的目标与约束做最短可验证路径选择：先保证 macOS 主路径真实可用，再把相同 Core 能力扩展到 Linux 和 Android。每个决策都以用户完成阅读任务为准，而不是以框架能力完整为准。
+
+| 主题 | 决策 | 为什么 | 对用户的影响 |
+| --- | --- | --- | --- |
+| 产品形态 | 桌面优先、移动兼容，不做浏览器 SaaS | 需求要求本地二进制、per-pdf 本地持久化和系统剪贴板 | 文件不离开本机，打开和复制路径更直接 |
+| 架构边界 | JavaScript 前端 + Rust 后端 + 薄平台壳 | 阅读交互变化快，PDF、存储、CLI 需要确定性和跨平台复用 | 三个平台功能一致，问题可通过 CLI 复现 |
+| PDF 引擎 | PDFium 封装在 `pdfreader-pdf` 内 | outline、link、文本层、渲染能力覆盖完整，封装后可替换 | 渲染和选择更稳定，后续替换引擎不影响 UI |
+| 验证顺序 | CLI 先证明 Core，GUI 再证明体验，产物最后证明交付 | 避免 UI 看似有反应但底层能力不可复现 | 缺陷定位更快，用户路径更少静默失败 |
+| Android 策略 | Tauri Android 优先，失败后只替换壳 | 保留 JavaScript UI 和 Rust Core，降低重写成本 | Android 功能不会变成单独产品分支 |
+| 设置模型 | `TransientDocumentId` 快速恢复，`StableDocumentId` 后台升级 | 首屏不能等全文件 hash，但同内容迁移也要支持 | 打开快，重命名或移动文件后仍尽量恢复设置 |
+| 图形资产 | 独立 SVG 文件引用，不在 Markdown 内画 ASCII 图 | 设计图可被单独预览、版本比较和替换 | 文档更清晰，复杂流程不会变成难读文本块 |
 
 ## 需求覆盖索引
 
@@ -711,6 +726,31 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 ## 实施路线
 
 ![Implementation roadmap](./design-roadmap.svg)
+
+### 详细实施闭环
+
+![Detailed implementation loop](./design-implementation-loop.svg)
+
+每个功能都按同一闭环推进：先锁定需求索引和设计契约，再实现 Rust Core 与 CLI，随后接入 JavaScript UI 和平台壳，最后用自动化测试、真实文件 smoke 和构建产物验证。任何一步失败，都回到最早失配的契约修正，不能在后续层临时绕过。
+
+| 步骤 | 输入 | 主要动作 | 输出 | 不通过时的处理 |
+| --- | --- | --- | --- | --- |
+| 1. 需求定位 | `req.md` 条目索引 | 确认功能属于 `F*`、平台属于 `P*`、构建属于 `B*`、验证属于 `V*` 或 `BUG*` | `design.md` 覆盖索引中的一行或一组行 | 先更新 `req.md`，再同步设计，不允许直接写实现 |
+| 2. 设计契约 | 覆盖索引、体验原则、模块边界 | 定义 UI 状态、Rust API、CLI 命令、测试 fixture、失败反馈 | 可实现的契约和验收标准 | 契约不完整时不得进入代码阶段 |
+| 3. Rust Core | 设计契约、fixture | 实现文档状态、PDF 能力、store、platform 抽象、错误模型 | crate API、单元测试、稳定错误类型 | Core 失败先修 Core，不用 UI 层吞错 |
+| 4. CLI | Rust Core 能力 | 为同一能力提供命令、JSON 输出或文件产物 | 可脚本化的验证入口 | 没有 CLI 的功能不得标记完成 |
+| 5. JavaScript UI | CLI 已证明的 Core 能力 | 接入 Tauri IPC、状态机、控件、loading/error/ready 反馈 | 用户可完成的阅读路径 | UI 不得自行解析 PDF 或直接写 store |
+| 6. 平台壳 | UI 与 Core 已串通 | 处理文件选择、剪贴板、全屏、asset 协议、Android 私有目录 | macOS/Linux/Android 的最薄适配 | 平台差异只留在 shell 或 `pdfreader-platform` |
+| 7. 自动化验证 | Rust/JS/CLI/E2E 测试 | 跑完整门禁，覆盖成功路径和至少一个失败路径 | 测试结果和必要 fixture | 失败即回到对应层修复，不基于推断宣布完成 |
+| 8. 真实路径验收 | macOS 主平台、指定真实 PDF | 验证打开、渲染、目录、链接、选择、复制、设置、多 tab、全屏 | smoke 结果或验证记录 | 真实路径失败时，功能保持未完成 |
+| 9. 提交准备 | clean scope、测试结果 | 只 stage 本次相关文档/代码/图表，提交英文 message | git commit | 不纳入用户未提交改动，不添加 co-author |
+
+实施切片必须同时回答四个问题：
+
+- 用户要完成什么：例如打开 PDF 后看到第一页，而不是“调用 render API”。
+- 系统如何承担复杂性：例如路径、缓存、坐标、剪贴板都由后端或平台层处理。
+- 失败时用户看见什么：每个异步步骤至少落到 loading、ready 或 actionable error。
+- 如何证明完成：同一能力必须有 CLI、自动化测试和目标平台 smoke，不能只靠人工观察或推论。
 
 ### 实施总控
 

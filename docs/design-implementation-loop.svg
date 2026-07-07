@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
+  <title id="title">PDF Reader implementation loop</title>
+  <desc id="desc">Detailed implementation loop from requirement reference through design, Rust core, JavaScript UI, CLI, tests, platform smoke checks, and commit readiness.</desc>
+  <defs>
+    <style>
+      .bg { fill: #f8fafc; }
+      .panel { fill: #ffffff; stroke: #cbd5e1; stroke-width: 2; rx: 12; }
+      .source { fill: #eef6ff; stroke: #2673b8; stroke-width: 2; rx: 8; }
+      .design { fill: #f3edff; stroke: #7c5cc4; stroke-width: 2; rx: 8; }
+      .backend { fill: #ecfdf3; stroke: #2f8a4c; stroke-width: 2; rx: 8; }
+      .frontend { fill: #fff7e6; stroke: #b7791f; stroke-width: 2; rx: 8; }
+      .verify { fill: #fef2f2; stroke: #c2413d; stroke-width: 2; rx: 8; }
+      .output { fill: #f1f5f9; stroke: #64748b; stroke-width: 2; rx: 8; }
+      .title { font-family: Inter, Arial, sans-serif; fill: #0f172a; font-size: 26px; font-weight: 700; }
+      .label { font-family: Inter, Arial, sans-serif; fill: #334155; font-size: 15px; font-weight: 700; }
+      .text { font-family: Inter, Arial, sans-serif; fill: #172033; font-size: 16px; font-weight: 700; }
+      .small { font-family: Inter, Arial, sans-serif; fill: #475569; font-size: 13px; }
+      .arrow { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrowhead); }
+    </style>
+    <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="1200" height="760"/>
+  <text class="title" x="60" y="58">Detailed Implementation Loop</text>
+  <text class="small" x="60" y="86">A feature is complete only when UX, Rust Core, CLI, tests, platform smoke checks, and docs agree.</text>
+
+  <rect class="panel" x="55" y="120" width="1090" height="130"/>
+  <text class="label" x="80" y="150">Source and design gate</text>
+  <rect class="source" x="100" y="175" width="180" height="50"/>
+  <text class="text" x="145" y="205">req.md</text>
+  <rect class="design" x="350" y="175" width="210" height="50"/>
+  <text class="text" x="386" y="205">Design Contract</text>
+  <rect class="design" x="630" y="175" width="210" height="50"/>
+  <text class="text" x="672" y="205">CLAUDE Rules</text>
+  <rect class="output" x="910" y="175" width="170" height="50"/>
+  <text class="text" x="948" y="205">Scope Lock</text>
+  <path class="arrow" d="M 280 200 L 350 200"/>
+  <path class="arrow" d="M 560 200 L 630 200"/>
+  <path class="arrow" d="M 840 200 L 910 200"/>
+
+  <rect class="panel" x="55" y="285" width="1090" height="185"/>
+  <text class="label" x="80" y="315">Build the capability</text>
+  <rect class="backend" x="90" y="345" width="190" height="70"/>
+  <text class="text" x="128" y="374">Rust Core</text>
+  <text class="small" x="118" y="397">state, PDF, store</text>
+  <rect class="backend" x="335" y="345" width="190" height="70"/>
+  <text class="text" x="374" y="374">CLI Surface</text>
+  <text class="small" x="368" y="397">stable commands</text>
+  <rect class="frontend" x="580" y="345" width="190" height="70"/>
+  <text class="text" x="618" y="374">JavaScript UI</text>
+  <text class="small" x="615" y="397">reader workflow</text>
+  <rect class="backend" x="825" y="345" width="230" height="70"/>
+  <text class="text" x="878" y="374">Platform Shell</text>
+  <text class="small" x="862" y="397">macOS, Linux, Android</text>
+  <path class="arrow" d="M 280 380 L 335 380"/>
+  <path class="arrow" d="M 525 380 L 580 380"/>
+  <path class="arrow" d="M 770 380 L 825 380"/>
+
+  <rect class="panel" x="55" y="505" width="1090" height="160"/>
+  <text class="label" x="80" y="535">Verification and release gate</text>
+  <rect class="verify" x="90" y="565" width="180" height="58"/>
+  <text class="text" x="128" y="589">Unit Tests</text>
+  <text class="small" x="113" y="609">Rust and JavaScript</text>
+  <rect class="verify" x="320" y="565" width="180" height="58"/>
+  <text class="text" x="356" y="589">E2E Tests</text>
+  <text class="small" x="357" y="609">reader paths</text>
+  <rect class="verify" x="550" y="565" width="180" height="58"/>
+  <text class="text" x="584" y="589">CLI Golden</text>
+  <text class="small" x="591" y="609">fixtures and JSON</text>
+  <rect class="verify" x="780" y="565" width="180" height="58"/>
+  <text class="text" x="816" y="589">Smoke Test</text>
+  <text class="small" x="814" y="609">real PDF on macOS</text>
+  <rect class="output" x="1000" y="565" width="105" height="58"/>
+  <text class="text" x="1023" y="589">Commit</text>
+  <text class="small" x="1020" y="609">clean scope</text>
+  <path class="arrow" d="M 270 594 L 320 594"/>
+  <path class="arrow" d="M 500 594 L 550 594"/>
+  <path class="arrow" d="M 730 594 L 780 594"/>
+  <path class="arrow" d="M 960 594 L 1000 594"/>
+
+  <path class="arrow" d="M 995 225 C 1085 265 1085 320 1055 345"/>
+  <path class="arrow" d="M 940 415 C 980 455 920 515 870 565"/>
+  <path class="arrow" d="M 180 565 C 90 505 80 300 145 225"/>
+  <text class="small" x="930" y="710">Failures return to the earliest wrong contract, not to ad hoc patching.</text>
+</svg>
