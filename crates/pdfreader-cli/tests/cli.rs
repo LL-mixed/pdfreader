@@ -39,6 +39,36 @@ fn open_outputs_session_snapshot() {
     let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
     assert!(stdout.contains("\"page_count\": 1"), "stdout={stdout}");
     assert!(stdout.contains("sha256:"), "stdout={stdout}");
+    // Default (no flag) open intent must report fullscreen=false so the
+    // desktop launcher knows whether to start in fullscreen.
+    assert!(
+        stdout.contains("\"fullscreen\": false"),
+        "open_intent must default to fullscreen=false, stdout={stdout}"
+    );
+}
+
+#[test]
+fn open_fullscreen_flag_propagates_to_intent() {
+    if std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_err() {
+        eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("fullscreen.pdf");
+    pdfreader_testkit::single_page_text(&pdf_path, "Fullscreen intent").unwrap();
+
+    let mut cmd = Command::cargo_bin("pdfreader").unwrap();
+    cmd.env(
+        "PDFIUM_DYNAMIC_LIB_PATH",
+        std::env::var("PDFIUM_DYNAMIC_LIB_PATH").unwrap(),
+    )
+    .args(["open", pdf_path.to_str().unwrap(), "--fullscreen"]);
+    let output = cmd.assert().success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(
+        stdout.contains("\"fullscreen\": true"),
+        "--fullscreen must propagate to open_intent, stdout={stdout}"
+    );
 }
 
 #[test]

@@ -1,9 +1,11 @@
 //! PDF reader platform: clipboard, paths, fullscreen, file open abstractions.
 
 pub mod clipboard;
+pub mod fullscreen;
 pub mod opener;
 
 pub use clipboard::{Clipboard, OsClipboard, PlatformError, StubClipboard};
+pub use fullscreen::{FullscreenDriver, FullscreenError, FullscreenResult, NoopFullscreenDriver};
 pub use opener::{is_safe_url, open_url};
 
 /// A curated list of UI font families that ship with at least one target

@@ -86,8 +86,8 @@ pub fn run(cli: Cli) -> Result<()> {
         Some(Commands::Open {
             file,
             page,
-            fullscreen: _,
-        }) => open(file, page),
+            fullscreen,
+        }) => open(file, page, fullscreen),
         Some(Commands::Inspect {
             file,
             outline,
@@ -220,7 +220,7 @@ fn parse_range(range: &Option<String>, total: usize) -> Result<(usize, usize)> {
     }
 }
 
-fn open(file: PathBuf, page: Option<usize>) -> Result<()> {
+fn open(file: PathBuf, page: Option<usize>, fullscreen: bool) -> Result<()> {
     let current_page = PageNumber::new(page.unwrap_or(1));
     let doc = Document::open(&file).map_err(|err| anyhow::anyhow!("{err}"))?;
     let page_count = doc
@@ -233,12 +233,19 @@ fn open(file: PathBuf, page: Option<usize>) -> Result<()> {
         .with_context(|| format!("read geometry of page {}", current_page.get()))?;
     let document_id = transient_id_for_file(&file)?;
 
+    // Surface the open intent so testharness and the future desktop launcher
+    // can verify `--fullscreen` propagates rather than being silently
+    // discarded (`design.md:230,374-380,444`).
     let snapshot = serde_json::json!({
         "document_id": document_id.to_string(),
         "path": file,
         "page_count": page_count,
         "current_page": current_page.get(),
         "geometry": geometry,
+        "open_intent": {
+            "fullscreen": fullscreen,
+            "page": current_page.get(),
+        }
     });
     println!("{}", serde_json::to_string_pretty(&snapshot)?);
     Ok(())
