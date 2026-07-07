@@ -846,7 +846,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：关闭 `BUG1`，保证 macOS open 对话框选中文件后进入可见阅读状态。
 
-状态：待执行。该阶段优先级高于新增功能，因为它阻断 `V1` macOS 主路径验收。
+状态：已完成。后端 `open_document` 已覆盖路径规范化、文件不存在、PDF 损坏/加密等错误类型；前端 `useTabs` 已实现 `Idle → Opening → Rendering → Ready / Failed` 状态机并在 tab 内展示 loading 与可行动错误；`src-ui/e2e/reader.spec.ts` 第 8 项已覆盖打开缺失 PDF 的错误路径。macOS 真实 PDF GUI smoke 仍待执行。
 
 交付：
 
@@ -908,7 +908,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：补齐跨平台产品形态。
 
-状态：桌面部分已完成（多会话后端 `SessionRegistry`、Tauri IPC command/event 接线、UI 多 Tab 栏/全屏模式/设置面板/选择高亮层、`xtask` macOS 构建编排均已完成并有测试覆盖）。Android 构建因本机缺 NDK/JRE 仍按 `design.md:651` 延后。
+状态：桌面后端、UI、IPC 与自动化测试覆盖已完成；`xtask` macOS 产物构建已实现。macOS 真实环境 smoke 尚未执行；Linux AppImage 与 Android APK 构建未实现（Android 因本机缺 NDK/JRE 仍按 `design.md:651` 延后）。
 
 交付：
 
@@ -947,15 +947,15 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 macOS smoke checklist：
 
-| 验收项 | 操作 | 通过标准 |
-| --- | --- | --- |
-| 打开与渲染 | 用 GUI 打开真实 PDF | 首屏可见，渲染失败不会退出应用 |
-| 目录 | 点击目录节点 | 跳转到目标位置，目录展开状态稳定 |
-| 内部链接 | 点击 PDF 内 GoTo 链接后返回 | 返回原页和页内位置 |
-| 文本选择 | 拖选文本并复制 | 剪贴板文本与 CLI/text 预期一致 |
-| 设置持久化 | 修改主题、背景、字体、页面缩放后关闭重开 | 同一 PDF 自动恢复设置和页码 |
-| 多 tab | 同时打开两个 PDF | 页面、设置、导航历史互不污染 |
-| 全屏 | 进入并退出全屏 | 阅读位置不变，控件按需出现 |
-| 产物 | 解压 `outputs/macos/pdfreader.app.tar.gz` 启动 | `.app` 能加载 PDFium 并打开 smoke 文件 |
+| 验收项 | 操作 | 通过标准 | 当前状态 |
+| --- | --- | --- | --- |
+| 打开与渲染 | 用 GUI 打开真实 PDF | 首屏可见，渲染失败不会退出应用 | 尚未执行真实文件 smoke |
+| 目录 | 点击目录节点 | 跳转到目标位置，目录展开状态稳定 | 尚未执行真实文件 smoke |
+| 内部链接 | 点击 PDF 内 GoTo 链接后返回 | 返回原页和页内位置 | 尚未执行真实文件 smoke |
+| 文本选择 | 拖选文本并复制 | 剪贴板文本与 CLI/text 预期一致 | 尚未执行真实文件 smoke |
+| 设置持久化 | 修改主题、背景、字体、页面缩放后关闭重开 | 同一 PDF 自动恢复设置和页码 | 尚未执行真实文件 smoke |
+| 多 tab | 同时打开两个 PDF | 页面、设置、导航历史互不污染 | 尚未执行真实文件 smoke |
+| 全屏 | 进入并退出全屏 | 阅读位置不变，控件按需出现 | 尚未执行真实文件 smoke |
+| 产物 | 解压 `outputs/macos/pdfreader.app.tar.gz` 启动 | `.app` 能加载 PDFium 并打开 smoke 文件 | 尚未执行真实产物 smoke |
 
 执行顺序必须保持“CLI 证明 Core，GUI 证明体验，产物证明交付”。没有命令输出或测试结果的功能，不在设计或计划中标记为完成。
