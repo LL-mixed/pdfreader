@@ -5761,6 +5761,7 @@ dependencies = [
  "flate2",
  "pdfreader-core",
  "pdfreader-pdf",
+ "pdfreader-store",
  "pdfreader-testkit",
  "serde",
  "serde_json",

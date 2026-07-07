@@ -237,8 +237,10 @@ fn verify_fixtures(
     }
 }
 
-/// `cargo xtask clean`: removes `outputs/*` (keeping `.gitkeep`) and the
-/// rendered-page cache directory (`design.md` clean strategy).
+/// `cargo xtask clean`: removes `outputs/*` (keeping `.gitkeep`), the legacy
+/// `target/render-cache` directory, and the runtime render cache under the
+/// user's `.pdfreader/cache/` directory (`design.md` clean strategy,
+/// `CLAUDE.md` cleanup rules).
 fn clean(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let outputs = root.join("outputs");
     if outputs.is_dir() {
@@ -258,10 +260,17 @@ fn clean(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("clean: removed outputs/* (kept .gitkeep)");
 
-    let cache = root.join("target/render-cache");
-    if cache.is_dir() {
-        std::fs::remove_dir_all(&cache)?;
+    let legacy_cache = root.join("target/render-cache");
+    if legacy_cache.is_dir() {
+        std::fs::remove_dir_all(&legacy_cache)?;
         println!("clean: removed target/render-cache");
+    }
+
+    let store_paths = pdfreader_store::StorePaths::new(pdfreader_store::StorePaths::default_root());
+    let cache_dir = store_paths.cache_dir();
+    if cache_dir.is_dir() {
+        std::fs::remove_dir_all(&cache_dir)?;
+        println!("clean: removed {}", cache_dir.display());
     }
     Ok(())
 }
