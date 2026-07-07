@@ -81,7 +81,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Commands::VerifyFixtures {
             fixture,
             update_golden,
-        } => verify_fixtures(&workspace_root, fixture.as_deref(), update_golden),
+        } => {
+            // Ensure PDFium is available for golden-image comparison; if fetching
+            // fails, we still proceed with structural checks (golden will skip).
+            let mut lock = PdfiumLock::read(&workspace_root)?;
+            if let Ok(install_dir) = fetch_pdfium::fetch_host(&mut lock, &workspace_root) {
+                std::env::set_var("PDFIUM_DYNAMIC_LIB_PATH", install_dir.display().to_string());
+            }
+            verify_fixtures(&workspace_root, fixture.as_deref(), update_golden)
+        }
         Commands::FetchFixtures => fixtures_lock::fetch_all(&workspace_root)
             .map_err(|err| Box::new(err) as Box<dyn std::error::Error>),
         Commands::BenchOpen { fixture, runs } => bench_open(&fixture, runs),
