@@ -42,6 +42,20 @@ pub struct SelectionMachine {
     range: Option<SelectionRange>,
 }
 
+/// Return `(start, end)` for `range` in document order (page number, then
+/// character index), regardless of which end was the anchor. Reverse drags
+/// therefore yield the same normalized range (`design.md:298`).
+pub fn normalized_range(range: &SelectionRange) -> (TextPosition, TextPosition) {
+    let (anchor, focus) = (range.anchor, range.focus);
+    let anchor_key = (anchor.page.get(), anchor.char_index);
+    let focus_key = (focus.page.get(), focus.char_index);
+    if anchor_key <= focus_key {
+        (anchor, focus)
+    } else {
+        (focus, anchor)
+    }
+}
+
 impl SelectionMachine {
     pub fn new() -> Self {
         Self::default()
@@ -100,19 +114,48 @@ impl SelectionMachine {
         self.state = SelectionState::Idle;
         self.range = None;
     }
-}
 
-/// Return `(start, end)` for `range` in document order (page number, then
-/// character index), regardless of which end was the anchor. Reverse drags
-/// therefore yield the same normalized range (`design.md:298`).
-pub fn normalized_range(range: &SelectionRange) -> (TextPosition, TextPosition) {
-    let (anchor, focus) = (range.anchor, range.focus);
-    let anchor_key = (anchor.page.get(), anchor.char_index);
-    let focus_key = (focus.page.get(), focus.char_index);
-    if anchor_key <= focus_key {
-        (anchor, focus)
-    } else {
-        (focus, anchor)
+    /// Extract the text covered by `range` from the supplied `page_texts`.
+    /// `page_texts[i]` is the full extracted text of page `i + 1` (1-based
+    /// page numbers in [`TextPosition`] index into this slice with a 1-based
+    /// to 0-based conversion). The range is normalised first, so reverse
+    /// drags produce the same text as forward drags.
+    ///
+    /// Cross-page selections join pages with `\n` so paragraph breaks survive
+    /// (`design.md:313-319,329`). Single-page selections slice
+    /// `[start.char_index .. end.char_index]` on that page's text.
+    pub fn extract_text(range: &SelectionRange, page_texts: &[&str]) -> String {
+        let (start, end) = normalized_range(range);
+        let start_idx = start.page.get().saturating_sub(1);
+        let end_idx = end.page.get().saturating_sub(1);
+
+        if start_idx == end_idx {
+            let Some(text) = page_texts.get(start_idx) else {
+                return String::new();
+            };
+            let chars: Vec<char> = text.chars().collect();
+            let s = start.char_index.min(chars.len());
+            let e = end.char_index.max(s).min(chars.len());
+            return chars[s..e].iter().collect();
+        }
+
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(text) = page_texts.get(start_idx) {
+            let chars: Vec<char> = text.chars().collect();
+            let s = start.char_index.min(chars.len());
+            parts.push(chars[s..].iter().collect());
+        }
+        for i in (start_idx + 1)..end_idx {
+            if let Some(text) = page_texts.get(i) {
+                parts.push(text.to_string());
+            }
+        }
+        if let Some(text) = page_texts.get(end_idx) {
+            let chars: Vec<char> = text.chars().collect();
+            let e = end.char_index.min(chars.len());
+            parts.push(chars[..e].iter().collect());
+        }
+        parts.join("\n").trim().to_string()
     }
 }
 
@@ -282,5 +325,54 @@ mod tests {
             HEADER_FOOTER_THRESHOLD,
             "body"
         ));
+    }
+
+    #[test]
+    fn extract_text_single_page_partial_slice() {
+        let text = "Hello, world!";
+        let range = SelectionRange {
+            anchor: pos(1, 7),
+            focus: pos(1, 12),
+        };
+        assert_eq!(SelectionMachine::extract_text(&range, &[text]), "world");
+    }
+
+    #[test]
+    fn extract_text_cross_page_joins_with_newline() {
+        let pages = ["Page one body", "Page two body", "Page three body"];
+        // Anchor partway into page 1 (at 'b' of "body"), focus partway into page 3.
+        let range = SelectionRange {
+            anchor: pos(1, 9),
+            focus: pos(3, 4),
+        };
+        let extracted = SelectionMachine::extract_text(&range, &pages);
+        assert_eq!(extracted, "body\nPage two body\nPage");
+    }
+
+    #[test]
+    fn extract_text_normalizes_reverse_drag_to_forward_text() {
+        let pages = ["Alpha", "Beta"];
+        let forward = SelectionRange {
+            anchor: pos(1, 0),
+            focus: pos(2, 2),
+        };
+        let reverse = SelectionRange {
+            anchor: pos(2, 2),
+            focus: pos(1, 0),
+        };
+        assert_eq!(
+            SelectionMachine::extract_text(&forward, &pages),
+            SelectionMachine::extract_text(&reverse, &pages),
+        );
+    }
+
+    #[test]
+    fn extract_text_clamps_out_of_range_indices() {
+        let text = "short";
+        let range = SelectionRange {
+            anchor: pos(1, 2),
+            focus: pos(1, 100),
+        };
+        assert_eq!(SelectionMachine::extract_text(&range, &[text]), "ort");
     }
 }

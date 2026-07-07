@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use pdfreader_core::selection::{SelectionMachine, SelectionRange, TextPosition};
 use pdfreader_core::types::{Color, DocumentId, FontScale, PageNumber, Theme, ZoomLevel};
 use pdfreader_pdf::Document;
 use pdfreader_store::schema::{DocumentSettingsV1, ReadingSettings};
@@ -174,9 +175,22 @@ fn copy(file: PathBuf, page: Option<usize>, range: Option<String>) -> Result<()>
             )
         })?;
 
-    let chars: Vec<char> = full.chars().collect();
-    let (start, end) = parse_range(&range, chars.len())?;
-    let text: String = chars[start..end].iter().collect();
+    let char_count = full.chars().count();
+    let (start, end) = parse_range(&range, char_count)?;
+    // Route through the shared SelectionMachine::extract_text so the CLI's
+    // copy path and the GUI's selection path produce identical text for the
+    // same range (`design.md:313-319,597`).
+    let sel_range = SelectionRange {
+        anchor: TextPosition {
+            page,
+            char_index: start,
+        },
+        focus: TextPosition {
+            page,
+            char_index: end,
+        },
+    };
+    let text = SelectionMachine::extract_text(&sel_range, &[full.as_str()]);
     let trimmed = text.trim();
     println!("{trimmed}");
 
