@@ -22,7 +22,7 @@ use pdfreader_pdf::outline::OutlineNode;
 use pdfreader_pdf::text::TextRun;
 use pdfreader_pdf::Document;
 use pdfreader_store::schema::{DocumentSettingsV1, ReadingSettings};
-use pdfreader_store::StorePaths;
+use pdfreader_store::{self as store, StorePaths};
 
 /// A transient document id used before the stable content hash is known.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -173,15 +173,26 @@ impl SessionRegistry {
         let page_count = document.page_count().map_err(|e| e.to_string())?;
         let initial = PageNumber::new(page.unwrap_or(1).min(page_count.max(1)));
         let mut session = DocumentSession::new(id.clone(), path.to_path_buf(), initial);
-        // Hydrate from persisted settings if present.
-        if let Ok(saved) = pdfreader_store::load(&self.paths, &id) {
+
+        // Apply per-PDF settings if present, otherwise fall back to global
+        // defaults and record this document in the recent list.
+        let mut config = store::load_config(&self.paths).unwrap_or_default();
+        if let Ok(saved) = store::load(&self.paths, &id) {
             session.set_zoom(saved.reading.zoom);
             session.set_theme(saved.reading.theme);
             session.set_background(saved.reading.background);
             session.set_font_family(saved.reading.font_family);
             session.set_ui_font_scale(saved.reading.ui_font_scale);
             session.scroll_to(Location::new(saved.reading.page, 0.0, 0.0));
+        } else {
+            session.set_zoom(ZoomLevel::new(config.defaults.zoom));
+            session.set_theme(config.defaults.theme);
+            session.set_background(config.defaults.background.clone());
+            session.set_ui_font_scale(FontScale::new(config.defaults.ui_font_scale));
         }
+        config.touch_recent(path.to_path_buf(), Utc::now());
+        let _ = store::save_config(&self.paths, &config);
+
         self.sessions.insert(
             id.clone(),
             OpenSession {
@@ -442,8 +453,9 @@ impl SessionRegistry {
         }
     }
 
-    /// `settings_set` (`design.md:154`): update in-memory session state. The
-    /// caller flushes to disk via `close_document`.
+    /// `settings_set` (`design.md:154`): update in-memory session state and
+    /// persist the new settings to disk so the 500 ms UI debounce actually
+    /// lands (`design.md:385-387`).
     pub fn settings_set(
         &mut self,
         id: &DocumentId,
@@ -472,7 +484,9 @@ impl SessionRegistry {
             open.session
                 .scroll_to(Location::new(PageNumber::new(p), 0.0, 0.0));
         }
-        self.settings_get(id)
+        let updated = self.settings_get(id)?;
+        store::save(&self.paths, &updated).map_err(|e| e.to_string())?;
+        Ok(updated)
     }
 
     /// `hit_test_selection` (`design.md:150,280`): map two viewport points to a
@@ -757,6 +771,41 @@ mod tests {
         assert_eq!(updated.reading.zoom, ZoomLevel::new(2.0));
         assert_eq!(updated.reading.theme, Theme::Dark);
         assert_eq!(updated.reading.background.as_str(), "#101010");
+
+        // The settings_set call must have flushed to disk, not just memory.
+        let loaded = store::load(&reg.paths, &id).unwrap();
+        assert_eq!(loaded.reading.zoom, ZoomLevel::new(2.0));
+        assert_eq!(loaded.reading.theme, Theme::Dark);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn open_records_recent_document_and_applies_global_defaults() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("recent.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "recent").unwrap();
+
+        let home = temp_home();
+        // Seed global defaults so we can tell they are applied.
+        let paths = StorePaths::new(home.clone());
+        let _ = paths.ensure_dirs();
+        let mut cfg = store::load_config(&paths).unwrap_or_default();
+        cfg.defaults.theme = Theme::Dark;
+        cfg.defaults.background = Color::new("#222222".to_string());
+        store::save_config(&paths, &cfg).unwrap();
+
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        assert_eq!(snap.theme, Theme::Dark);
+        assert_eq!(snap.background, "#222222");
+
+        let cfg = store::load_config(&reg.paths).unwrap();
+        assert_eq!(cfg.recent.len(), 1);
+        assert_eq!(cfg.recent[0].path, pdf);
         let _ = std::fs::remove_dir_all(&home);
     }
 
