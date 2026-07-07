@@ -252,8 +252,22 @@ test.describe("reading key paths", () => {
     const zone = page.locator(".link-zone").first();
     await expect(zone).toBeVisible();
     await zone.click();
-    // navigate_to fires with the GoTo target (page 4) and the back stack grows.
     await expect(page.getByTestId("page-indicator")).toHaveText("4 / 5");
     await expect(page.locator('button[title="Go back"]')).toBeVisible();
   });
+
+  test("8. opening a missing PDF surfaces an actionable error in the tab", async ({
+    page,
+    tauri,
+  }) => {
+    await tauri.mock({
+      open_document: () => {
+        throw new Error("File not found: /missing.pdf");
+      },
+    });
+    await openPdf(page, "/missing.pdf");
+    await expect(page.locator(".page-error")).toBeVisible();
+    await expect(page.locator(".tab-title")).toHaveText("missing.pdf");
+  });
 });
+
