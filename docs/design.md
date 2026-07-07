@@ -594,7 +594,7 @@ struct CloseDocumentResult {
 
 首版固定产物：
 
-- macOS：`pdfreader.app.tar.gz`，包含 `.app` 和 `libpdfium.dylib`，输出到 `outputs/macos/`。
+- macOS：`pdfreader.app.tar.gz`，包含 `.app`（内含 `libpdfium.dylib` 与 `NOTICE`）与单独输出的 `NOTICE` 文件，输出到 `outputs/macos/`。
 - Linux：`pdfreader.AppImage`，包含 `libpdfium.so`，输出到 `outputs/linux/`。
 - Android：`pdfreader-arm64-v8a-debug.apk`，输出到 `outputs/android/`；发布签名和 AAB 延后到明确商店发布需求后再设计。
 
@@ -914,14 +914,14 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：补齐跨平台产品形态。
 
-状态：桌面后端、UI、IPC 与自动化测试覆盖已完成；`xtask` macOS 产物构建已实现。macOS 真实环境 smoke 尚未执行；Linux AppImage 与 Android APK 构建未实现（Android 因本机缺 NDK/JRE 仍按 `design.md:651` 延后）。
+状态：桌面后端、UI、IPC 与自动化测试覆盖已完成；`xtask` macOS 产物构建已实现，产物 tar.gz 内包含 `NOTICE` 文件且 `.app` 启动时自动发现 `Contents/Frameworks/libpdfium.dylib`。macOS 真实环境 smoke 尚未执行；Linux AppImage 与 Android APK 构建未实现（Android 因本机缺 NDK/JRE 仍按 `design.md:651` 延后）。
 
 交付：
 
 - 多 tab 会话隔离。
 - 全屏阅读模式。
 - Android 构建、文件打开、触控选择。
-- `cargo xtask build --target ... --out outputs/...`。
+- `cargo xtask build --target ... --out outputs/...`：macOS 产物现在包含 PDFium NOTICE 文件，且 `.app` 启动时自动发现 `Contents/Frameworks/libpdfium.dylib`。
 
 验收：
 
@@ -939,7 +939,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 | 自定义字体被误解为替换 PDF 内字体 | 用户预期偏差 | 设计明确首版只影响阅读 UI 和可重排扩展，不改写 PDF 原始页面字体 |
 | 多 tab 缓存占用过高 | 移动端卡顿或被杀 | 按 tab 活跃度限制页面缓存和纹理缓存 |
 | per-pdf 设置路径跨平台差异 | Android 与桌面行为不一致 | 用 StorageProvider 抽象，测试中强制切换后端 |
-| PDFium 二进制许可证或 NOTICE 缺失 | 无法合规分发 | `xtask/pdfium-lock.json` 记录来源、SHA256、license 输入，打包时生成 NOTICE |
+| PDFium 二进制许可证或 NOTICE 缺失 | 无法合规分发 | `xtask/pdfium-lock.json` 记录来源、SHA256、license 输入，`cargo xtask build --target macos` 生成 NOTICE 并写入 `outputs/macos/NOTICE` 与 `.app/Contents/Resources/NOTICE` |
 
 ## 立即下一步
 

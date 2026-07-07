@@ -35,9 +35,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn framework_dir_from_exe_computes_contents_frameworks() {
-        let exe = std::path::PathBuf::from(
-            "/Applications/pdfreader.app/Contents/MacOS/pdfreader",
-        );
+        let exe = std::path::PathBuf::from("/Applications/pdfreader.app/Contents/MacOS/pdfreader");
         let dir = super::framework_dir_from_exe(&exe).unwrap();
         assert_eq!(
             dir,
