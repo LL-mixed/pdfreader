@@ -16,6 +16,7 @@ pub fn build_registry() -> session::SessionRegistry {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage::<commands::Registry>(Mutex::new(build_registry()))
         .register_uri_scheme_protocol("cache", |_app, request| -> tauri::http::Response<Vec<u8>> {
             // design.md:130-138,769 — serve rendered page bitmaps via an
@@ -52,6 +53,7 @@ pub fn run() {
             commands::settings_set,
             commands::copy_text,
             commands::open_external_url,
+            commands::list_recent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

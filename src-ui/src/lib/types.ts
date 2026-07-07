@@ -66,6 +66,11 @@ export interface CloseDocumentResult {
   warning: string | null;
 }
 
+export interface RecentDocument {
+  path: string;
+  opened_at: string;
+}
+
 export interface SelectionResult {
   rects: Array<[number, number, number, number]>;
   text: string;

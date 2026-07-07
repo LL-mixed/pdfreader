@@ -4,6 +4,7 @@
 // module.
 
 import { invoke } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type {
   CloseDocumentResult,
   DocumentSessionSnapshot,
@@ -11,6 +12,7 @@ import type {
   LinkAnnotation,
   OutlineNode,
   PageGeometry,
+  RecentDocument,
   RenderResult,
   SelectionResult,
   TextRun,
@@ -68,3 +70,23 @@ export const copyText = (documentId: string, text: string) =>
 
 export const openExternalUrl = (url: string) =>
   invoke<void>("open_external_url", { url });
+
+export const listRecent = () =>
+  invoke<RecentDocument[]>("list_recent");
+
+/**
+ * Show the native file-open dialog filtered to PDFs (`design.md:183`).
+ * Returns the chosen path or null if the user cancelled. Outside the Tauri
+ * shell (tests) this throws; callers should catch and fall back to the path
+ * text input.
+ */
+export const pickPdf = async (): Promise<string | null> => {
+  const selected = await openDialog({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "PDF", extensions: ["pdf"] }],
+  });
+  if (typeof selected === "string") return selected;
+  if (Array.isArray(selected) && selected.length > 0) return selected[0];
+  return null;
+};

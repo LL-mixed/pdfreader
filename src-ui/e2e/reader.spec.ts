@@ -126,12 +126,13 @@ function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
       };
     },
     close_document: () => ({ settings_flushed: true, warning: null }),
+    list_recent: () => [],
   };
 }
 
 async function openPdf(page: import("@playwright/test").Page, path = "/books/sample.pdf") {
   await page.getByLabel("pdf path").fill(path);
-  await page.getByRole("button", { name: "Open" }).click();
+  await page.getByRole("button", { name: "Open", exact: true }).click();
 }
 
 test.describe("reading key paths", () => {

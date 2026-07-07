@@ -232,3 +232,13 @@ pub fn copy_text(
 pub fn open_external_url(url: String) -> CommandResult<()> {
     pdfreader_platform::open_url(&url).map_err(|e| e.to_string())
 }
+
+/// Return the recent-documents list (`design.md:182-186,359`) for the App
+/// Shell's recent-documents entry point. Newest first.
+#[tauri::command]
+pub fn list_recent(
+    state: State<'_, Registry>,
+) -> CommandResult<Vec<pdfreader_store::RecentDocument>> {
+    let reg = lock(&state)?;
+    Ok(reg.recent())
+}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { OutlineTree } from "./components/OutlineTree";
 import { PageView } from "./components/PageView";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -7,6 +7,8 @@ import { Toolbar } from "./components/Toolbar";
 import { FullscreenControls } from "./components/FullscreenControls";
 import { useFullscreen } from "./hooks/useFullscreen";
 import { useTabs } from "./hooks/useTabs";
+import * as api from "./lib/tauri";
+import type { RecentDocument } from "./lib/types";
 
 function App() {
   const {
@@ -29,10 +31,48 @@ function App() {
   } = useTabs();
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [recent, setRecent] = useState<RecentDocument[]>([]);
 
   const id = activeTab?.id;
   const snapshot = activeTab?.snapshot;
   const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen } = useFullscreen();
+
+  // Load the recent-documents list for the App Shell entry point
+  // (design.md:182-186,359). Fails harmlessly outside the Tauri shell.
+  useEffect(() => {
+    api
+      .listRecent()
+      .then(setRecent)
+      .catch(() => setRecent([]));
+  }, [state.tabs.length]);
+
+  // Drag-and-drop file opening (design.md:183). Tauri 2 surfaces webview drag
+  // events via getCurrentWebview().onDragDropEvent; outside the shell the call
+  // rejects and we skip wiring.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      try {
+        const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+        const webview = getCurrentWebview();
+        unlisten = await webview.onDragDropEvent((event) => {
+          if (event.payload.type !== "drop") return;
+          const paths: unknown = (event.payload as { paths?: unknown }).paths;
+          if (!Array.isArray(paths)) return;
+          for (const p of paths) {
+            if (typeof p === "string" && p.toLowerCase().endsWith(".pdf")) {
+              void open(p);
+            }
+          }
+        });
+      } catch {
+        // Not in a Tauri shell (tests); drag-drop is unavailable.
+      }
+    })();
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [open]);
 
   const handleSelect = (
     anchor: { x: number; y: number },
@@ -50,6 +90,15 @@ function App() {
     void selectText(id, viewportFor(anchor), viewportFor(focus));
   };
 
+  const handlePick = async () => {
+    try {
+      const picked = await api.pickPdf();
+      if (picked) void open(picked);
+    } catch {
+      // Dialog plugin unavailable; the path text input still works.
+    }
+  };
+
   return (
     <div
       className={`app ${fullscreen ? "fullscreen" : ""}`}
@@ -57,6 +106,9 @@ function App() {
     >
       {!fullscreen && (
         <header className="top-bar">
+          <button type="button" onClick={handlePick} aria-label="Open file">
+            Open…
+          </button>
           <input
             type="text"
             aria-label="pdf path"
@@ -168,6 +220,24 @@ function App() {
             >
               Copy
             </button>
+          )}
+          {!activeTab && recent.length > 0 && (
+            <div className="recent-docs" data-testid="recent-docs">
+              <h2>Recent documents</h2>
+              <ul>
+                {recent.map((doc) => (
+                  <li key={doc.path}>
+                    <button
+                      type="button"
+                      className="recent-doc"
+                      onClick={() => void open(doc.path)}
+                    >
+                      {doc.path}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </main>
       </div>

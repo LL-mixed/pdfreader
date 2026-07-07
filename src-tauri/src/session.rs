@@ -601,6 +601,14 @@ impl SessionRegistry {
         pdfreader_platform::Clipboard::set_text(&cb, &text).map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    /// Return the recent-documents list from `config.json`
+    /// (`design.md:182-186,359`), newest first. A missing or unreadable config
+    /// yields an empty list rather than an error so the UI can always render
+    /// the panel.
+    pub fn recent(&self) -> Vec<pdfreader_store::RecentDocument> {
+        store::load_config(&self.paths).unwrap_or_default().recent
+    }
 }
 
 /// Collect the runs on a single page that intersect the PDF-space band
@@ -897,6 +905,29 @@ mod tests {
         let cfg = store::load_config(&reg.paths).unwrap();
         assert_eq!(cfg.recent.len(), 1);
         assert_eq!(cfg.recent[0].path, pdf);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn recent_returns_config_recent_list() {
+        // design.md:182-186,359 — the App Shell reads the recent-documents
+        // list via list_recent, which delegates to SessionRegistry::recent.
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("recent-list.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "recent list").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let _snap = reg.open(&pdf, None).unwrap();
+
+        // After opening, recent() must surface the file at the front.
+        let recent = reg.recent();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].path, pdf);
         let _ = std::fs::remove_dir_all(&home);
     }
 
