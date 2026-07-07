@@ -96,10 +96,18 @@ impl SettingsWriteFailed {
 /// the old file is then removed. This is used when the stable content hash
 /// becomes available and the transient id-based settings file must move to
 /// the stable id (`design.md:260`).
+///
+/// If both `src` and `dst` exist, the settings with the newer `updated_at`
+/// wins and the other is discarded (`design.md:349`). The winning content is
+/// written with the destination document id and the current time, then the
+/// source file is removed.
 pub fn migrate_document_id(paths: &StorePaths, from: &DocumentId, to: &DocumentId) -> Result<()> {
     let src = paths.document_path(from);
     let dst = paths.document_path(to);
-    if !dst.exists() && src.exists() {
+    if !src.exists() {
+        return Ok(());
+    }
+    if !dst.exists() {
         let mut settings: DocumentSettingsV1 = load(paths, from)?;
         settings.document_id = to.clone();
         settings.updated_at = chrono::Utc::now();
@@ -107,7 +115,20 @@ pub fn migrate_document_id(paths: &StorePaths, from: &DocumentId, to: &DocumentI
         std::fs::remove_file(&src).map_err(|err| Error::SettingsWriteFailed {
             reason: format!("{}: {err}", src.display()),
         })?;
+        return Ok(());
     }
+    // Both exist: keep the newer settings (design.md:349).
+    let src_settings = load(paths, from)?;
+    let dst_settings = load(paths, to)?;
+    if src_settings.updated_at > dst_settings.updated_at {
+        let mut settings = src_settings;
+        settings.document_id = to.clone();
+        settings.updated_at = chrono::Utc::now();
+        save(paths, &settings)?;
+    }
+    std::fs::remove_file(&src).map_err(|err| Error::SettingsWriteFailed {
+        reason: format!("{}: {err}", src.display()),
+    })?;
     Ok(())
 }
 
@@ -167,9 +188,10 @@ mod tests {
     }
 
     #[test]
-    fn migrate_document_id_is_noop_when_destination_exists() {
+    fn migrate_document_id_keeps_destination_when_source_is_older() {
         let tmp = std::env::temp_dir().join(format!(
-            "pdfreader-settings-migrate-noop-{}",
+            "pdfreader-settings-migrate-older-{}-{}-",
+            std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -181,12 +203,53 @@ mod tests {
 
         let from = DocumentId::new("from".to_string());
         let to = DocumentId::new("to".to_string());
-        save(&paths, &sample_settings("from", 1)).unwrap();
-        save(&paths, &sample_settings("to", 2)).unwrap();
+
+        let mut older = sample_settings("from", 1);
+        older.updated_at = Utc::now() - chrono::Duration::days(1);
+        save(&paths, &older).unwrap();
+
+        let mut newer = sample_settings("to", 2);
+        newer.updated_at = Utc::now();
+        save(&paths, &newer).unwrap();
 
         migrate_document_id(&paths, &from, &to).unwrap();
         let loaded = load(&paths, &to).unwrap();
         assert_eq!(loaded.reading.page, PageNumber::new(2));
+        assert!(!paths.document_path(&from).exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn migrate_document_id_overwrites_destination_when_source_is_newer() {
+        let tmp = std::env::temp_dir().join(format!(
+            "pdfreader-settings-migrate-newer-{}-{}-",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let paths = StorePaths::new(tmp.clone());
+        paths.ensure_dirs().unwrap();
+
+        let from = DocumentId::new("from".to_string());
+        let to = DocumentId::new("to".to_string());
+
+        let mut older = sample_settings("to", 2);
+        older.updated_at = Utc::now() - chrono::Duration::days(1);
+        save(&paths, &older).unwrap();
+
+        let mut newer = sample_settings("from", 1);
+        newer.updated_at = Utc::now();
+        save(&paths, &newer).unwrap();
+
+        migrate_document_id(&paths, &from, &to).unwrap();
+        let loaded = load(&paths, &to).unwrap();
+        assert_eq!(loaded.reading.page, PageNumber::new(1));
+        assert_eq!(loaded.document_id.to_string(), "to");
+        assert!(!paths.document_path(&from).exists());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
