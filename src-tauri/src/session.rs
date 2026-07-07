@@ -156,6 +156,11 @@ pub struct OpenSession {
     /// (Idle → Anchored → Extending → Committed) is tracked across calls and
     /// the committed range is queryable for "copy" / "cancel" semantics.
     pub selection: SelectionMachine,
+    /// Whether the user has interacted with this tab (navigate / settings /
+    /// selection). Used by stable-id dedup (`design.md:368-372`) to decide
+    /// whether a freshly-opened duplicate tab can be silently merged into its
+    /// already-open twin.
+    pub interacted: bool,
 }
 
 /// The registry behind the IPC commands.
@@ -163,6 +168,11 @@ pub struct SessionRegistry {
     sessions: HashMap<DocumentId, OpenSession>,
     paths: StorePaths,
     identity_threads: HashMap<DocumentId, JoinHandle<DocumentId>>,
+    /// Map of `stable_id → currently_open_session_id`. Populated as background
+    /// stable-id computations finish; lets future dedup decisions avoid
+    /// spawning duplicate tabs for content that is already open
+    /// (`design.md:287-292,368-372`).
+    stable_index: HashMap<DocumentId, DocumentId>,
     /// Background settings-flush retry threads spawned on close when the
     /// initial save failed (`design.md:198-202`). Each handle writes its
     /// outcome into `flush_outcomes`.
@@ -183,6 +193,7 @@ impl SessionRegistry {
             sessions: HashMap::new(),
             paths,
             identity_threads: HashMap::new(),
+            stable_index: HashMap::new(),
             pending_flush_threads: HashMap::new(),
             flush_outcomes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         }
@@ -204,6 +215,17 @@ impl SessionRegistry {
     /// Whether any session is currently open.
     pub fn is_empty(&self) -> bool {
         self.sessions.is_empty()
+    }
+
+    /// Number of stable ids currently known to map to an open session
+    /// (`design.md:287-292,368-372`). Exposed for diagnostics and tests.
+    pub fn stable_index_len(&self) -> usize {
+        self.stable_index.len()
+    }
+
+    /// Look up the currently-open session id for a stable id, if any.
+    pub fn session_for_stable(&self, stable: &DocumentId) -> Option<DocumentId> {
+        self.stable_index.get(stable).cloned()
     }
 
     /// Is a document with this id already open?
@@ -289,6 +311,7 @@ impl SessionRegistry {
                 document,
                 render_revision: 0,
                 selection: SelectionMachine::new(),
+                interacted: false,
             },
         );
         self.spawn_identity_computation(id.clone(), path.to_path_buf());
@@ -339,17 +362,39 @@ impl SessionRegistry {
                 ))
             })?;
             if stable == transient {
+                // Stable id matched the transient id — register it so future
+                // dedup decisions can find this session by content hash.
+                self.stable_index.insert(stable.clone(), stable.clone());
                 continue;
             }
             if let Some(mut open) = self.sessions.remove(&transient) {
                 open.session.document_id = stable.clone();
                 let _ = pdfreader_store::migrate_document_id(&self.paths, &transient, &stable);
+                if let Some(existing) = self.stable_index.get(&stable).cloned() {
+                    // Another open tab already owns this stable id. Per the
+                    // dedup policy (`design.md:368-372`): silently merge into
+                    // the existing tab only if the new one has not been
+                    // interacted with; otherwise keep both tabs open and let
+                    // close-time settings merge by `updated_at` reconcile.
+                    if !open.interacted && self.sessions.contains_key(&existing) {
+                        // Drop the duplicate; keep the original tab. Settings
+                        // for the dropped session have already been migrated
+                        // above so they survive under the stable id.
+                        changes.push((
+                            TransientDocumentId(transient),
+                            StableDocumentId(stable.clone()),
+                        ));
+                        continue;
+                    }
+                }
                 self.sessions.insert(stable.clone(), open);
+                self.stable_index.insert(stable.clone(), stable.clone());
                 changes.push((TransientDocumentId(transient), StableDocumentId(stable)));
             } else {
                 // Session closed before stable id landed; still migrate any
                 // persisted settings so future opens find them.
                 let _ = pdfreader_store::migrate_document_id(&self.paths, &transient, &stable);
+                self.stable_index.insert(stable.clone(), stable);
             }
         }
         Ok(changes)
@@ -370,6 +415,7 @@ impl SessionRegistry {
                 document,
                 render_revision: 0,
                 selection: SelectionMachine::new(),
+                interacted: false,
             },
         );
     }
@@ -405,11 +451,17 @@ impl SessionRegistry {
     /// `settings:saved` / `settings:save_failed`.
     pub fn close_document(&mut self, id: &DocumentId) -> CommandResult<CloseDocumentResult> {
         let Some(open) = self.sessions.get(id) else {
+            // Session may have already been merged out by stable-id dedup;
+            // still drop any stale stable-index entries pointing at it.
+            self.stable_index.retain(|_, v| v != id);
             return Ok(CloseDocumentResult {
                 settings_flushed: true,
                 warning: None,
             });
         };
+        // Drop stable-index entries pointing at this session so future opens
+        // don't dedup against a closed tab.
+        self.stable_index.retain(|_, v| v != id);
         let settings = DocumentSettingsV1 {
             schema_version: DocumentSettingsV1::SCHEMA_VERSION,
             document_id: id.clone(),
@@ -598,6 +650,7 @@ impl SessionRegistry {
             .get_mut(id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         open.session.navigate(location);
+        open.interacted = true;
         self.snapshot(id)
     }
 
@@ -609,6 +662,7 @@ impl SessionRegistry {
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         if open.session.navigation.can_back() {
             open.session.back()?;
+            open.interacted = true;
         }
         self.snapshot(id)
     }
@@ -668,6 +722,7 @@ impl SessionRegistry {
             open.session
                 .scroll_to(Location::new(PageNumber::new(p), 0.0, 0.0));
         }
+        open.interacted = true;
         let updated = self.settings_get(id)?;
         store::save(&self.paths, &updated)?;
         Ok(updated)
@@ -727,6 +782,7 @@ impl SessionRegistry {
         open.selection.start(anchor_pos);
         open.selection.extend(focus_pos);
         open.selection.commit();
+        open.interacted = true;
         let _range = open
             .selection
             .range()
@@ -1650,6 +1706,121 @@ mod tests {
             !result.rects.is_empty(),
             "rects must cover all selected runs even if some are filtered"
         );
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `design.md:287-292,368-372` — opening two paths with identical content
+    /// must resolve to a single stable-id entry, and the second tab (never
+    /// interacted with) must be silently merged into the first.
+    #[test]
+    fn stable_id_dedup_merges_duplicate_tab_when_uninteracted() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // Two distinct paths, byte-identical content → same stable id.
+        let pdf_a = dir.path().join("a.pdf");
+        let pdf_b = dir.path().join("b.pdf");
+        pdfreader_testkit::single_page_text(&pdf_a, "same content").unwrap();
+        std::fs::copy(&pdf_a, &pdf_b).unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+
+        // Open path A; poll until its stable id lands.
+        let snap_a = reg.open(&pdf_a, None).unwrap();
+        let transient_a = DocumentId::new(snap_a.document_id.clone());
+        let stable_a = loop {
+            let c = reg.poll_identity_changes().unwrap();
+            if !c.is_empty() {
+                break c.into_iter().next().unwrap().1 .0;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert_eq!(reg.len(), 1, "first tab open");
+        assert_eq!(reg.stable_index_len(), 1, "first tab indexed");
+
+        // Open path B — different path → different transient id, fresh tab.
+        let snap_b = reg.open(&pdf_b, None).unwrap();
+        let transient_b = DocumentId::new(snap_b.document_id.clone());
+        assert_ne!(transient_a, transient_b);
+        assert_eq!(reg.len(), 2, "second tab opens transiently");
+
+        // Poll: B's stable computation resolves to the same stable id, so the
+        // duplicate tab (never interacted with) should merge into A.
+        let mut attempts = 0;
+        let mut saw_merge_change = false;
+        loop {
+            attempts += 1;
+            let changes = reg.poll_identity_changes().unwrap();
+            if !changes.is_empty() {
+                saw_merge_change = true;
+            }
+            // The merge may take a couple of polls to surface depending on
+            // thread scheduling; break when sessions settle to 1.
+            if reg.len() == 1 || attempts > 80 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            saw_merge_change,
+            "expected an identity_changed event for the merged duplicate"
+        );
+        assert_eq!(
+            reg.len(),
+            1,
+            "duplicate tab must be merged into the original"
+        );
+        assert_eq!(
+            reg.stable_index_len(),
+            1,
+            "stable index must keep a single entry"
+        );
+        assert_eq!(reg.session_for_stable(&stable_a), Some(stable_a.clone()));
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `design.md:287-292,368-372` — close_document must drop the stable-id
+    /// index entry so future opens of the same content do not dedup against
+    /// a closed tab.
+    #[test]
+    fn close_drops_stable_index_entry() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("c.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "to close").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+
+        // Wait for the stable id to land; the live session id becomes the
+        // stable id (mirroring what the UI does on identity_changed).
+        let mut attempts = 0;
+        let mut live_id = DocumentId::new(snap.document_id.clone());
+        loop {
+            let changes = reg.poll_identity_changes().unwrap();
+            if let Some((_, stable)) = changes.into_iter().next() {
+                live_id = stable.0;
+                break;
+            }
+            if attempts > 80 {
+                break;
+            }
+            attempts += 1;
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(reg.stable_index_len() > 0);
+
+        reg.close_document(&live_id).unwrap();
+        assert_eq!(reg.stable_index_len(), 0, "index must drop after close");
 
         let _ = std::fs::remove_dir_all(&home);
     }
