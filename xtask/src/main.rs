@@ -4,6 +4,7 @@ mod fetch_pdfium;
 mod fixtures_lock;
 mod golden;
 mod lock;
+mod notice;
 mod platform;
 
 use crate::lock::PdfiumLock;
@@ -354,10 +355,22 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
     std::fs::create_dir_all(&frameworks)?;
     std::fs::copy(&lib_name, frameworks.join("libpdfium.dylib"))?;
 
-    // 5. Tar+gzip to outputs/macos/pdfreader.app.tar.gz.
+    // 5. Generate a NOTICE file for the bundled PDFium binary and place a
+    //    copy inside the .app bundle so it ships with the artifact, plus one
+    //    in the output directory for packagers that want it separately
+    //    (design.md:616, 622, 943).
+    let notice = notice::generate(&lock);
+    let notice_path = out_dir.join("NOTICE");
+    notice::write(&lock, &notice_path)?;
+    let resources = app.join("Contents/Resources");
+    std::fs::create_dir_all(&resources)?;
+    std::fs::write(resources.join("NOTICE"), &notice)?;
+
+    // 6. Tar+gzip to outputs/macos/pdfreader.app.tar.gz.
     let archive = out_dir.join("pdfreader.app.tar.gz");
     tar_gz(&app, &archive)?;
     println!("build: wrote {}", archive.display());
+    println!("build: wrote {}", notice_path.display());
     Ok(())
 }
 
