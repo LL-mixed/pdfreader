@@ -21,10 +21,10 @@ tar = "=0.4.44"
 sha2 = "=0.10.9"
 pdfreader-core = { path = "../crates/pdfreader-core" }
 pdfreader-pdf = { path = "../crates/pdfreader-pdf" }
+pdfreader-testkit = { path = "../crates/pdfreader-testkit" }
 
 [dev-dependencies]
 tempfile = "=3.14.0"
-pdfreader-testkit = { path = "../crates/pdfreader-testkit" }
 
 [lints]
 workspace = true

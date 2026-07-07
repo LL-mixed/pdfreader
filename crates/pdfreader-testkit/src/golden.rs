@@ -70,6 +70,13 @@ pub fn hamming_distance(a: &[u8], b: &[u8]) -> u32 {
 pub fn compare_images(actual: &Path, expected: &Path, threshold: u32) -> Result<(), GoldenError> {
     let a = load_image(actual)?;
     let b = load_image(expected)?;
+    compare(&a, &b, threshold)
+}
+
+/// Compare two in-memory images and return Ok if their perceptual distance is
+/// within `threshold`. Used by callers (e.g. `xtask verify-fixtures`) that
+/// render a page to PNG bytes and want to avoid an extra temp-file round trip.
+pub fn compare(a: &DynamicImage, b: &DynamicImage, threshold: u32) -> Result<(), GoldenError> {
     if a.width() != b.width() || a.height() != b.height() {
         return Err(GoldenError::SizeMismatch(
             a.width(),
@@ -78,8 +85,8 @@ pub fn compare_images(actual: &Path, expected: &Path, threshold: u32) -> Result<
             b.height(),
         ));
     }
-    let ha = perceptual_hash(&a);
-    let hb = perceptual_hash(&b);
+    let ha = perceptual_hash(a);
+    let hb = perceptual_hash(b);
     let distance = hamming_distance(&ha, &hb);
     if distance > threshold {
         return Err(GoldenError::HashMismatch {
@@ -88,6 +95,18 @@ pub fn compare_images(actual: &Path, expected: &Path, threshold: u32) -> Result<
         });
     }
     Ok(())
+}
+
+/// Decode PNG bytes and compare against the image at `expected`.
+pub fn compare_bytes_against_file(
+    actual_png: &[u8],
+    expected: &Path,
+    threshold: u32,
+) -> Result<(), GoldenError> {
+    let a =
+        image::load_from_memory(actual_png).map_err(|e| GoldenError::ReadError(e.to_string()))?;
+    let b = load_image(expected)?;
+    compare(&a, &b, threshold)
 }
 
 #[cfg(test)]
@@ -115,5 +134,25 @@ mod tests {
         let ha = perceptual_hash(&DynamicImage::ImageRgba8(a));
         let hb = perceptual_hash(&DynamicImage::ImageRgba8(b));
         assert!(hamming_distance(&ha, &hb) > 0);
+    }
+
+    #[test]
+    fn compare_accepts_identical_dynamic_images() {
+        let img =
+            DynamicImage::ImageRgba8(ImageBuffer::from_pixel(64, 64, Rgba([10, 20, 30, 255])));
+        assert!(compare(&img, &img, 0).is_ok());
+    }
+
+    #[test]
+    fn compare_bytes_against_file_round_trips_png() {
+        use image::ImageFormat;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("g.png");
+        let img = ImageBuffer::from_pixel(48, 48, Rgba([200, 200, 200, 255]));
+        img.save(&path).unwrap();
+        let dyn_img = DynamicImage::ImageRgba8(img);
+        let mut png = std::io::Cursor::new(Vec::new());
+        dyn_img.write_to(&mut png, ImageFormat::Png).unwrap();
+        assert!(compare_bytes_against_file(&png.into_inner(), &path, 0).is_ok());
     }
 }

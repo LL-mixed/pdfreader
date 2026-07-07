@@ -1,6 +1,7 @@
 //! xtask: download, build, package, clean, verify tasks for pdfreader.
 
 mod fetch_pdfium;
+mod golden;
 mod lock;
 mod platform;
 
@@ -33,6 +34,10 @@ enum Commands {
     VerifyFixtures {
         #[arg(long)]
         fixture: Option<String>,
+        /// (Re)write `fixtures/golden/<stem>_p1.png` from the rendered page
+        /// instead of comparing. Requires PDFium on the host.
+        #[arg(long)]
+        update_golden: bool,
     },
     FetchFixtures,
     BenchOpen {
@@ -71,9 +76,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         Commands::Build { target, out } => build(&workspace_root, target, &out),
-        Commands::VerifyFixtures { fixture } => {
-            verify_fixtures(&workspace_root, fixture.as_deref())
-        }
+        Commands::VerifyFixtures {
+            fixture,
+            update_golden,
+        } => verify_fixtures(&workspace_root, fixture.as_deref(), update_golden),
         Commands::FetchFixtures => {
             println!("fetch-fixtures - to be implemented in P1+");
             Ok(())
@@ -97,11 +103,14 @@ fn workspace_root() -> Result<PathBuf, std::io::Error> {
 const EXPECTED_JSON: &[&str] = &["outline", "links", "text", "geometry", "settings"];
 
 /// `cargo xtask verify-fixtures`: checks the `fixtures/` directory layout,
-/// verifies every third-party PDF has a `SOURCE.md`, and that every expected
-/// JSON file exists and parses (`design.md:528-532`).
+/// verifies every third-party PDF has a `SOURCE.md`, that every expected
+/// JSON file exists and parses (`design.md:528-532`), and — when PDFium is
+/// available — renders each generated PDF's first page and compares it
+/// against `fixtures/golden/<stem>_p1.png` (`design.md:584, 766`).
 fn verify_fixtures(
     root: &std::path::Path,
     fixture: Option<&str>,
+    update_golden: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fixtures = root.join("fixtures");
     let mut problems: Vec<String> = Vec::new();
@@ -155,8 +164,59 @@ fn verify_fixtures(
         println!("verify-fixtures: scoped to '{name}' (structural checks still run)");
     }
 
+    // Golden-image comparison for generated PDFs (`design.md:584, 766`).
+    let opts = golden::GoldenOptions {
+        update: update_golden,
+        fixture: fixture.map(|s| s.to_string()),
+    };
+    let reports = golden::verify_generated(root, &opts);
+    let mut matched = 0usize;
+    let mut missing = 0usize;
+    let mut updated = 0usize;
+    let mut skipped = 0usize;
+    for report in &reports {
+        let rel_pdf = report
+            .pdf
+            .strip_prefix(root)
+            .unwrap_or(&report.pdf)
+            .display();
+        match &report.outcome {
+            golden::Outcome::Matched => {
+                matched += 1;
+            }
+            golden::Outcome::Updated => {
+                updated += 1;
+                println!(
+                    "verify-fixtures: updated golden {}",
+                    report.golden.display()
+                );
+            }
+            golden::Outcome::Missing => {
+                missing += 1;
+                problems.push(format!(
+                    "missing golden image for {rel_pdf}; run `cargo xtask verify-fixtures --update-golden`"
+                ));
+            }
+            golden::Outcome::SkippedNoPdfium => {
+                skipped += 1;
+            }
+            golden::Outcome::Mismatch(err) => {
+                problems.push(format!("golden mismatch for {rel_pdf}: {err}"));
+            }
+            golden::Outcome::RenderFailed(err) => {
+                problems.push(format!("render failed for {rel_pdf}: {err}"));
+            }
+        }
+    }
+    if !reports.is_empty() {
+        println!(
+            "verify-fixtures: golden summary — matched:{matched} updated:{updated} missing:{missing} skipped(no-pdfium):{skipped} failures:{}",
+            reports.iter().filter(|r| golden::is_failure(r)).count()
+        );
+    }
+
     if problems.is_empty() {
-        println!("verify-fixtures: OK (structure + SOURCE.md + expected JSON)");
+        println!("verify-fixtures: OK (structure + SOURCE.md + expected JSON + golden)");
         Ok(())
     } else {
         for problem in &problems {
@@ -445,7 +505,7 @@ mod tests {
     fn verify_fixtures_passes_on_valid_tree() {
         let dir = tempfile::tempdir().unwrap();
         write_valid_fixture_tree(dir.path());
-        assert!(verify_fixtures(dir.path(), None).is_ok());
+        assert!(verify_fixtures(dir.path(), None, false).is_ok());
     }
 
     #[test]
@@ -453,7 +513,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_valid_fixture_tree(dir.path());
         fs::remove_file(dir.path().join("fixtures/pdfs/third-party/SOURCE.md")).unwrap();
-        let err = verify_fixtures(dir.path(), None).unwrap_err();
+        let err = verify_fixtures(dir.path(), None, false).unwrap_err();
         assert!(err.to_string().contains("SOURCE.md"));
     }
 
@@ -462,7 +522,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_valid_fixture_tree(dir.path());
         fs::remove_file(dir.path().join("fixtures/expected/outline.json")).unwrap();
-        let err = verify_fixtures(dir.path(), None).unwrap_err();
+        let err = verify_fixtures(dir.path(), None, false).unwrap_err();
         assert!(err.to_string().contains("outline.json"));
     }
 
@@ -471,7 +531,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_valid_fixture_tree(dir.path());
         fs::write(dir.path().join("fixtures/expected/links.json"), "{bad").unwrap();
-        let err = verify_fixtures(dir.path(), None).unwrap_err();
+        let err = verify_fixtures(dir.path(), None, false).unwrap_err();
         assert!(err.to_string().contains("invalid JSON"));
     }
 
