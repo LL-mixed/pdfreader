@@ -28,6 +28,7 @@ function App() {
     clearSelection,
     copySelection,
     openExternal,
+    clearSettingsWarning,
   } = useTabs();
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -170,6 +171,15 @@ function App() {
           onSwitch={switchTab}
           onClose={closeTab}
         />
+      )}
+
+      {state.settingsWarning && (
+        <div className="settings-warning" role="alert">
+          {state.settingsWarning}
+          <button type="button" onClick={clearSettingsWarning} aria-label="dismiss">
+            Dismiss
+          </button>
+        </div>
       )}
 
       {activeTab && !fullscreen && (

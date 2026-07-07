@@ -89,6 +89,34 @@ describe("useTabs", () => {
     expect(result.current.state.tabs[0].snapshot?.path).toBe("/bad.pdf");
   });
 
+  it("surfaces close_document flush warnings as settingsWarning", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") return Promise.resolve(render1);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "close_document") {
+        return Promise.resolve({
+          settings_flushed: false,
+          warning: "settings_not_flushed: disk full",
+        });
+      }
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    const id = result.current.state.tabs[0].id;
+
+    await act(async () => {
+      await result.current.closeTab(id);
+    });
+
+    expect(result.current.state.settingsWarning).toContain("disk full");
+  });
+
   it("closes a pending tab without invoking close_document", async () => {
     invoke.mockImplementation((cmd: string) => {
       if (cmd === "open_document") return new Promise(() => {});

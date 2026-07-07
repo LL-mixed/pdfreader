@@ -31,6 +31,7 @@ export interface TabState {
 export interface TabsState {
   tabs: TabState[];
   activeId: string | null;
+  settingsWarning: string | null;
 }
 
 const clampZoom = (z: number) => Math.max(0.25, Math.min(5, z));
@@ -74,7 +75,11 @@ type ZoomMap = { [id: string]: number };
 type DebounceMap = { [id: string]: ReturnType<typeof setTimeout> };
 
 export function useTabs() {
-  const [state, setState] = useState<TabsState>({ tabs: [], activeId: null });
+  const [state, setState] = useState<TabsState>({
+    tabs: [],
+    activeId: null,
+    settingsWarning: null,
+  });
   const zoomRefs = useRef<ZoomMap>({});
   const debounceRefs = useRef<DebounceMap>({});
   const pendingIdRef = useRef(0);
@@ -173,13 +178,21 @@ export function useTabs() {
   const closeTab = useCallback(
     async (id: string) => {
       const tab = state.tabs.find((t) => t.id === id);
+      let warning: string | null = null;
       if (tab && !tab.pending) {
-        await api.closeDocument(id);
+        try {
+          const result = await api.closeDocument(id);
+          if (!result.settings_flushed && result.warning) {
+            warning = result.warning;
+          }
+        } catch {
+          // close_document failing is rare; the tab is still removed from UI.
+        }
       }
       setState((prev) => {
         const tabs = prev.tabs.filter((t) => t.id !== id);
         const activeId = prev.activeId === id ? tabs[0]?.id ?? null : prev.activeId;
-        return { tabs, activeId };
+        return { tabs, activeId, settingsWarning: warning ?? prev.settingsWarning };
       });
       delete zoomRefs.current[id];
       if (debounceRefs.current[id]) clearTimeout(debounceRefs.current[id]);
@@ -338,6 +351,34 @@ export function useTabs() {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    listen("settings:save_failed", (event) => {
+      const payload = event.payload as {
+        document_id?: string;
+        message?: string;
+        retries_exhausted?: boolean;
+      };
+      const suffix = payload.retries_exhausted
+        ? " Retries exhausted."
+        : " Background retry running.";
+      const message = payload.message
+        ? `Settings not saved: ${payload.message}.${suffix}`
+        : `Settings not saved.${suffix}`;
+      setState((prev) => ({ ...prev, settingsWarning: message }));
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // Tauri event listening is only available inside the Tauri shell;
+        // tests run in jsdom and will hit this path.
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
     listen("document:identity_changed", (event) => {
       const payload = event.payload as {
         old_document_id: string;
@@ -374,6 +415,10 @@ export function useTabs() {
     };
   }, []);
 
+  const clearSettingsWarning = useCallback(() => {
+    setState((prev) => ({ ...prev, settingsWarning: null }));
+  }, []);
+
   return {
     state,
     activeTab,
@@ -391,5 +436,6 @@ export function useTabs() {
     clearSelection,
     copySelection,
     openExternal,
+    clearSettingsWarning,
   };
 }
