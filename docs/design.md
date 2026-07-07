@@ -916,7 +916,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：补齐跨平台产品形态。
 
-状态：桌面后端、UI、IPC 与自动化测试覆盖已完成；`xtask` macOS 产物构建已实现，产物 tar.gz 内包含 `NOTICE` 文件且 `.app` 启动时自动发现 `Contents/Frameworks/libpdfium.dylib`。macOS 真实环境 smoke 尚未执行；Linux AppImage 与 Android APK 构建未实现（Android 因本机缺 NDK/JRE 仍按 `design.md:651` 延后）。
+状态：桌面后端、UI、IPC 与自动化测试覆盖已完成；`xtask` macOS 产物构建已在本机跑通，`outputs/macos/pdfreader.app.tar.gz` 包含 `NOTICE`、`.app` 二进制与 `Contents/Frameworks/libpdfium.dylib`，且 `.app` 启动时自动发现动态库。macOS 真实 GUI smoke（用真实 PDF 打开、渲染、目录、链接、选择、复制、设置、多 tab、全屏）尚未执行；Linux AppImage 与 Android APK 构建未实现（Android 因本机缺 NDK/JRE 仍按 `design.md` Android 环境状态延后）。
 
 交付：
 
@@ -947,11 +947,10 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 按用户价值和风险排序，后续实施只推进能被测试验证的闭环：
 
-1. **关闭 macOS 打开不渲染缺陷**：先用 CLI 证明 Core 能打开和渲染 `req.md` 指定真实 PDF，再验证 Tauri IPC、cache asset、UI 状态机和 macOS GUI smoke。缺陷未关闭前，不推进新增体验。
-2. **macOS 主路径验收**：以 `req.md` 指定的真实 PDF 作为 smoke 文件，验证打开、第一页渲染、目录跳转、内部链接返回、文本选择复制、主题/背景/字体/缩放持久化、多 tab、全屏和重新打开恢复。CLI 先用 `inspect`、`text`、`render`、`settings` 证明 Core 能力，再跑 GUI smoke。
+1. **macOS 真实 GUI smoke**：以 `req.md` 指定的真实 PDF 验证打开、第一页渲染、目录跳转、内部链接返回、文本选择复制、主题/背景/字体/缩放持久化、多 tab、全屏和重新打开恢复。CLI 已覆盖 Core 能力；当前需要 GUI 真实文件验证。
+2. **Linux 产物闭环**：在 Linux runner 或 VM 中执行 `cargo xtask build --target linux --out outputs/linux`，检查 AppImage 启动、PDFium `.so`、字体发现和剪贴板。
 3. **Android spike**：补齐 JDK、NDK、cmdline-tools 后执行 `cargo tauri android init/build`，验证 APK 打包、`libpdfium.so` 加载、第一页渲染、文本提取、触控选择、返回键和沉浸式全屏。任一关键项连续两次失败，进入 Plan B 评估。
-4. **Linux 产物闭环**：在 Linux runner 或 VM 中执行 `cargo xtask build --target linux --out outputs/linux`，检查 AppImage 启动、PDFium `.so`、字体发现和剪贴板。
-5. **构建副作用收敛**：所有构建临时文件必须进入受控 cache、`target/`、`src-ui/` 或 `outputs/`；若命令会在仓库根目录产生未登记文件，先更新 `CLAUDE.md` 或调整 `xtask`。
+4. **构建副作用收敛**：macOS 产物已在本机生成并校验内容；继续监控所有构建临时文件进入受控 cache、`target/`、`src-ui/` 或 `outputs/`；若命令会在仓库根目录产生未登记文件，先更新 `CLAUDE.md` 或调整 `xtask`。`outputs/` 目录本身不入库（保留 `.gitkeep`）。
 
 macOS smoke checklist：
 
@@ -964,6 +963,6 @@ macOS smoke checklist：
 | 设置持久化 | 修改主题、背景、字体、页面缩放后关闭重开 | 同一 PDF 自动恢复设置和页码 | 尚未执行真实文件 smoke |
 | 多 tab | 同时打开两个 PDF | 页面、设置、导航历史互不污染 | 尚未执行真实文件 smoke |
 | 全屏 | 进入并退出全屏 | 阅读位置不变，控件按需出现 | 尚未执行真实文件 smoke |
-| 产物 | 解压 `outputs/macos/pdfreader.app.tar.gz` 启动 | `.app` 能加载 PDFium 并打开 smoke 文件 | 尚未执行真实产物 smoke |
+| 产物 | 解压 `outputs/macos/pdfreader.app.tar.gz` 启动 | `.app` 能加载 PDFium 并打开 smoke 文件 | 产物已生成并校验：tar.gz 含 `.app`、二进制、`Contents/Frameworks/libpdfium.dylib`、`Contents/Resources/NOTICE`；在真实 `.app` 内打开 smoke 文件尚未执行 |
 
 执行顺序必须保持“CLI 证明 Core，GUI 证明体验，产物证明交付”。没有命令输出或测试结果的功能，不在设计或计划中标记为完成。
