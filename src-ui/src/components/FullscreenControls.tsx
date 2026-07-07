@@ -1,3 +1,7 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const HIDE_DELAY_MS = 2000;
+
 export interface FullscreenControlsProps {
   onExit: () => void;
   onZoomIn: () => void;
@@ -13,8 +17,37 @@ export function FullscreenControls({
   onBack,
   canGoBack,
 }: FullscreenControlsProps) {
+  const [visible, setVisible] = useState(true);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const reveal = useCallback(() => {
+    setVisible(true);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(() => setVisible(false), HIDE_DELAY_MS);
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("mousemove", reveal);
+    window.addEventListener("keydown", reveal);
+    reveal();
+    return () => {
+      window.removeEventListener("mousemove", reveal);
+      window.removeEventListener("keydown", reveal);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, [reveal]);
+
   return (
-    <div className="fullscreen-controls" role="toolbar" aria-label="fullscreen controls">
+    <div
+      className={`fullscreen-controls ${visible ? "" : "hidden"}`}
+      data-visible={visible}
+      role="toolbar"
+      aria-label="fullscreen controls"
+    >
       <button type="button" onClick={onBack} disabled={!canGoBack} title="Go back">
         ←
       </button>
