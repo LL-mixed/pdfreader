@@ -400,6 +400,7 @@ export function useTabs() {
             prev.activeId === payload.old_document_id
               ? payload.new_document_id
               : prev.activeId,
+          settingsWarning: prev.settingsWarning,
         };
       });
     })

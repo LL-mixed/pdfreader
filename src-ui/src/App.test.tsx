@@ -83,7 +83,7 @@ describe("App", () => {
     const pathInput = screen.getByLabelText("pdf path");
     fireEvent.change(pathInput, { target: { value: "/books/scaled.pdf" } });
     fireEvent.click(
-      screen.getByRole("button", { name: "Open", exact: true }),
+      screen.getByRole("button", { name: "Open" }),
     );
 
     await waitFor(() => {
@@ -133,7 +133,7 @@ describe("App", () => {
     render(<App />);
     const pathInput = screen.getByLabelText("pdf path");
     fireEvent.change(pathInput, { target: { value: "/books/paged.pdf" } });
-    fireEvent.click(screen.getByRole("button", { name: "Open", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("page-bitmap")).toBeInTheDocument();
