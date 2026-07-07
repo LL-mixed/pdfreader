@@ -29,6 +29,7 @@ const tab = (id: string, path: string): TabState => ({
   uiFontScale: 1,
   loading: false,
   error: null,
+  copyFeedback: null,
 });
 
 describe("TabBar", () => {

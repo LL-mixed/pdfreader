@@ -281,6 +281,11 @@ function App() {
               Copy
             </button>
           )}
+          {activeTab?.copyFeedback && (
+            <div className="copy-feedback" role="status" aria-live="polite">
+              {activeTab.copyFeedback}
+            </div>
+          )}
           {!activeTab && recent.length > 0 && (
             <div className="recent-docs" data-testid="recent-docs">
               <h2>Recent documents</h2>

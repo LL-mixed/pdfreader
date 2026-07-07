@@ -26,6 +26,7 @@ export interface TabState {
   loading: boolean;
   error: string | null;
   pending?: boolean;
+  copyFeedback: string | null;
 }
 
 export interface TabsState {
@@ -52,6 +53,7 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
     uiFontScale: snapshot.ui_font_scale,
     loading: false,
     error: null,
+    copyFeedback: null,
   };
 }
 
@@ -131,6 +133,7 @@ export function useTabs() {
         loading: true,
         error: null,
         pending: true,
+        copyFeedback: null,
       };
       setState((prev) => ({
         ...prev,
@@ -320,6 +323,10 @@ export function useTabs() {
       if (!tab || !tab.selection) return;
       try {
         await api.copyText(id, tab.selection.text);
+        updateTab(id, { copyFeedback: "Copied!" });
+        setTimeout(() => {
+          updateTab(id, { copyFeedback: null });
+        }, 2000);
       } catch (err) {
         updateTab(id, { error: String(err) });
       }
