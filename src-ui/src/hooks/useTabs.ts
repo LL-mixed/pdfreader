@@ -11,6 +11,10 @@ import type {
   ViewportPoint,
 } from "../lib/types";
 
+/** Maximum time after `open_document` returns before the first page must be
+ *  rendered or transition to an actionable error (design.md:236). */
+const FIRST_PAGE_RENDER_TIMEOUT_MS = 1500;
+
 export interface TabState {
   id: string;
   snapshot: DocumentSessionSnapshot;
@@ -160,11 +164,21 @@ export function useTabs() {
         }));
         zoomRefs.current[tab.id] = tab.zoom;
         try {
-          const outline = await api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
-          const render = await api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
-          const links = await api
+          const renderPromise = api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
+          const outlinePromise = api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
+          const linksPromise = api
             .getLinks(tab.id, tab.snapshot.current_page)
             .catch(() => [] as LinkAnnotation[]);
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            setTimeout(
+              () => reject(new Error("Timed out waiting for first page render")),
+              FIRST_PAGE_RENDER_TIMEOUT_MS,
+            );
+          });
+          const [outline, render, links] = await Promise.race([
+            Promise.all([outlinePromise, renderPromise, linksPromise]),
+            timeoutPromise,
+          ]);
           updateTab(tab.id, { outline, render, links, loading: false });
         } catch (err) {
           updateTab(tab.id, { loading: false, error: String(err) });
