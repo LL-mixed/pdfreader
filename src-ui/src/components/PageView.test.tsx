@@ -161,8 +161,23 @@ describe("PageView", () => {
     // No live rect before dragging.
     expect(container.querySelectorAll(".live-selection-rect").length).toBe(0);
 
-    fireEvent.pointerDown(view, { pointerId: 1, clientX: 20, clientY: 30 });
-    fireEvent.pointerMove(view, { pointerId: 1, clientX: 80, clientY: 70 });
+    const downEvent = new MouseEvent("pointerdown", {
+      clientX: 20,
+      clientY: 30,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(downEvent, "pointerId", { value: 1 });
+    fireEvent(view, downEvent);
+
+    const moveEvent = new MouseEvent("pointermove", {
+      clientX: 80,
+      clientY: 70,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(moveEvent, "pointerId", { value: 1 });
+    fireEvent(view, moveEvent);
 
     const live = container.querySelector(".live-selection-rect") as HTMLElement;
     expect(live).not.toBeNull();
@@ -172,7 +187,14 @@ describe("PageView", () => {
     expect(live.style.height).toBe("40px");
 
     // On pointerup the provisional rect clears and onSelect fires.
-    fireEvent.pointerUp(view, { pointerId: 1, clientX: 80, clientY: 70 });
+    const upEvent = new MouseEvent("pointerup", {
+      clientX: 80,
+      clientY: 70,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(upEvent, "pointerId", { value: 1 });
+    fireEvent(view, upEvent);
     expect(container.querySelectorAll(".live-selection-rect").length).toBe(0);
     expect(onSelect).toHaveBeenCalled();
   });
