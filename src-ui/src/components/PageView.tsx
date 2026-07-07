@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { LinkOverlay } from "./LinkOverlay";
 import type { LinkAnnotation, RenderResult, SelectionResult } from "../lib/types";
 
@@ -20,6 +20,16 @@ interface DragState {
   pointerId: number;
 }
 
+/** A provisional selection rectangle in viewport CSS px, shown while the user
+ *  is dragging (design.md:296-297 — the Extending state needs visible feedback
+ *  before the backend round-trip on pointerup). */
+interface LiveRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 /** Displays the rendered page bitmap returned by `render_page`. */
 export function PageView({
   render,
@@ -34,6 +44,7 @@ export function PageView({
   onOpenExternalLink,
 }: PageViewProps) {
   const dragRef = useRef<DragState | null>(null);
+  const [liveRect, setLiveRect] = useState<LiveRect | null>(null);
 
   const pointerOffset = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -55,15 +66,25 @@ export function PageView({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
-    // Live selection updates can be wired here once the backend supports
-    // streaming partial ranges; for now we only commit on pointerup.
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    // Draw a provisional rectangle from the anchor to the current pointer so
+    // the user sees the Extending state immediately, without IPC spam. The
+    // backend `hit_test_selection` is still only invoked on pointerup.
+    const focus = pointerOffset(e);
+    setLiveRect({
+      left: Math.min(drag.anchor.x, focus.x),
+      top: Math.min(drag.anchor.y, focus.y),
+      width: Math.abs(focus.x - drag.anchor.x),
+      height: Math.abs(focus.y - drag.anchor.y),
+    });
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     dragRef.current = null;
+    setLiveRect(null);
     if ("releasePointerCapture" in e.currentTarget) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -111,6 +132,18 @@ export function PageView({
           heightPx={render.height}
           onNavigate={onNavigateLink}
           onOpenExternal={onOpenExternalLink}
+        />
+      )}
+      {liveRect && (
+        <div
+          className="live-selection-rect"
+          data-testid="live-selection-rect"
+          style={{
+            left: `${liveRect.left}px`,
+            top: `${liveRect.top}px`,
+            width: `${liveRect.width}px`,
+            height: `${liveRect.height}px`,
+          }}
         />
       )}
       {selection && (

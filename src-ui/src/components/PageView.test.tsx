@@ -121,4 +121,59 @@ describe("PageView", () => {
     fireEvent.pointerUp(view, { pointerId: 1, clientX: 50, clientY: 60 });
     expect(onSelect).toHaveBeenCalled();
   });
+
+  it("shows a live selection rect during drag and removes it on pointerup", () => {
+    const render0: RenderResult = {
+      cache_url: "file:///cache/page.png",
+      page: 1,
+      scale: 1,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    };
+    const onSelect = vi.fn();
+    const { container } = render(
+      <PageView
+        render={render0}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error={null}
+        onSelect={onSelect}
+      />,
+    );
+
+    const view = container.querySelector(".page-view");
+    if (!view) throw new Error("page-view not found");
+    vi.spyOn(view, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 595,
+      height: 842,
+      right: 595,
+      bottom: 842,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+
+    // No live rect before dragging.
+    expect(container.querySelectorAll(".live-selection-rect").length).toBe(0);
+
+    fireEvent.pointerDown(view, { pointerId: 1, clientX: 20, clientY: 30 });
+    fireEvent.pointerMove(view, { pointerId: 1, clientX: 80, clientY: 70 });
+
+    const live = container.querySelector(".live-selection-rect") as HTMLElement;
+    expect(live).not.toBeNull();
+    expect(live.style.left).toBe("20px");
+    expect(live.style.top).toBe("30px");
+    expect(live.style.width).toBe("60px");
+    expect(live.style.height).toBe("40px");
+
+    // On pointerup the provisional rect clears and onSelect fires.
+    fireEvent.pointerUp(view, { pointerId: 1, clientX: 80, clientY: 70 });
+    expect(container.querySelectorAll(".live-selection-rect").length).toBe(0);
+    expect(onSelect).toHaveBeenCalled();
+  });
 });
