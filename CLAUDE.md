@@ -37,7 +37,7 @@
 | `outputs/` | macOS/Linux/Android 构建产物；默认不入库 |
 | `env.md` | 开发环境备忘（Java/JDK/Android SDK/NDK 状态；非约束文件） |
 
-禁止目录：任何未在此清单出现的顶层目录。新增前先修改本表。
+禁止目录：任何未在此清单出现的顶层目录；外部工具临时目录（如 `.adesigner/`、`aflow/`）不得作为项目目录登记，应通过 `.gitignore` 排除并及时清理。
 
 ## 开发命令
 
