@@ -20,6 +20,11 @@ interface DragState {
   pointerId: number;
 }
 
+/** Minimum distance a pointer must travel before pointerup commits a text
+ *  selection. Smaller movements are treated as clicks (e.g. for link activation)
+ *  rather than a drag-select (`design.md:296-297`). */
+const DRAG_THRESHOLD_PX = 4;
+
 /** A provisional selection rectangle in viewport CSS px, shown while the user
  *  is dragging (design.md:296-297 — the Extending state needs visible feedback
  *  before the backend round-trip on pointerup). */
@@ -88,7 +93,16 @@ export function PageView({
     if ("releasePointerCapture" in e.currentTarget) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
-    onSelect?.(drag.anchor, pointerOffset(e));
+    const focus = pointerOffset(e);
+    const dx = focus.x - drag.anchor.x;
+    const dy = focus.y - drag.anchor.y;
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) {
+      // Below the drag threshold: this is a click, not a selection. Link
+      // clicks are handled by the LinkOverlay; the page itself should not
+      // commit a text selection.
+      return;
+    }
+    onSelect?.(drag.anchor, focus);
   };
 
   if (loading) {

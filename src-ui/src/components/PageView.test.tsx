@@ -82,7 +82,7 @@ describe("PageView", () => {
     expect(screen.getAllByTestId("selection-rect").length).toBe(1);
   });
 
-  it("calls onSelect when the page is clicked", () => {
+  it("calls onSelect when the page is dragged beyond the threshold", () => {
     const render0: RenderResult = {
       cache_url: "file:///cache/page.png",
       page: 1,
@@ -117,9 +117,79 @@ describe("PageView", () => {
       y: 0,
       toJSON: () => "",
     });
-    fireEvent.pointerDown(view, { pointerId: 1, clientX: 20, clientY: 30 });
-    fireEvent.pointerUp(view, { pointerId: 1, clientX: 50, clientY: 60 });
+    const downEvent = new MouseEvent("pointerdown", {
+      clientX: 20,
+      clientY: 30,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(downEvent, "pointerId", { value: 1 });
+    fireEvent(view, downEvent);
+
+    const upEvent = new MouseEvent("pointerup", {
+      clientX: 50,
+      clientY: 60,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(upEvent, "pointerId", { value: 1 });
+    fireEvent(view, upEvent);
     expect(onSelect).toHaveBeenCalled();
+  });
+
+  it("does not call onSelect for a click below the drag threshold", () => {
+    const render0: RenderResult = {
+      cache_url: "file:///cache/page.png",
+      page: 1,
+      scale: 1,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    };
+    const onSelect = vi.fn();
+    const { container } = render(
+      <PageView
+        render={render0}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error={null}
+        onSelect={onSelect}
+      />,
+    );
+
+    const view = container.querySelector(".page-view");
+    if (!view) throw new Error("page-view not found");
+    vi.spyOn(view, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 595,
+      height: 842,
+      right: 595,
+      bottom: 842,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+    const downEvent = new MouseEvent("pointerdown", {
+      clientX: 20,
+      clientY: 30,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(downEvent, "pointerId", { value: 1 });
+    fireEvent(view, downEvent);
+
+    const upEvent = new MouseEvent("pointerup", {
+      clientX: 21,
+      clientY: 31,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(upEvent, "pointerId", { value: 1 });
+    fireEvent(view, upEvent);
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("shows a live selection rect during drag and removes it on pointerup", () => {
