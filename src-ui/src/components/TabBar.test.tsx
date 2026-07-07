@@ -21,6 +21,7 @@ const tab = (id: string, path: string): TabState => ({
   outline: [],
   render: null,
   selection: null,
+  links: [],
   zoom: 1,
   theme: "light",
   background: "#FFFFFF",

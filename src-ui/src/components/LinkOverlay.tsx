@@ -1,4 +1,4 @@
-import type { LinkAnnotation } from "../lib/types";
+import type { LinkAnnotation, LinkTarget } from "../lib/types";
 
 interface LinkOverlayProps {
   links: LinkAnnotation[];
@@ -12,6 +12,30 @@ interface LinkOverlayProps {
   heightPx: number;
   onNavigate: (page: number) => void;
   onOpenExternal: (url: string) => void;
+}
+
+interface LinkDisplayInfo {
+  isGoto: boolean;
+  label: string;
+  title: string;
+  page: number | null;
+  url: string | null;
+}
+
+function resolveLinkDisplayInfo(target: LinkTarget): LinkDisplayInfo {
+  if ("GoTo" in target) {
+    const page = target.GoTo.page;
+    const label = `Go to page ${page}`;
+    return { isGoto: true, label, title: label, page, url: null };
+  }
+  const url = target.Uri;
+  return {
+    isGoto: false,
+    label: "Open external link",
+    title: `Open ${url} in browser`,
+    page: null,
+    url,
+  };
 }
 
 /**
@@ -47,20 +71,15 @@ export function LinkOverlay({
         // PDF origin is bottom-left; CSS origin is top-left.
         const top = heightPx - link.top * sy;
         const height = (link.top - link.bottom) * sy;
-        const isGoto = "GoTo" in link.target;
-        const label = isGoto
-          ? `Go to page ${link.target.GoTo.page}`
-          : `Open external link`;
-        const title =
-          isGoto ? label : `Open ${link.target.Uri} in browser`;
+        const info = resolveLinkDisplayInfo(link.target);
         return (
           <button
             key={i}
             type="button"
             className="link-zone"
             data-testid="link-zone"
-            aria-label={label}
-            title={title}
+            aria-label={info.label}
+            title={info.title}
             style={{
               left: `${left}px`,
               top: `${top}px`,
@@ -74,10 +93,10 @@ export function LinkOverlay({
             onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              if (isGoto) {
-                onNavigate(link.target.GoTo.page);
-              } else {
-                onOpenExternal(link.target.Uri);
+              if (info.isGoto && info.page !== null) {
+                onNavigate(info.page);
+              } else if (info.url !== null) {
+                onOpenExternal(info.url);
               }
             }}
           />

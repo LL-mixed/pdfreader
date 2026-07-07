@@ -90,6 +90,5 @@ export const pickPdf = async (): Promise<string | null> => {
     filters: [{ name: "PDF", extensions: ["pdf"] }],
   });
   if (typeof selected === "string") return selected;
-  if (Array.isArray(selected) && selected.length > 0) return selected[0];
   return null;
 };
