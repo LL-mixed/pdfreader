@@ -296,6 +296,9 @@ fn settings_set(
         settings.reading.theme = parse_theme(&t)?;
     }
     if let Some(bg) = background {
+        if !Color::is_valid(&bg) {
+            bail!("invalid background color '{bg}' (expected #RRGGBB)");
+        }
         settings.reading.background = Color::new(bg);
     }
     if let Some(f) = font {

@@ -100,7 +100,7 @@ impl Color {
         &self.0
     }
 
-    fn is_valid(value: &str) -> bool {
+    pub fn is_valid(value: &str) -> bool {
         let bytes = value.as_bytes();
         bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
     }
