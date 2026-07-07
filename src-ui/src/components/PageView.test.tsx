@@ -90,7 +90,7 @@ describe("PageView", () => {
       y: 0,
       toJSON: () => "",
     });
-    fireEvent.pointerDown(view, { pointerId: 1 });
+    fireEvent.pointerDown(view, { pointerId: 1, clientX: 20, clientY: 30 });
     fireEvent.pointerUp(view, { pointerId: 1, clientX: 50, clientY: 60 });
     expect(onSelect).toHaveBeenCalled();
   });

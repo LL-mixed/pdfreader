@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { RenderResult, SelectionResult } from "../lib/types";
 
 interface PageViewProps {
@@ -9,6 +10,11 @@ interface PageViewProps {
   onSelect?: (anchor: { x: number; y: number }, focus: { x: number; y: number }) => void;
 }
 
+interface DragState {
+  anchor: { x: number; y: number };
+  pointerId: number;
+}
+
 /** Displays the rendered page bitmap returned by `render_page`. */
 export function PageView({
   render,
@@ -18,6 +24,43 @@ export function PageView({
   onSelectStart,
   onSelect,
 }: PageViewProps) {
+  const dragRef = useRef<DragState | null>(null);
+
+  const pointerOffset = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    onSelectStart?.();
+    dragRef.current = {
+      anchor: pointerOffset(e),
+      pointerId: e.pointerId,
+    };
+    if ("setPointerCapture" in e.currentTarget) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current || dragRef.current.pointerId !== e.pointerId) return;
+    // Live selection updates can be wired here once the backend supports
+    // streaming partial ranges; for now we only commit on pointerup.
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    if ("releasePointerCapture" in e.currentTarget) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    onSelect?.(drag.anchor, pointerOffset(e));
+  };
+
   if (loading) {
     return <div className="page-placeholder">Rendering…</div>;
   }
@@ -32,34 +75,11 @@ export function PageView({
     return <div className="page-placeholder">Open a PDF to begin reading.</div>;
   }
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    onSelectStart?.();
-    if ("setPointerCapture" in e.currentTarget) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    }
-  };
-
-  const pointerOffset = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    };
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!onSelect) return;
-    const point = pointerOffset(e);
-    onSelect(point, point);
-    if ("releasePointerCapture" in e.currentTarget) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  };
-
   return (
     <div
       className="page-view"
       onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       role="img"
       aria-label={`page ${render.page}`}
