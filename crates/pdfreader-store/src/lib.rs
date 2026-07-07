@@ -15,6 +15,6 @@ pub use identity::{
     normalize_path, stable_id_from_bytes, stable_id_from_file, transient_id, transient_id_for_path,
 };
 pub use logging::{Level, Logger};
-pub use migrate::{migrate, MigrationError};
+pub use migrate::{migrate, migrate_config, MigrationError};
 pub use paths::StorePaths;
 pub use settings::{load, migrate_document_id, save};

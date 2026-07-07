@@ -1,16 +1,16 @@
-//! Settings schema migrations.
+//! Settings and config schema migrations.
 //!
 //! Future schema changes must provide a migration step and test fixture
-//! (`design.md:488`). This module is the migration entry point: it detects the
-//! schema version in a raw JSON value and upgrades it to the current
-//! [`DocumentSettingsV1`] shape. Today only v1 and a legacy (pre-versioned)
-//! shape exist; the `UnknownSchemaVersion` arm reserves the path forward.
+//! (`design.md:488`). This module detects the schema version in a raw JSON
+//! value and upgrades it to the current shape for both document settings and
+//! global config.
 
 use serde_json::Value;
 
+use crate::config::GlobalConfig;
 use crate::schema::DocumentSettingsV1;
 
-/// Errors raised by [`migrate`].
+/// Errors raised by migration functions.
 #[derive(Debug, thiserror::Error)]
 pub enum MigrationError {
     /// The document carries a `schema_version` from the future.
@@ -22,7 +22,7 @@ pub enum MigrationError {
     InvalidShape(String),
 }
 
-/// Migrate raw settings JSON to the current [`DocumentSettingsV1`].
+/// Migrate raw document settings JSON to the current [`DocumentSettingsV1`].
 ///
 /// - No `schema_version` field: treated as legacy (pre-versioned) and upgraded
 ///   by injecting the current version constant.
@@ -55,6 +55,35 @@ fn upgrade_legacy(mut raw: Value) -> Result<DocumentSettingsV1, MigrationError> 
     }
     serde_json::from_value::<DocumentSettingsV1>(raw)
         .map_err(|err| MigrationError::InvalidShape(err.to_string()))
+}
+
+/// Migrate raw global config JSON to the current [`GlobalConfig`].
+///
+/// - No `schema_version` field: treated as legacy and upgraded by injecting
+///   the current version constant.
+/// - `schema_version == 1`: parsed and returned as-is.
+/// - `schema_version > 1`: returns [`MigrationError::UnknownSchemaVersion`].
+pub fn migrate_config(raw: Value) -> Result<GlobalConfig, MigrationError> {
+    let current_version = GlobalConfig::default().schema_version;
+
+    let version = raw
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .map(|v| v as u32);
+
+    match version {
+        None => {
+            let mut raw = raw;
+            if raw.get("schema_version").is_none() {
+                raw["schema_version"] = Value::from(current_version);
+            }
+            serde_json::from_value::<GlobalConfig>(raw)
+                .map_err(|err| MigrationError::InvalidShape(err.to_string()))
+        }
+        Some(v) if v == current_version => serde_json::from_value::<GlobalConfig>(raw)
+            .map_err(|err| MigrationError::InvalidShape(err.to_string())),
+        Some(other) => Err(MigrationError::UnknownSchemaVersion(other, current_version)),
+    }
 }
 
 #[cfg(test)]
@@ -119,5 +148,38 @@ mod tests {
             Err(MigrationError::InvalidShape(_)) => {}
             other => panic!("expected InvalidShape, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn config_current_schema_passes_through() {
+        let raw = json!({
+            "schema_version": 1,
+            "defaults": {
+                "zoom": 1.25,
+                "theme": "dark",
+                "background": "#000000",
+                "ui_font_scale": 1.1
+            },
+            "recent": []
+        });
+        let cfg = migrate_config(raw).unwrap();
+        assert_eq!(cfg.schema_version, 1);
+        assert_eq!(cfg.defaults.zoom, 1.25);
+    }
+
+    #[test]
+    fn config_legacy_without_version_is_upgraded() {
+        let raw = json!({
+            "defaults": {
+                "zoom": 1.5,
+                "theme": "light",
+                "background": "#FFFFFF",
+                "ui_font_scale": 1.0
+            },
+            "recent": []
+        });
+        let cfg = migrate_config(raw).unwrap();
+        assert_eq!(cfg.schema_version, 1);
+        assert_eq!(cfg.defaults.zoom, 1.5);
     }
 }

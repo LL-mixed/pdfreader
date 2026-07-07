@@ -10,7 +10,9 @@ use std::path::Path;
 
 use pdfreader_core::error::{Error, Result};
 use pdfreader_core::types::DocumentId;
+use serde_json::Value;
 
+use crate::migrate;
 use crate::paths::StorePaths;
 use crate::schema::DocumentSettingsV1;
 
@@ -18,10 +20,13 @@ use crate::schema::DocumentSettingsV1;
 /// the file is missing or cannot be parsed.
 pub fn load(paths: &StorePaths, id: &DocumentId) -> Result<DocumentSettingsV1> {
     let target = paths.document_path(id);
-    let file = File::open(&target).map_err(|err| Error::SettingsReadFailed {
+    let bytes = std::fs::read(&target).map_err(|err| Error::SettingsReadFailed {
         reason: format!("{}: {err}", target.display()),
     })?;
-    serde_json::from_reader(file).map_err(|err| Error::SettingsReadFailed {
+    let raw: Value = serde_json::from_slice(&bytes).map_err(|err| Error::SettingsReadFailed {
+        reason: format!("{}: {err}", target.display()),
+    })?;
+    migrate::migrate(raw).map_err(|err| Error::SettingsReadFailed {
         reason: format!("{}: {err}", target.display()),
     })
 }
@@ -247,5 +252,41 @@ mod tests {
             Err(Error::SettingsWriteFailed { .. }) => {}
             other => panic!("expected SettingsWriteFailed, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn load_migrates_legacy_settings_without_schema_version() {
+        let tmp = std::env::temp_dir().join(format!(
+            "pdfreader-settings-legacy-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let paths = StorePaths::new(tmp.clone());
+        paths.ensure_dirs().unwrap();
+
+        let id = DocumentId::new("legacy".to_string());
+        let legacy = serde_json::json!({
+            "document_id": "legacy",
+            "path_hint": null,
+            "reading": {
+                "page": 7,
+                "zoom": 1.25,
+                "theme": "dark",
+                "background": "#101010",
+                "font_family": "Inter",
+                "ui_font_scale": 1.1
+            },
+            "updated_at": "2026-07-06T00:00:00Z"
+        });
+        std::fs::write(paths.document_path(&id), legacy.to_string()).unwrap();
+
+        let loaded = load(&paths, &id).unwrap();
+        assert_eq!(loaded.schema_version, DocumentSettingsV1::SCHEMA_VERSION);
+        assert_eq!(loaded.reading.page, PageNumber::new(7));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

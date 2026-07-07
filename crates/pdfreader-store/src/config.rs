@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use pdfreader_core::types::{Color, Theme};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::paths::StorePaths;
 
@@ -84,7 +85,11 @@ impl GlobalConfig {
 /// Load `config.json`, or return a fresh default if it is missing.
 pub fn load(paths: &StorePaths) -> std::io::Result<GlobalConfig> {
     match fs::read(paths.config_path()) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io_err),
+        Ok(bytes) => {
+            let raw: Value = serde_json::from_slice(&bytes).map_err(io_err)?;
+            crate::migrate::migrate_config(raw)
+                .map_err(|err| std::io::Error::other(err.to_string()))
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(GlobalConfig::default()),
         Err(err) => Err(err),
     }
@@ -215,6 +220,37 @@ mod tests {
         let back = load(&p).unwrap();
         assert_eq!(back.recent.len(), 1);
         assert_eq!(back.recent[0].path, PathBuf::from("/tmp/x.pdf"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn load_migrates_legacy_config_without_schema_version() {
+        let tmp = std::env::temp_dir().join(format!(
+            "pdfreader-cfg-legacy-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let p = paths(&tmp);
+        p.ensure_dirs().unwrap();
+
+        let legacy = serde_json::json!({
+            "defaults": {
+                "zoom": 1.5,
+                "theme": "light",
+                "background": "#FFFFFF",
+                "ui_font_scale": 1.0
+            },
+            "recent": []
+        });
+        fs::write(p.config_path(), legacy.to_string()).unwrap();
+
+        let cfg = load(&p).unwrap();
+        assert_eq!(cfg.schema_version, 1);
+        assert_eq!(cfg.defaults.zoom, 1.5);
 
         let _ = fs::remove_dir_all(&tmp);
     }
