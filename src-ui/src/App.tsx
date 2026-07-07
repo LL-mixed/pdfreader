@@ -119,7 +119,12 @@ function App() {
   return (
     <div
       className={`app ${fullscreen ? "fullscreen" : ""}`}
-      style={{ fontFamily: activeTab?.fontFamily ?? undefined }}
+      style={{
+        fontFamily: activeTab?.fontFamily ?? undefined,
+        fontSize: activeTab?.uiFontScale
+          ? `${activeTab.uiFontScale * 100}%`
+          : undefined,
+      }}
     >
       {!fullscreen && (
         <header className="top-bar">
