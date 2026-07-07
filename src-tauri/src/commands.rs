@@ -39,6 +39,31 @@ fn poll_and_emit(app: &AppHandle, reg: &mut SessionRegistry) {
             );
         }
     }
+    for outcome in reg.poll_flush_outcomes() {
+        match outcome {
+            crate::session::FlushOutcome::Saved(id) => {
+                let _ = app.emit(
+                    "settings:saved",
+                    serde_json::json!({ "document_id": id.to_string(), "background": true }),
+                );
+            }
+            crate::session::FlushOutcome::Failed {
+                id,
+                reason,
+                retries_exhausted,
+            } => {
+                let _ = app.emit(
+                    "settings:save_failed",
+                    serde_json::json!({
+                        "document_id": id.to_string(),
+                        "message": reason,
+                        "retries_exhausted": retries_exhausted,
+                        "background": true,
+                    }),
+                );
+            }
+        }
+    }
 }
 
 #[tauri::command]
@@ -66,10 +91,13 @@ pub fn close_document(
     poll_and_emit(&app, &mut reg);
     if result.settings_flushed {
         let _ = app.emit("settings:saved", &result);
-    } else if let Some(reason) = &result.warning {
+    } else if let Some(warning) = &result.warning {
         let _ = app.emit(
             "settings:save_failed",
-            serde_json::json!({ "reason": reason }),
+            serde_json::json!({
+                "kind": serde_json::to_value(warning).ok(),
+                "message": warning.reason(),
+            }),
         );
     }
     Ok(result)

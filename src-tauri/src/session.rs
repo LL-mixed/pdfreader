@@ -68,11 +68,50 @@ pub struct DocumentSessionSnapshot {
     pub ui_font_scale: f64,
 }
 
+/// Recoverable close-time warning (`design.md:198-202,521-530`). The close
+/// succeeded from the user's perspective (the tab goes away) but the backend
+/// kept a snapshot and is retrying the settings flush in the background.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "kind", content = "data")]
+pub enum CloseWarning {
+    /// Settings flush failed on close; retry is running in the background.
+    #[serde(rename = "settings_not_flushed")]
+    SettingsNotFlushed { reason: String },
+    /// Cache cleanup failed; cosmetic, no user action needed.
+    #[serde(rename = "cache_cleanup_failed")]
+    CacheCleanupFailed { reason: String },
+}
+
+impl CloseWarning {
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::SettingsNotFlushed { reason } => reason,
+            Self::CacheCleanupFailed { reason } => reason,
+        }
+    }
+}
+
 /// Result of [`SessionRegistry::close_document`] (`design.md:490-499`).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct CloseDocumentResult {
     pub settings_flushed: bool,
-    pub warning: Option<String>,
+    pub warning: Option<CloseWarning>,
+}
+
+/// Outcome of a background settings-flush retry, drained via
+/// [`SessionRegistry::poll_flush_outcomes`] so the command layer can emit
+/// `settings:saved` / `settings:save_failed` (`design.md:194-196`).
+#[derive(Debug, Clone)]
+pub enum FlushOutcome {
+    /// The background retry eventually landed the settings to disk.
+    Saved(DocumentId),
+    /// All retries failed; the snapshot is dropped and the user must be told
+    /// the settings were not persisted.
+    Failed {
+        id: DocumentId,
+        reason: String,
+        retries_exhausted: bool,
+    },
 }
 
 /// A partial update to reading settings sent from the UI.
@@ -116,6 +155,12 @@ pub struct SessionRegistry {
     sessions: HashMap<DocumentId, OpenSession>,
     paths: StorePaths,
     identity_threads: HashMap<DocumentId, JoinHandle<DocumentId>>,
+    /// Background settings-flush retry threads spawned on close when the
+    /// initial save failed (`design.md:198-202`). Each handle writes its
+    /// outcome into `flush_outcomes`.
+    pending_flush_threads: HashMap<DocumentId, JoinHandle<()>>,
+    /// Shared with retry threads; drained by `poll_flush_outcomes`.
+    flush_outcomes: std::sync::Arc<std::sync::Mutex<Vec<FlushOutcome>>>,
 }
 
 /// Typed IPC error (`design.md:249-254`). Replaces the previous lossy
@@ -130,6 +175,8 @@ impl SessionRegistry {
             sessions: HashMap::new(),
             paths,
             identity_threads: HashMap::new(),
+            pending_flush_threads: HashMap::new(),
+            flush_outcomes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
 
@@ -340,7 +387,12 @@ impl SessionRegistry {
         })
     }
 
-    /// `close_document` (`design.md:167-171`): flush settings then drop.
+    /// `close_document` (`design.md:167-171,198-202,521-530`): flush settings
+    /// then drop. On flush failure the session is still dropped from the
+    /// user's perspective (the tab closes) but a background thread retains
+    /// the snapshot and retries; the eventual outcome is reported via
+    /// [`poll_flush_outcomes`] so the command layer can emit
+    /// `settings:saved` / `settings:save_failed`.
     pub fn close_document(&mut self, id: &DocumentId) -> CommandResult<CloseDocumentResult> {
         let Some(open) = self.sessions.get(id) else {
             return Ok(CloseDocumentResult {
@@ -362,18 +414,6 @@ impl SessionRegistry {
             },
             updated_at: Utc::now(),
         };
-        let warning = match pdfreader_store::save(&self.paths, &settings) {
-            Ok(()) => None,
-            Err(err) => {
-                let logger = store::Logger::new(&self.paths);
-                let _ = logger.log(
-                    store::Level::Error,
-                    &format!("settings save failed for {id}: {err}"),
-                );
-                Some(err.to_string())
-            }
-        };
-        let flushed = warning.is_none();
         let cache_dir = self.paths.cache_dir().join(id.to_string());
         self.sessions.remove(id);
         std::thread::spawn(move || {
@@ -381,10 +421,85 @@ impl SessionRegistry {
                 let _ = std::fs::remove_dir_all(&cache_dir);
             }
         });
-        Ok(CloseDocumentResult {
-            settings_flushed: flushed,
-            warning,
-        })
+
+        match pdfreader_store::save(&self.paths, &settings) {
+            Ok(()) => Ok(CloseDocumentResult {
+                settings_flushed: true,
+                warning: None,
+            }),
+            Err(err) => {
+                let reason = err.to_string();
+                let logger = store::Logger::new(&self.paths);
+                let _ = logger.log(
+                    store::Level::Error,
+                    &format!("settings save failed for {id}: {reason}; background retry started"),
+                );
+                self.spawn_flush_retry(id.clone(), settings);
+                Ok(CloseDocumentResult {
+                    settings_flushed: false,
+                    warning: Some(CloseWarning::SettingsNotFlushed { reason }),
+                })
+            }
+        }
+    }
+
+    /// Spawn a background thread that re-attempts the settings save with a
+    /// short backoff. Each retry either succeeds (pushing `FlushOutcome::Saved`)
+    /// or, after the attempts are exhausted, pushes
+    /// `FlushOutcome::Failed { retries_exhausted: true }`.
+    fn spawn_flush_retry(&mut self, id: DocumentId, settings: DocumentSettingsV1) {
+        // Move-only clone for the thread; the registry keeps the handle so a
+        // future `Drop` could join if needed.
+        let paths = self.paths.clone();
+        let outcomes = self.flush_outcomes.clone();
+        let retry_id = id.clone();
+        let handle = std::thread::spawn(move || {
+            const ATTEMPTS: u32 = 6;
+            const STEP_MS: u64 = 150;
+            let mut last_err = String::from("no attempts made");
+            for attempt in 1..=ATTEMPTS {
+                std::thread::sleep(std::time::Duration::from_millis(
+                    STEP_MS.saturating_mul(attempt as u64),
+                ));
+                match pdfreader_store::save(&paths, &settings) {
+                    Ok(()) => {
+                        push_outcome(&outcomes, FlushOutcome::Saved(retry_id.clone()));
+                        return;
+                    }
+                    Err(err) => {
+                        last_err = err.to_string();
+                    }
+                }
+            }
+            push_outcome(
+                &outcomes,
+                FlushOutcome::Failed {
+                    id: retry_id,
+                    reason: last_err,
+                    retries_exhausted: true,
+                },
+            );
+        });
+        self.pending_flush_threads.insert(id, handle);
+    }
+
+    /// Drain completed background flush outcomes so the command layer can emit
+    /// `settings:saved` / `settings:save_failed` (`design.md:194-196`). Also
+    /// joins finished handles so the registry does not accumulate them.
+    pub fn poll_flush_outcomes(&mut self) -> Vec<FlushOutcome> {
+        let finished: Vec<DocumentId> = self
+            .pending_flush_threads
+            .iter()
+            .filter(|(_, h)| h.is_finished())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in finished {
+            if let Some(handle) = self.pending_flush_threads.remove(&id) {
+                let _ = handle.join();
+            }
+        }
+        let mut guard = self.flush_outcomes.lock().expect("flush_outcomes poisoned");
+        std::mem::take(&mut *guard)
     }
 
     pub fn outline(&self, id: &DocumentId) -> CommandResult<Vec<OutlineNode>> {
@@ -656,6 +771,14 @@ impl SessionRegistry {
     pub fn recent(&self) -> Vec<pdfreader_store::RecentDocument> {
         store::load_config(&self.paths).unwrap_or_default().recent
     }
+}
+
+fn push_outcome(
+    outcomes: &std::sync::Arc<std::sync::Mutex<Vec<FlushOutcome>>>,
+    outcome: FlushOutcome,
+) {
+    let mut guard = outcomes.lock().expect("flush_outcomes poisoned");
+    guard.push(outcome);
 }
 
 /// Collect the runs on a single page that intersect the PDF-space band
@@ -1333,7 +1456,6 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&home);
     }
-
     /// `design.md:249-254` — a missing file must surface as
     /// `CommandError::FileOpen` carrying a suggested next action.
     #[test]
@@ -1351,6 +1473,69 @@ mod tests {
             Err(other) => panic!("expected FileOpen, got {other:?}"),
             Ok(_) => panic!("expected FileOpen, but open succeeded"),
         }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// `design.md:198-202,521-530` — close_document must return a typed
+    /// `CloseWarning::SettingsNotFlushed` and spawn a background retry that
+    /// eventually reports `FlushOutcome::Saved` after the store recovers.
+    #[test]
+    fn close_keeps_snapshot_and_background_retry_lands_after_store_recovers() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("flush-retry.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "flush retry").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+
+        // Break the store: rename the documents dir so the atomic write fails
+        // (its parent no longer contains the target dir).
+        let docs_dir = reg.paths.documents_dir();
+        let parked = docs_dir.with_extension("parked");
+        std::fs::rename(&docs_dir, &parked).unwrap();
+
+        let result = reg.close_document(&id).unwrap();
+        assert!(
+            !result.settings_flushed,
+            "close must report flush failure when the store is unwritable"
+        );
+        let warning = result
+            .warning
+            .expect("warning must be present on flush failure");
+        assert!(
+            matches!(warning, CloseWarning::SettingsNotFlushed { .. }),
+            "expected SettingsNotFlushed, got {warning:?}"
+        );
+        // The session is gone from the user's perspective even on failure.
+        assert!(!reg.contains(&id));
+
+        // Restore the store and let the retry thread land the save.
+        std::fs::rename(&parked, &docs_dir).unwrap();
+        let mut attempts = 0;
+        let outcome = loop {
+            attempts += 1;
+            let drained = reg.poll_flush_outcomes();
+            if !drained.is_empty() {
+                break drained.into_iter().next().unwrap();
+            }
+            if attempts > 80 {
+                panic!("retry thread did not produce an outcome in time");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        match outcome {
+            FlushOutcome::Saved(saved_id) => assert_eq!(saved_id, id),
+            other => panic!("expected Saved after store recovery, got {other:?}"),
+        }
+        // The settings file actually exists on disk now.
+        assert!(reg.paths.document_path(&id).exists());
+
         let _ = std::fs::remove_dir_all(&home);
     }
 }
