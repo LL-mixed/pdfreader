@@ -6,7 +6,7 @@
   "platforms": {
     "linux-x64": {
       "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-linux-x64.tgz",
-      "sha256": "TBD"
+      "sha256": "e3f0c66b2daad710cb6c8edd4a8c45c8902995e359dc0775917fc16e2e56349d"
     },
     "macos-arm64": {
       "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-mac-arm64.tgz",
@@ -14,11 +14,11 @@
     },
     "android-arm64": {
       "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-android-arm64.tgz",
-      "sha256": "TBD"
+      "sha256": "7e6a25f1a64171c174e748065a10f95edc844ee85f09fe566d5e1c50cfae14a9"
     },
     "macos-x64": {
       "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-mac-x64.tgz",
-      "sha256": "TBD"
+      "sha256": "f455e0868ef7e5174a315de8789ee2b7a5544638d0ac7a3312ea7b68ebbc99cb"
     }
   }
 }
