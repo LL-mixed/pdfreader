@@ -347,7 +347,14 @@ impl SessionRegistry {
         };
         let warning = match pdfreader_store::save(&self.paths, &settings) {
             Ok(()) => None,
-            Err(err) => Some(err.to_string()),
+            Err(err) => {
+                let logger = store::Logger::new(&self.paths);
+                let _ = logger.log(
+                    store::Level::Error,
+                    &format!("settings save failed for {id}: {err}"),
+                );
+                Some(err.to_string())
+            }
         };
         let flushed = warning.is_none();
         self.sessions.remove(id);
