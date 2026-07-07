@@ -8,7 +8,10 @@ pub mod session;
 pub mod types;
 
 pub use error::{CloseWarning, Error, Result};
-pub use geometry::{viewport_to_pdf, Affine, PdfPoint, ViewportPoint};
+pub use geometry::{
+    page_offset, page_transform, page_viewport_size, viewport_to_pdf, Affine, PdfPoint,
+    ViewportPoint,
+};
 pub use navigation::NavigationStack;
 pub use selection::{
     normalized_range, SelectionMachine, SelectionRange, SelectionState, TextPosition,

@@ -159,6 +159,10 @@ impl Affine {
 /// `page_left`/`page_top` position the page inside the scroll container;
 /// `page_height` drives the y-flip; `rotation_deg` is the page's `/Rotate`;
 /// `zoom` is the current zoom factor.
+///
+/// For rotated pages callers should pass the rotation-dependent offset from
+/// [`page_offset`] so the rotated page lands in the positive viewport
+/// quadrant; see [`viewport_to_pdf`] for the rotation-aware convenience.
 pub fn page_transform(
     page_left: f64,
     page_top: f64,
@@ -172,18 +176,66 @@ pub fn page_transform(
         .compose(Affine::flip_y(page_height))
 }
 
+/// Translation that positions a rotated, zoomed page into the positive
+/// viewport quadrant (`design.md:267-280`).
+///
+/// The pipeline `scale(zoom) ∘ rotate(R) ∘ flip_y(H)` maps the PDF page box
+/// `[0,W]×[0,H]` onto a rectangle that, for 90/270 rotations, extends into
+/// negative coordinates. This helper returns the `(page_left, page_top)` that
+/// shifts the min corner back to the origin so the displayed page exactly
+/// fills `[0,vw]×[0,vh]` (see [`page_viewport_size`]).
+pub fn page_offset(rotation_deg: f64, width_pt: f64, height_pt: f64, zoom: f64) -> (f64, f64) {
+    let wz = width_pt * zoom;
+    let hz = height_pt * zoom;
+    match normalize_deg(rotation_deg) {
+        90 => (hz, 0.0),
+        180 => (wz, hz),
+        270 => (0.0, wz),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// The CSS-pixel size of the displayed (rotated, zoomed) page rectangle.
+///
+/// 0/180 degree pages keep the natural aspect; 90/270 degree pages swap width
+/// and height because the page is rendered sideways.
+pub fn page_viewport_size(
+    rotation_deg: f64,
+    width_pt: f64,
+    height_pt: f64,
+    zoom: f64,
+) -> (f64, f64) {
+    let wz = width_pt * zoom;
+    let hz = height_pt * zoom;
+    match normalize_deg(rotation_deg) {
+        90 | 270 => (hz, wz),
+        _ => (wz, hz),
+    }
+}
+
+/// Normalize an arbitrary rotation to `[0, 360)`.
+fn normalize_deg(deg: f64) -> i32 {
+    let mut d = deg.rem_euclid(360.0).round() as i32;
+    if d == 360 {
+        d = 0;
+    }
+    d
+}
+
 /// Map a [`ViewportPoint`] to PDF user-space coordinates (`design.md:280`).
 ///
 /// `page_width_pt`/`page_height_pt` are the page's unrotated size in points;
-/// `rotation_deg` is the page's `/Rotate`. The same matrix pipeline handles
-/// every rotation, so no per-degree branching leaks into callers.
+/// `rotation_deg` is the page's `/Rotate`. The rotation-dependent offset is
+/// applied automatically so the inverse is meaningful for 90/180/270 degree
+/// pages; no per-degree branching leaks into callers.
 pub fn viewport_to_pdf(
     vp: ViewportPoint,
-    _page_width_pt: f64,
+    page_width_pt: f64,
     page_height_pt: f64,
     rotation_deg: f64,
 ) -> PdfPoint {
-    let fwd = page_transform(0.0, 0.0, page_height_pt, rotation_deg, vp.zoom);
+    let (left, top) = page_offset(rotation_deg, page_width_pt, page_height_pt, vp.zoom);
+    let fwd = page_transform(left, top, page_height_pt, rotation_deg, vp.zoom);
     let inv = fwd.invert().expect("page_transform must be invertible");
     let (x, y) = inv.apply(vp.x, vp.y);
     PdfPoint { x, y }
@@ -261,5 +313,81 @@ mod tests {
     fn degenerate_transform_has_no_inverse() {
         let s = Affine::scale(0.0, 1.0);
         assert!(s.invert().is_none());
+    }
+
+    // --- Rotation-aware positioning (design.md:267-280, 767) ---------------
+
+    #[test]
+    fn page_viewport_size_swaps_dimensions_for_90_and_270() {
+        let (w, h, z) = (595.0, 842.0, 1.5);
+        // 0/180: viewport is W*z x H*z
+        assert_eq!(page_viewport_size(0.0, w, h, z), (w * z, h * z));
+        assert_eq!(page_viewport_size(180.0, w, h, z), (w * z, h * z));
+        // 90/270: viewport is H*z x W*z (rotated pages swap apparent extents)
+        assert_eq!(page_viewport_size(90.0, w, h, z), (h * z, w * z));
+        assert_eq!(page_viewport_size(270.0, w, h, z), (h * z, w * z));
+    }
+
+    #[test]
+    fn forward_maps_pdf_page_box_onto_positive_viewport_rectangle() {
+        // For every rotation, applying the positioned forward transform to the
+        // PDF page box [0,W]x[0,H] must land inside [0,vw]x[0,vh] with no
+        // negative coordinates, and must touch all four sides. The pre-fix
+        // code (page_left=page_top=0) leaves 90/270 pages in negative space.
+        let (w, h, z) = (595.0, 842.0, 1.25);
+        for degrees in [0.0_f64, 90.0, 180.0, 270.0] {
+            let (left, top) = page_offset(degrees, w, h, z);
+            let fwd = page_transform(left, top, h, degrees, z);
+            let (vw, vh) = page_viewport_size(degrees, w, h, z);
+
+            // Sample the four PDF corners.
+            let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+            let mut xs: Vec<f64> = Vec::new();
+            let mut ys: Vec<f64> = Vec::new();
+            for (px, py) in corners {
+                let (vx, vy) = fwd.apply(px, py);
+                xs.push(vx);
+                ys.push(vy);
+            }
+            let xmin = xs.iter().cloned().fold(f64::INFINITY, f64::min);
+            let xmax = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            let ymin = ys.iter().cloned().fold(f64::INFINITY, f64::min);
+            let ymax = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            assert!(approx(xmin, 0.0), "rot {degrees}: xmin={xmin} != 0");
+            assert!(approx(ymin, 0.0), "rot {degrees}: ymin={ymin} != 0");
+            assert!(approx(xmax, vw), "rot {degrees}: xmax={xmax} != vw={vw}");
+            assert!(approx(ymax, vh), "rot {degrees}: ymax={ymax} != vh={vh}");
+        }
+    }
+
+    #[test]
+    fn viewport_to_pdf_round_trips_viewport_corners_for_all_rotations() {
+        // The four viewport corners must map back to the four PDF page corners
+        // (in rotated order). This pins the rotation-aware inverse.
+        let (w, h, z) = (595.0, 842.0, 1.25);
+        for degrees in [0.0_f64, 90.0, 180.0, 270.0] {
+            let (vw, vh) = page_viewport_size(degrees, w, h, z);
+            for (vx, vy) in [(0.0, 0.0), (vw, 0.0), (vw, vh), (0.0, vh)] {
+                let vp = ViewportPoint {
+                    page: PageNumber::new(1),
+                    x: vx,
+                    y: vy,
+                    zoom: z,
+                };
+                let p = viewport_to_pdf(vp, w, h, degrees);
+                // The inverse image of a viewport corner must lie ON the PDF
+                // page boundary (one coordinate 0/W or 0/H).
+                let on_boundary =
+                    approx(p.x, 0.0) || approx(p.x, w) || approx(p.y, 0.0) || approx(p.y, h);
+                assert!(
+                    on_boundary,
+                    "rot {degrees}: viewport ({vx},{vy}) -> pdf ({},{}) not on boundary",
+                    p.x, p.y
+                );
+                // And inside the page box.
+                assert!(p.x >= -1e-6 && p.x <= w + 1e-6, "x out of range: {}", p.x);
+                assert!(p.y >= -1e-6 && p.y <= h + 1e-6, "y out of range: {}", p.y);
+            }
+        }
     }
 }

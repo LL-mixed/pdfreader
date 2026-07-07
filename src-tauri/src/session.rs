@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::thread::JoinHandle;
 
 use chrono::Utc;
+use pdfreader_core::geometry::PdfPoint;
 use pdfreader_core::session::DocumentSession;
 use pdfreader_core::types::{Color, DocumentId, FontScale, Location, PageNumber, Theme, ZoomLevel};
 use pdfreader_pdf::document::RenderedPage;
@@ -474,11 +475,14 @@ impl SessionRegistry {
         self.settings_get(id)
     }
 
-    /// `hit_test_selection` (`design.md:150`): map two viewport points to a
+    /// `hit_test_selection` (`design.md:150,280`): map two viewport points to a
     /// character range and return highlight rectangles + normalized text.
     ///
-    /// First pass assumes the page is rendered without rotation; rotated pages
-    /// fall back to the axis-aligned bounding-box of the viewport rectangle.
+    /// Uses the rotation-aware `viewport_to_pdf` matrix from `pdfreader-core`
+    /// (`design.md:267-280,767`) so 90/180/270 degree pages select correctly.
+    /// The UI submits pointer positions in CSS pixels plus the displayed page
+    /// size; we normalize to matrix-viewport space before inverting the
+    /// page transform.
     pub fn hit_test_selection(
         &self,
         id: &DocumentId,
@@ -497,17 +501,17 @@ impl SessionRegistry {
             .map_err(|e| e.to_string())?;
         let runs = open.document.text_runs(page).map_err(|e| e.to_string())?;
 
-        let (anchor_pdf, focus_pdf) =
-            viewport_rect_to_pdf(&anchor, &focus, geometry.width_pt, geometry.height_pt);
-        let (left, right) = if anchor_pdf.0 <= focus_pdf.0 {
-            (anchor_pdf.0, focus_pdf.0)
+        let anchor_pdf = viewport_point_to_pdf(&anchor, &geometry);
+        let focus_pdf = viewport_point_to_pdf(&focus, &geometry);
+        let (left, right) = if anchor_pdf.x <= focus_pdf.x {
+            (anchor_pdf.x, focus_pdf.x)
         } else {
-            (focus_pdf.0, anchor_pdf.0)
+            (focus_pdf.x, anchor_pdf.x)
         };
-        let (bottom, top) = if anchor_pdf.1 <= focus_pdf.1 {
-            (anchor_pdf.1, focus_pdf.1)
+        let (bottom, top) = if anchor_pdf.y <= focus_pdf.y {
+            (anchor_pdf.y, focus_pdf.y)
         } else {
-            (focus_pdf.1, anchor_pdf.1)
+            (focus_pdf.y, anchor_pdf.y)
         };
 
         let mut selected_runs: Vec<&TextRun> = Vec::new();
@@ -539,24 +543,43 @@ impl SessionRegistry {
     }
 }
 
-/// Map two viewport points to a PDF-space rectangle.
+/// Map a UI viewport point to PDF user-space coordinates.
 ///
-/// Viewport coordinates have their origin at the top-left of the displayed
-/// page image; PDF coordinates have their origin at the bottom-left of the
-/// page. The viewport dimensions let us handle arbitrary CSS display sizes.
-fn viewport_rect_to_pdf(
-    anchor: &ViewportPoint,
-    focus: &ViewportPoint,
-    width_pt: f64,
-    height_pt: f64,
-) -> ((f64, f64), (f64, f64)) {
-    let to_pdf = |p: &ViewportPoint| {
-        let _ = (p.page, p.zoom); // reserved for cross-page / rotated selection
-        let x = (p.x / p.viewport_width) * width_pt;
-        let y = height_pt - (p.y / p.viewport_height) * height_pt;
-        (x, y)
+/// The UI sends CSS-pixel pointer positions together with the displayed page
+/// size (`viewport_width`/`viewport_height`). PDFium's `PageGeometry` reports
+/// the **displayed** (post-rotation) dimensions and the `/Rotate` value, while
+/// text runs live in the **native** (unrotated) PDF user space. We therefore
+/// reconstruct the native page size (swapping extents for 90/270 degree pages)
+/// and feed it to the rotation-aware matrix from `pdfreader-core`
+/// (`design.md:267-280,767`), which handles 0/90/180/270 in one code path.
+fn viewport_point_to_pdf(p: &ViewportPoint, geometry: &PageGeometry) -> PdfPoint {
+    let rotation = geometry.rotation as f64;
+    // Recover native (unrotated) page extents from the displayed geometry.
+    let (native_w, native_h) = if matches!(geometry.rotation, 90 | 270) {
+        (geometry.height_pt, geometry.width_pt)
+    } else {
+        (geometry.width_pt, geometry.height_pt)
     };
-    (to_pdf(anchor), to_pdf(focus))
+    // Matrix viewport space is the zoomed display rectangle.
+    let (vw, vh) = pdfreader_core::page_viewport_size(rotation, native_w, native_h, p.zoom);
+    // Normalize from the UI's CSS rectangle to the matrix viewport rectangle.
+    let matrix_x = if p.viewport_width > 0.0 {
+        p.x * vw / p.viewport_width
+    } else {
+        p.x
+    };
+    let matrix_y = if p.viewport_height > 0.0 {
+        p.y * vh / p.viewport_height
+    } else {
+        p.y
+    };
+    let core_vp = pdfreader_core::geometry::ViewportPoint {
+        page: PageNumber::new(p.page),
+        x: matrix_x,
+        y: matrix_y,
+        zoom: p.zoom,
+    };
+    pdfreader_core::viewport_to_pdf(core_vp, native_w, native_h, rotation)
 }
 
 #[cfg(test)]
@@ -776,6 +799,63 @@ mod tests {
         );
         assert!(!result.rects.is_empty());
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn hit_test_selection_on_rotated_page_returns_text() {
+        // design.md:767 — hit_test_selection must use the rotation-aware
+        // viewport_to_pdf matrix so 90/180/270 degree pages select correctly.
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        for degrees in [90_i32, 180, 270] {
+            let dir = tempfile::tempdir().unwrap();
+            let pdf = dir.path().join(format!("rot{degrees}.pdf"));
+            pdfreader_testkit::rotated_page_pdf(&pdf, degrees).unwrap();
+
+            let home = temp_home();
+            let mut reg = SessionRegistry::with_home(home.clone());
+            let snap = reg.open(&pdf, None).unwrap();
+            let id = DocumentId::new(snap.document_id.clone());
+            assert_eq!(
+                snap.geometry.rotation, degrees as u16,
+                "fixture must report the requested rotation"
+            );
+
+            // Select the entire displayed page by covering the full viewport
+            // rectangle. The whole-page selection must recover the page's text
+            // regardless of rotation; a broken matrix misses every run.
+            let (vw, vh) = pdfreader_core::page_viewport_size(
+                degrees as f64,
+                snap.geometry.width_pt,
+                snap.geometry.height_pt,
+                1.0,
+            );
+            let full = |x: f64, y: f64| -> ViewportPoint {
+                ViewportPoint {
+                    page: 1,
+                    x,
+                    y,
+                    zoom: 1.0,
+                    viewport_width: vw,
+                    viewport_height: vh,
+                }
+            };
+            let result = reg
+                .hit_test_selection(&id, full(0.0, 0.0), full(vw, vh))
+                .unwrap_or_else(|e| panic!("hit_test failed for rot {degrees}: {e}"));
+            assert!(
+                !result.text.is_empty(),
+                "rot {degrees}: expected selected text, got empty; rects={:?}",
+                result.rects
+            );
+            assert!(
+                !result.rects.is_empty(),
+                "rot {degrees}: expected highlight rects"
+            );
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 
     #[test]
