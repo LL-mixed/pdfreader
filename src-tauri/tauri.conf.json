@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.pdfreader.app",
   "build": {
-    "beforeDevCommand": "cd ../src-ui \u0026\u0026 COREPACK_INTEGRITY_KEYS=0 pnpm run dev",
-    "beforeBuildCommand": "cd ../src-ui \u0026\u0026 COREPACK_INTEGRITY_KEYS=0 pnpm run build",
+    "beforeDevCommand": "([ -d src-ui ] \u0026\u0026 cd src-ui || cd ../src-ui) \u0026\u0026 COREPACK_INTEGRITY_KEYS=0 pnpm run dev",
+    "beforeBuildCommand": "([ -d src-ui ] \u0026\u0026 cd src-ui || cd ../src-ui) \u0026\u0026 COREPACK_INTEGRITY_KEYS=0 pnpm run build",
     "frontendDist": "../src-ui/dist",
     "devUrl": "http://localhost:5173"
   },

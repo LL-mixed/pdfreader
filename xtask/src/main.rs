@@ -323,9 +323,11 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
     }
 
     // 3. Build the Tauri app. Invoke from `src-tauri/` so the bundle's
-    //    `beforeBuildCommand` (e.g. `cd ../src-ui && ...`) resolves correctly.
+    //    `beforeBuildCommand` adapts to the current working directory. Only
+    //    bundle the `.app`; DMG/others are not required for the artifact defined
+    //    in `design.md:503-507` and may fail on hosts without tooling.
     let tauri_status = std::process::Command::new("cargo")
-        .args(["tauri", "build"])
+        .args(["tauri", "build", "-b", "app"])
         .env(
             "PDFIUM_DYNAMIC_LIB_PATH",
             pdfium_install.display().to_string(),
@@ -352,7 +354,9 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
 
 /// Find the `.app` bundle produced by `cargo tauri build`.
 fn locate_macos_app(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let search = root.join("src-tauri/target/release/bundle/macos");
+    // Cargo always emits build artifacts under the workspace `target/`, even
+    // when invoked from `src-tauri/`.
+    let search = root.join("target/release/bundle/macos");
     let app = std::fs::read_dir(&search)?
         .filter_map(Result::ok)
         .map(|e| e.path())
