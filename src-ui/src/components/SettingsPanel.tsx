@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Theme } from "../lib/types";
+import { isValidColor } from "../lib/color";
 
 export interface SettingsPanelProps {
   theme: Theme;
@@ -62,8 +63,11 @@ export function SettingsPanel({
         Background
         <input
           type="color"
-          value={background}
-          onChange={(e) => onBackgroundChange(e.target.value)}
+          value={isValidColor(background) ? background : "#FFFFFF"}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (isValidColor(value)) onBackgroundChange(value);
+          }}
           aria-label="page background"
         />
       </label>
