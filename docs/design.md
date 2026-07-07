@@ -6,6 +6,7 @@
 
 - `design.md`：系统设计、实施计划、验收策略和工程约束。
 - `design-architecture.svg`：系统分层与模块关系图。
+- `design-requirement-map.svg`：需求到体验、后端、CLI、测试的覆盖关系图。
 - `design-reading-flow.svg`：打开、阅读、选择、跳转、持久化的核心流程图。
 - `design-roadmap.svg`：分阶段交付路线图。
 - 所有设计图使用独立 SVG 文件，并在 Markdown 中引用；本文档不使用 ASCII art。
@@ -42,6 +43,34 @@ P0 启动决策：
 - Android 只允许保留最薄的系统桥接层；业务逻辑、PDF 状态、设置模型、CLI 能力都必须沉到 Rust Core 和 JavaScript UI，不在平台壳里扩散。
 
 ![System architecture](./design-architecture.svg)
+
+## 需求覆盖索引
+
+本节只建立 [req.md](../req.md) 中需求条目的设计映射，不复制需求原文。编号 `F1` 到 `F8` 对应 `req.md` 的目标功能条目，`P1` 到 `P3` 对应目标平台，`B1` 对应构建输出，`V1` 对应 macOS 验证出口。
+
+![Requirement coverage](./design-requirement-map.svg)
+
+| 需求索引 | 用户体验归属 | 后端归属 | CLI 归属 | 测试归属 |
+| --- | --- | --- | --- | --- |
+| `F1` | 设置面板中的字体族与 UI 字号控制 | `DocumentSettings.font_family`、`ui_font_scale`、系统字体发现 | `settings set --font`、`settings set --ui-font-scale` | store 读写、UI 设置持久化、字体 fallback fixture |
+| `F2` | 主题分段控件、背景色板、自定义颜色入口 | `Theme`、`Color`、per-pdf 设置迁移 | `settings set --theme`、`settings set --background` | 主题切换 E2E、透明背景 PDF 渲染验证 |
+| `F3` | 左侧目录树，不做缩略图预览 | outline 提取、懒加载目录节点 | `inspect --outline` | outline JSON 黄金测试、目录跳转 E2E |
+| `F4` | 拖选高亮、复制按钮、复制成功反馈 | 文本层、坐标矩阵、剪贴板平台适配 | `text`、`copy` | 文本抽取、跨页选择、剪贴板替身测试 |
+| `F5` | 标签栏、全屏阅读模式、恢复阅读位置 | `SessionRegistry`、全屏平台能力、关闭 flush | `open --fullscreen` | 多 session 隔离、全屏状态、关闭恢复 E2E |
+| `F6` | PDF 内链接热区、返回按钮 | link annotation、`NavigationStack`、URI 安全策略 | `inspect --links` | GoTo/URI fixture、返回栈单元测试 |
+| `F7` | 重开同一 PDF 自动恢复设置 | `~/.pdfreader/` store、`DocumentId`、schema migration | `settings get/set` | 原子写、迁移、同内容不同路径恢复测试 |
+| `F8` | 页面缩放与 UI 字体缩放分离 | page scale、render cache key、text hit-test scale | `render --scale`、`settings set --zoom` | 缩放渲染、坐标命中、设置恢复测试 |
+| `P1` | macOS 主体验和验证基线 | Tauri desktop、PDFium dylib、系统剪贴板 | 全部 CLI 在 macOS 可运行 | sample 真实文件 smoke test、macOS bundle smoke test |
+| `P2` | Linux 桌面产物 | AppImage、PDFium so、Linux 剪贴板 | 全部 CLI 在 Linux runner 可运行 | Linux fixture suite、包内依赖检查 |
+| `P3` | Android 移动阅读体验 | Tauri/Plan B 壳、Rust cdylib、PDFium so、私有存储 | 非 Android 本机 CLI；核心能力由 Rust tests 覆盖 | APK smoke、触控选择、返回键、沉浸式全屏 |
+| `B1` | 用户拿到对应平台可运行产物 | `xtask build` 统一编排 | `cargo xtask build --target ... --out ...` | 产物路径、NOTICE、动态库存在性检查 |
+| `V1` | 用真实 PDF 逐项验收 macOS 主路径 | 打开、解析、渲染、导航、选择、持久化链路 | CLI 先验，GUI 再验 | `fixtures` + 指定真实文件 smoke checklist |
+
+覆盖规则：
+
+- 每个功能需求必须同时具备 UI 入口、Rust Core 能力、CLI 能力和测试出口；缺任一项不得标记完成。
+- Android 只在平台壳、文件访问、剪贴板、全屏、存储映射上允许平台差异；文档状态、设置、PDF 解析、导航和文本选择模型不得 fork。
+- 如果后续需求改动，只允许先更新 `req.md`，再更新本索引、相关设计段落、SVG 和测试计划。
 
 ## 产品体验原则
 
@@ -642,6 +671,38 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 ![Implementation roadmap](./design-roadmap.svg)
 
+### 实施总控
+
+实施按“用户可验证的闭环”拆分，而不是按内部模块拆分。每个阶段必须同时交付 GUI 行为、Rust Core 能力、CLI 能力、自动化测试和文档同步；只完成内部 API 不算阶段完成。
+
+阶段推进规则：
+
+- `CLAUDE.md` 是工程约束入口；新增目录、命令、产物、持久化路径前必须先更新规范。
+- `docs/design.md` 是设计入口；新增功能、平台差异、失败降级策略前必须先更新设计。
+- `req.md` 是需求入口；设计不得复制需求正文，只引用需求条目并建立覆盖关系。
+- 每个功能改动都必须有 CLI 出口和测试用例；GUI 可以调用同一 Core，但不能成为唯一验证入口。
+- 每次代码改动后执行完整测试；若因本机平台或依赖缺失无法执行某项，验证记录必须写清确切阻塞原因和未覆盖风险。
+
+工作包定义：
+
+| 工作包 | 产物 | 不可省略的验收 |
+| --- | --- | --- |
+| 需求映射 | `docs/design.md` 覆盖索引、对应 SVG | 每个 `req.md` 条目能定位到 UI、Core、CLI、测试 |
+| Core 能力 | Rust crate API、错误模型、store/schema | crate 单测和 CLI 集成测试通过 |
+| CLI 能力 | `pdfreader` 子命令和 help | 命令输出稳定 JSON 或文件产物，fixture 可断言 |
+| GUI 能力 | React 组件、Tauri IPC、状态反馈 | Playwright 或等价 E2E 覆盖核心路径 |
+| 平台封装 | Tauri/Android/Linux/macOS 适配 | 平台差异只停留在 shell 与 platform crate |
+| 构建产物 | `outputs/<platform>/...` | `cargo xtask build` 生成指定产物和 NOTICE |
+| 验证记录 | 测试命令、真实文件 smoke 结果 | 结果来自命令输出，不基于推断 |
+
+完成定义：
+
+1. 功能在目标平台 UI 中可完成，且失败时给出下一步行动。
+2. 同一能力能通过 CLI 独立触发或验证。
+3. Rust/JS 自动化测试覆盖正常路径和至少一个失败路径。
+4. 设置、缓存、日志、构建产物的位置符合 `CLAUDE.md`。
+5. 文档、SVG、命令、测试与代码状态一致。
+
 ### P0：工程骨架
 
 目标：建立可跑、可测、可构建的最小项目。
@@ -761,16 +822,24 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 ## 立即下一步
 
-P0/P1 桌面、P2/P3 后端与 CLI、P4 桌面后端 + Tauri IPC + UI 均已对齐 `design.md` 并有测试覆盖。本次对齐完成了以下修复并提交：
+按用户价值和风险排序，后续实施只推进能被测试验证的闭环：
 
-1. **`cargo xtask build --target macos --out outputs/macos` 已通过端到端验证**，产物 `outputs/macos/pdfreader.app.tar.gz` 可正常生成；修复了 `beforeBuildCommand` 的 CWD 适配、`.app` bundle 目标与产物路径，并补全了 Tauri bundler 需要的平台图标。
-2. **`PageView` 增加 4 px 拖选阈值**，指针移动低于阈值时视为点击，不再误触发文本选择。
-3. **`settings_set` 已立即落盘**（UI 通过 `useDocument` 的 500 ms debounce 控制调用频率）；全局默认设置与最近文档恢复路径已生效。
+1. **macOS 主路径验收**：以 `req.md` 指定的真实 PDF 作为 smoke 文件，验证打开、第一页渲染、目录跳转、内部链接返回、文本选择复制、主题/背景/字体/缩放持久化、多 tab、全屏和重新打开恢复。CLI 先用 `inspect`、`text`、`render`、`settings` 证明 Core 能力，再跑 GUI smoke。
+2. **Android spike**：补齐 JDK、NDK、cmdline-tools 后执行 `cargo tauri android init/build`，验证 APK 打包、`libpdfium.so` 加载、第一页渲染、文本提取、触控选择、返回键和沉浸式全屏。任一关键项连续两次失败，进入 Plan B 评估。
+3. **Linux 产物闭环**：在 Linux runner 或 VM 中执行 `cargo xtask build --target linux --out outputs/linux`，检查 AppImage 启动、PDFium `.so`、字体发现和剪贴板。
+4. **构建副作用收敛**：所有构建临时文件必须进入受控 cache、`target/`、`src-ui/` 或 `outputs/`；若命令会在仓库根目录产生未登记文件，先更新 `CLAUDE.md` 或调整 `xtask`。
 
-此前已完成的链路（均有对应提交与测试）：PDF 内链接热区与 GoTo/URI 处理、`hit_test_selection` 跨页选择、`cache://` 受控 cache 协议替代 `file://`。
+macOS smoke checklist：
 
-按价值排序的剩余工作：
+| 验收项 | 操作 | 通过标准 |
+| --- | --- | --- |
+| 打开与渲染 | 用 GUI 打开真实 PDF | 首屏可见，渲染失败不会退出应用 |
+| 目录 | 点击目录节点 | 跳转到目标位置，目录展开状态稳定 |
+| 内部链接 | 点击 PDF 内 GoTo 链接后返回 | 返回原页和页内位置 |
+| 文本选择 | 拖选文本并复制 | 剪贴板文本与 CLI/text 预期一致 |
+| 设置持久化 | 修改主题、背景、字体、页面缩放后关闭重开 | 同一 PDF 自动恢复设置和页码 |
+| 多 tab | 同时打开两个 PDF | 页面、设置、导航历史互不污染 |
+| 全屏 | 进入并退出全屏 | 阅读位置不变，控件按需出现 |
+| 产物 | 解压 `outputs/macos/pdfreader.app.tar.gz` 启动 | `.app` 能加载 PDFium 并打开 smoke 文件 |
 
-1. **Android spike**：补齐 NDK/JRE 后执行 `cargo tauri android init/build`，按 `design.md:90-98` 通过标准验证；失败则切 Plan B。
-2. **macOS 产物 smoke test**：在干净环境解压 `outputs/macos/pdfreader.app.tar.gz` 并打开 fixture PDF，验证启动、PDFium 动态库加载、最近文档恢复。
-3. **构建命令副作用**：当前 `cargo tauri build` 仍会在仓库根目录产生 `node_modules/` 与 `pnpm-lock.yaml`（已加入 `.gitignore`），后续可评估改为完全在 `src-ui/` 内执行，避免 workspace 元数据抖动。
+执行顺序必须保持“CLI 证明 Core，GUI 证明体验，产物证明交付”。没有命令输出或测试结果的功能，不在设计或计划中标记为完成。
