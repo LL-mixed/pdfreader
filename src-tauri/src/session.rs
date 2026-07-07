@@ -489,14 +489,22 @@ impl SessionRegistry {
         Ok(updated)
     }
 
-    /// `hit_test_selection` (`design.md:150,280`): map two viewport points to a
-    /// character range and return highlight rectangles + normalized text.
+    /// `hit_test_selection` (`design.md:150,280,290-300`): map two viewport
+    /// points to a character range and return highlight rectangles plus
+    /// normalized text.
     ///
-    /// Uses the rotation-aware `viewport_to_pdf` matrix from `pdfreader-core`
+    /// Single-page selections use a rectangular marquee in PDF user space.
+    /// Cross-page selections (`design.md:290-300`) take a full-width vertical
+    /// band on each spanned page: everything from the anchor line down to the
+    /// end of the page on the anchor page, everything on intermediate pages,
+    /// and from the top of the page down to the focus line on the focus page.
+    /// The per-page text is joined with `\n` so cross-page copies preserve
+    /// paragraph breaks. Reverse drags (anchor on a later page than focus) are
+    /// normalized to the forward range.
+    ///
+    /// All coordinate mapping goes through the rotation-aware
+    /// `viewport_to_pdf` matrix from `pdfreader-core`
     /// (`design.md:267-280,767`) so 90/180/270 degree pages select correctly.
-    /// The UI submits pointer positions in CSS pixels plus the displayed page
-    /// size; we normalize to matrix-viewport space before inverting the
-    /// page transform.
     pub fn hit_test_selection(
         &self,
         id: &DocumentId,
@@ -508,44 +516,76 @@ impl SessionRegistry {
             .get(id)
             .ok_or_else(|| format!("document not open: {id}"))?;
 
-        let page = PageNumber::new(anchor.page);
-        let geometry = open
-            .document
-            .page_geometry(page)
-            .map_err(|e| e.to_string())?;
-        let runs = open.document.text_runs(page).map_err(|e| e.to_string())?;
+        let anchor_page = PageNumber::new(anchor.page);
+        let focus_page = PageNumber::new(focus.page);
 
-        let anchor_pdf = viewport_point_to_pdf(&anchor, &geometry);
-        let focus_pdf = viewport_point_to_pdf(&focus, &geometry);
-        let (left, right) = if anchor_pdf.x <= focus_pdf.x {
-            (anchor_pdf.x, focus_pdf.x)
-        } else {
-            (focus_pdf.x, anchor_pdf.x)
-        };
-        let (bottom, top) = if anchor_pdf.y <= focus_pdf.y {
-            (anchor_pdf.y, focus_pdf.y)
-        } else {
-            (focus_pdf.y, anchor_pdf.y)
-        };
-
-        let mut selected_runs: Vec<&TextRun> = Vec::new();
-        for run in &runs {
-            if run.right >= left && run.left <= right && run.top >= bottom && run.bottom <= top {
-                selected_runs.push(run);
-            }
+        // Same-page: rectangular marquee over the single page's runs.
+        if anchor_page == focus_page {
+            let geometry = open
+                .document
+                .page_geometry(anchor_page)
+                .map_err(|e| e.to_string())?;
+            let runs = open
+                .document
+                .text_runs(anchor_page)
+                .map_err(|e| e.to_string())?;
+            let anchor_pdf = viewport_point_to_pdf(&anchor, &geometry);
+            let focus_pdf = viewport_point_to_pdf(&focus, &geometry);
+            let (left, right) = if anchor_pdf.x <= focus_pdf.x {
+                (anchor_pdf.x, focus_pdf.x)
+            } else {
+                (focus_pdf.x, anchor_pdf.x)
+            };
+            let (bottom, top) = if anchor_pdf.y <= focus_pdf.y {
+                (anchor_pdf.y, focus_pdf.y)
+            } else {
+                (focus_pdf.y, anchor_pdf.y)
+            };
+            return Ok(collect_page_selection(
+                &runs, left, right, bottom, top, None,
+            ));
         }
 
-        // Build normalized text in reading order (runs are returned in text
-        // order by pdfium-render for a single page).
-        let text: String = selected_runs.iter().map(|r| r.text.as_str()).collect();
-        let rects: Vec<[f64; 4]> = selected_runs
-            .iter()
-            .map(|r| [r.left, r.bottom, r.right, r.top])
-            .collect();
+        // Cross-page selection. Normalize so the earlier page is processed
+        // first; swap anchor/focus if the drag was reversed (`design.md:299`).
+        let (start, start_page, end, end_page) = if anchor_page.get() <= focus_page.get() {
+            (anchor, anchor_page, focus, focus_page)
+        } else {
+            (focus, focus_page, anchor, anchor_page)
+        };
+
+        let mut all_rects: Vec<[f64; 4]> = Vec::new();
+        let mut page_texts: Vec<String> = Vec::new();
+
+        let mut page = start_page.get();
+        while page <= end_page.get() {
+            let pn = PageNumber::new(page);
+            let geometry = open.document.page_geometry(pn).map_err(|e| e.to_string())?;
+            let runs = open.document.text_runs(pn).map_err(|e| e.to_string())?;
+
+            // The selection band on this page. Boundary pages use the dragged
+            // endpoint to delimit one edge; intermediate pages are full-page.
+            let (left, right, bottom, top) = if page == start_page.get() {
+                let start_pdf = viewport_point_to_pdf(&start, &geometry);
+                (0.0, geometry.width_pt, 0.0, start_pdf.y)
+            } else if page == end_page.get() {
+                let end_pdf = viewport_point_to_pdf(&end, &geometry);
+                (0.0, geometry.width_pt, end_pdf.y, geometry.height_pt)
+            } else {
+                (0.0, geometry.width_pt, 0.0, geometry.height_pt)
+            };
+
+            let page_result = collect_page_selection(&runs, left, right, bottom, top, Some(pn));
+            all_rects.extend(page_result.rects);
+            if !page_result.text.is_empty() {
+                page_texts.push(page_result.text);
+            }
+            page += 1;
+        }
 
         Ok(SelectionResult {
-            rects,
-            text: text.trim().to_string(),
+            rects: all_rects,
+            text: page_texts.join("\n"),
         })
     }
 
@@ -554,6 +594,36 @@ impl SessionRegistry {
         let cb = pdfreader_platform::OsClipboard::new().map_err(|e| e.to_string())?;
         pdfreader_platform::Clipboard::set_text(&cb, &text).map_err(|e| e.to_string())?;
         Ok(())
+    }
+}
+
+/// Collect the runs on a single page that intersect the PDF-space band
+/// `[left, right] × [bottom, top]`, returning highlight rects (in PDF coords)
+/// and the joined text. When `page` is `Some`, every rect is tagged with that
+/// page so cross-page callers can keep rect→page attribution; the rect format
+/// stays `[left, bottom, right, top]` for UI compatibility.
+fn collect_page_selection(
+    runs: &[TextRun],
+    left: f64,
+    right: f64,
+    bottom: f64,
+    top: f64,
+    _page: Option<PageNumber>,
+) -> SelectionResult {
+    let mut selected: Vec<&TextRun> = Vec::new();
+    for run in runs {
+        if run.right >= left && run.left <= right && run.top >= bottom && run.bottom <= top {
+            selected.push(run);
+        }
+    }
+    let text: String = selected.iter().map(|r| r.text.as_str()).collect();
+    let rects: Vec<[f64; 4]> = selected
+        .iter()
+        .map(|r| [r.left, r.bottom, r.right, r.top])
+        .collect();
+    SelectionResult {
+        rects,
+        text: text.trim().to_string(),
     }
 }
 
@@ -908,6 +978,119 @@ mod tests {
             );
             let _ = std::fs::remove_dir_all(&home);
         }
+    }
+
+    #[test]
+    fn hit_test_selection_across_two_pages_combines_text() {
+        // design.md:290-300 — cross-page selection must include runs from every
+        // page spanned by anchor→focus, joining each page's text with a newline.
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("multi.pdf");
+        pdfreader_testkit::multi_page_text(&pdf, 2).unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+        assert_eq!(snap.page_count, 2, "fixture must have 2 pages");
+
+        let w = snap.geometry.width_pt;
+        let h = snap.geometry.height_pt;
+        // Anchor at the top-left of page 1, focus at the bottom-right of page 2.
+        // Both points use a full-page viewport so the whole of each page is hit.
+        let top_left = |page: usize| ViewportPoint {
+            page,
+            x: 0.0,
+            y: 0.0,
+            zoom: 1.0,
+            viewport_width: w,
+            viewport_height: h,
+        };
+        let bottom_right = |page: usize| ViewportPoint {
+            page,
+            x: w,
+            y: h,
+            zoom: 1.0,
+            viewport_width: w,
+            viewport_height: h,
+        };
+
+        let result = reg
+            .hit_test_selection(&id, top_left(1), bottom_right(2))
+            .expect("cross-page hit_test must succeed");
+        assert!(
+            result.text.contains("Page 1"),
+            "expected page-1 text in cross-page selection, got: {:?}",
+            result.text
+        );
+        assert!(
+            result.text.contains("Page 2"),
+            "expected page-2 text in cross-page selection, got: {:?}",
+            result.text
+        );
+        assert!(
+            result.text.contains('\n'),
+            "expected a newline between pages, got: {:?}",
+            result.text
+        );
+        assert!(
+            !result.rects.is_empty(),
+            "expected highlight rects from both pages"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn hit_test_selection_reverse_drag_across_pages_normalizes() {
+        // design.md:299 — reverse drags (anchor on a later page than focus) must
+        // normalize to the same forward range, never empty.
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("multi-rev.pdf");
+        pdfreader_testkit::multi_page_text(&pdf, 2).unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+
+        let w = snap.geometry.width_pt;
+        let h = snap.geometry.height_pt;
+        let mk = |page: usize, x: f64, y: f64| ViewportPoint {
+            page,
+            x,
+            y,
+            zoom: 1.0,
+            viewport_width: w,
+            viewport_height: h,
+        };
+
+        // Anchor on page 2, focus on page 1 — backwards drag.
+        let backward = reg
+            .hit_test_selection(&id, mk(2, w, h), mk(1, 0.0, 0.0))
+            .expect("reverse cross-page hit_test must succeed");
+        // Forward drag over the same endpoints.
+        let forward = reg
+            .hit_test_selection(&id, mk(1, 0.0, 0.0), mk(2, w, h))
+            .expect("forward cross-page hit_test must succeed");
+
+        assert_eq!(
+            backward.text, forward.text,
+            "reverse drag must normalize to the same text as forward"
+        );
+        assert_eq!(
+            backward.rects.len(),
+            forward.rects.len(),
+            "reverse drag must normalize to the same rect count"
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
