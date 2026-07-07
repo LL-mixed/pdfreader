@@ -199,6 +199,7 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 | `hit_test_selection` | document_id, anchor, focus | highlight rects + normalized text |
 | `get_links` | document_id, page | `LinkAnnotation[]` |
 | `copy_text` | document_id, text | `()` |
+| `open_external_url` | url | `()` |
 | `navigate_to` | document_id, location | updated session snapshot |
 | `navigation_back` | document_id | updated session snapshot |
 | `settings_get` | document_id | `DocumentSettings` |
