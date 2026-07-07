@@ -322,14 +322,15 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
         return Err("frontend build (pnpm --dir src-ui run build) failed".into());
     }
 
-    // 3. Build the Tauri app.
+    // 3. Build the Tauri app. Invoke from `src-tauri/` so the bundle's
+    //    `beforeBuildCommand` (e.g. `cd ../src-ui && ...`) resolves correctly.
     let tauri_status = std::process::Command::new("cargo")
         .args(["tauri", "build"])
         .env(
             "PDFIUM_DYNAMIC_LIB_PATH",
             pdfium_install.display().to_string(),
         )
-        .current_dir(root)
+        .current_dir(root.join("src-tauri"))
         .status()
         .map_err(|e| format!("failed to run cargo tauri build: {e}"))?;
     if !tauri_status.success() {
