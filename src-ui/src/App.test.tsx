@@ -146,4 +146,95 @@ describe("App", () => {
       });
     });
   });
+
+  it("cancels text selection with Escape (design.md:385)", async () => {
+    const selectSnapshot = {
+      document_id: "sha256:select",
+      path: "/books/select.pdf",
+      page_count: 1,
+      current_page: 1,
+      geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+      can_go_back: false,
+      zoom: 1.0,
+      theme: "light",
+      background: "#ffffff",
+      font_family: null,
+      ui_font_scale: 1.0,
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_recent") return Promise.resolve([]);
+      if (cmd === "list_fonts") return Promise.resolve(["Helvetica"]);
+      if (cmd === "open_document") return Promise.resolve(selectSnapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        return Promise.resolve({
+          cache_url:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+          page: 1,
+          scale: 1.0,
+          width: 100,
+          height: 100,
+          content_revision: 1,
+        });
+      }
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "hit_test_selection") {
+        return Promise.resolve({
+          rects: [[10, 20, 110, 40]],
+          text: "hello",
+        });
+      }
+      return Promise.reject(new Error(`unhandled invoke ${cmd}`));
+    });
+
+    const { container } = render(<App />);
+    const pathInput = screen.getByLabelText("pdf path");
+    fireEvent.change(pathInput, { target: { value: "/books/select.pdf" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("page-bitmap")).toBeInTheDocument();
+    });
+
+    const view = container.querySelector(".page-view");
+    if (!view) throw new Error("page-view not found");
+    vi.spyOn(view, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 100,
+      right: 100,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+
+    const downEvent = new MouseEvent("pointerdown", {
+      clientX: 20,
+      clientY: 30,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(downEvent, "pointerId", { value: 1 });
+    fireEvent(view, downEvent);
+
+    const upEvent = new MouseEvent("pointerup", {
+      clientX: 80,
+      clientY: 70,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(upEvent, "pointerId", { value: 1 });
+    fireEvent(view, upEvent);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("selection-rect")).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("selection-rect")).not.toBeInTheDocument();
+    });
+  });
 });

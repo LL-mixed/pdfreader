@@ -130,6 +130,12 @@ function App() {
       ) {
         return;
       }
+      if (e.key === "Escape") {
+        if (id && activeTab?.selection) {
+          clearSelection(id);
+        }
+        return;
+      }
       if (e.key === "PageDown" || e.key === "ArrowDown" || e.key === "ArrowRight") {
         e.preventDefault();
         const next = Math.min(snapshot.current_page + 1, snapshot.page_count);
@@ -142,7 +148,7 @@ function App() {
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [id, snapshot, goTo]);
+  }, [id, snapshot, activeTab?.selection, clearSelection, goTo]);
 
   return (
     <div
