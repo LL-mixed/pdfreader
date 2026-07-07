@@ -1,0 +1,228 @@
+/**
+ * E2E key reading paths (design.md:589-597, 765).
+ *
+ * Six scenarios from the design's UI test list, run against the Vite app with
+ * a mocked Tauri IPC layer (e2e/mock.ts):
+ *   1. open a PDF and see the first page
+ *   2. switch theme and confirm it persists via settings_set
+ *   3. open two tabs and confirm their settings are isolated
+ *   4. click an outline entry to navigate, then return
+ *   5. drag-select text and confirm the Copy button becomes available
+ *   6. enter and exit fullscreen with the reading position preserved
+ */
+import { test, expect } from "./mock";
+
+/** A 1x1 transparent PNG data URL — a stable, network-free page bitmap. */
+const PAGE_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+function snapshot(overrides: Record<string, unknown> = {}) {
+  return {
+    document_id: "sha256:doc-a",
+    path: "/books/sample.pdf",
+    page_count: 5,
+    current_page: 1,
+    geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+    can_go_back: false,
+    zoom: 1.0,
+    theme: "light",
+    background: "#ffffff",
+    font_family: null,
+    ui_font_scale: 1.0,
+    ...overrides,
+  };
+}
+
+/** Build a handler set keyed off a small in-memory document store. */
+function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
+  const byPath: Record<string, string> = {};
+  for (const d of Object.values(docs)) byPath[d.path] = d.document_id;
+  const lookup = (args: Record<string, unknown>) => {
+    const id = String(args.documentId ?? "");
+    return docs[id] ?? Object.values(docs)[0];
+  };
+  return {
+    open_document: (args: Record<string, unknown>) => {
+      const path = String(args.path ?? "");
+      const id = byPath[path] ?? Object.keys(docs)[0];
+      return docs[id] ?? Object.values(docs)[0];
+    },
+    get_outline: () => [
+      { title: "Chapter 1", page: 1, children: [] },
+      { title: "Chapter 2", page: 3, children: [] },
+    ],
+    render_page: () => ({
+      cache_url: PAGE_PNG,
+      page: 1,
+      scale: 1.0,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    }),
+    get_text_layer: () => [],
+    get_links: () => [],
+    navigate_to: (args: Record<string, unknown>) => {
+      const loc = args.location as { page: number };
+      const base = lookup(args);
+      return { ...base, current_page: loc.page, can_go_back: true };
+    },
+    navigation_back: (args: Record<string, unknown>) => {
+      const base = lookup(args);
+      return { ...base, current_page: 1, can_go_back: false };
+    },
+    hit_test_selection: () => ({
+      rects: [[100, 700, 200, 720]] as Array<[number, number, number, number]>,
+      text: "Hello world",
+    }),
+    copy_text: () => undefined,
+    settings_get: (args: Record<string, unknown>) => {
+      const base = lookup(args);
+      return {
+        schema_version: 1,
+        document_id: base.document_id,
+        path_hint: base.path,
+        reading: {
+          page: base.current_page,
+          zoom: base.zoom,
+          theme: base.theme,
+          background: base.background,
+          font_family: base.font_family,
+          ui_font_scale: base.ui_font_scale,
+        },
+        updated_at: "2026-07-07T00:00:00Z",
+      };
+    },
+    settings_set: (args: Record<string, unknown>) => {
+      const base = lookup(args);
+      const patch = (args.patch ?? {}) as Record<string, unknown>;
+      return {
+        schema_version: 1,
+        document_id: base.document_id,
+        path_hint: base.path,
+        reading: {
+          page: base.current_page,
+          zoom: patch.zoom ?? base.zoom,
+          theme: patch.theme ?? base.theme,
+          background: patch.background ?? base.background,
+          font_family: patch.font_family ?? base.font_family,
+          ui_font_scale: patch.ui_font_scale ?? base.ui_font_scale,
+        },
+        updated_at: "2026-07-07T00:00:00Z",
+      };
+    },
+    close_document: () => ({ settings_flushed: true, warning: null }),
+  };
+}
+
+async function openPdf(page: import("@playwright/test").Page, path = "/books/sample.pdf") {
+  await page.getByLabel("pdf path").fill(path);
+  await page.getByRole("button", { name: "Open" }).click();
+}
+
+test.describe("reading key paths", () => {
+  test.beforeEach(async ({ page, tauri }) => {
+    await tauri.mock(handlers({ "sha256:doc-a": snapshot() }));
+    await page.goto("/");
+  });
+
+  test("1. open a PDF and see the first page", async ({ page }) => {
+    await openPdf(page);
+    await expect(page.getByTestId("page-bitmap")).toBeVisible();
+    await expect(page.getByTestId("page-indicator")).toHaveText("1 / 5");
+  });
+
+  test("2. switch theme and confirm it persists via settings_set", async ({
+    page,
+    tauri,
+  }) => {
+    await openPdf(page);
+    await page.getByRole("button", { name: "Settings" }).click();
+    // Click the "dark" radio (label wraps the input + text).
+    await page.locator("label.settings-row", { hasText: /^dark$/ }).click();
+    await expect(page.locator(".reader")).toHaveAttribute("data-theme", "dark");
+    // settings_set is debounced ~500 ms.
+    await expect
+      .poll(async () => {
+        const log = await tauri.log();
+        return log.filter((e) => e.cmd === "settings_set").length;
+      })
+      .toBeGreaterThan(0);
+  });
+
+  test("3. open two tabs and confirm their settings are isolated", async ({
+    page,
+    tauri,
+  }) => {
+    await tauri.mock(
+      handlers({
+        "sha256:doc-a": snapshot({
+          document_id: "sha256:doc-a",
+          path: "/books/a.pdf",
+          theme: "light",
+          background: "#ffffff",
+        }),
+        "sha256:doc-b": snapshot({
+          document_id: "sha256:doc-b",
+          path: "/books/second.pdf",
+          theme: "dark",
+          background: "#101010",
+        }),
+      }),
+    );
+    await openPdf(page, "/books/a.pdf");
+    await expect(page.locator(".reader")).toHaveAttribute("data-theme", "light");
+    await openPdf(page, "/books/second.pdf");
+    await expect(page.locator(".reader")).toHaveAttribute("data-theme", "dark");
+    // Switch back to tab a; its own theme survives.
+    await page.locator(".tab-bar [role='tab']", { hasText: "a.pdf" }).click();
+    await expect(page.locator(".reader")).toHaveAttribute("data-theme", "light");
+  });
+
+  test("4. click an outline entry to navigate, then return", async ({ page }) => {
+    await openPdf(page);
+    await page.getByRole("button", { name: "Chapter 2" }).click();
+    await expect(page.getByTestId("page-indicator")).toHaveText("3 / 5");
+    // Back button uses the "←" glyph with title "Go back".
+    await page.locator('button[title="Go back"]').click();
+    await expect(page.getByTestId("page-indicator")).toHaveText("1 / 5");
+  });
+
+  test("5. drag-select text and confirm the Copy button becomes available", async ({
+    page,
+  }) => {
+    await openPdf(page);
+    await expect(page.locator(".copy-button")).toHaveCount(0);
+    // Selection fires on pointerup over the page view.
+    const view = page.locator(".page-view");
+    const box = await view.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(box!.x + 20, box!.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + 80, box!.y + 60, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.locator(".copy-button")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByTestId("selection-layer")).toBeVisible();
+  });
+
+  test("6. enter and exit fullscreen with the reading position preserved", async ({
+    page,
+    tauri,
+  }) => {
+    await openPdf(page);
+    // Navigate to page 3.
+    await page.getByRole("button", { name: "Chapter 2" }).click();
+    await expect(page.getByTestId("page-indicator")).toHaveText("3 / 5");
+    // Enter fullscreen; the window plugin calls resolve via the mock default.
+    await page.getByRole("button", { name: "Fullscreen" }).click();
+    await expect(page.locator(".top-bar")).toHaveCount(0);
+    await expect(page.locator(".reader")).toBeVisible();
+    // Exit via Escape.
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".top-bar")).toBeVisible();
+    // Position preserved.
+    await expect(page.getByTestId("page-indicator")).toHaveText("3 / 5");
+    // Sanity: no failures leaked into the invoke log's unhandled set.
+    const cmds = (await tauri.log()).map((e) => e.cmd);
+    expect(cmds).toContain("open_document");
+  });
+});

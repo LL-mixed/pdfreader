@@ -77,6 +77,7 @@ export function useDocument() {
           snapshot,
           outline,
           render,
+          selection: null,
           zoom: initialZoom,
           theme: snapshot.theme,
           background: snapshot.background,

@@ -9,6 +9,9 @@ req.md
 # ui
 /src-ui/node_modules
 /src-ui/dist
+/src-ui/test-results
+/src-ui/playwright-report
+/src-ui/playwright/.cache
 *.tsbuildinfo
 
 # stray logs

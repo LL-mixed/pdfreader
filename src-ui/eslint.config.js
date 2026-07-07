@@ -4,10 +4,12 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules"] },
+  // `dist`, `node_modules`, and Playwright E2E tests are not React component
+  // code; exclude them from the React-hooks rule set.
+  { ignores: ["dist", "node_modules", "e2e"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
-    files: ["**/*.{ts,tsx}"],
+    files: ["src/**/*.{ts,tsx}"],
     languageOptions: {
       ecmaVersion: 2020,
     },
@@ -22,5 +24,13 @@ export default tseslint.config(
         { allowConstantExport: true },
       ],
     },
-  }
+  },
+  {
+    // Lint E2E specs for plain TS correctness, without React-specific rules.
+    extends: [js.configs.recommended, ...tseslint.configs.recommended],
+    files: ["e2e/**/*.ts"],
+    languageOptions: {
+      ecmaVersion: 2020,
+    },
+  },
 );

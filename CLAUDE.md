@@ -19,6 +19,7 @@
 | `docs/design.md` | 系统设计与实施路线（单一设计来源） |
 | `docs/plans/` | 按 `YYYY-MM-DD-<feature>.md` 命名的实施计划 |
 | `src-ui/` | React + TypeScript + Vite 前端应用 |
+| `src-ui/e2e/` | Playwright 端到端测试套件（mock Tauri IPC，覆盖打开/主题/多 tab/目录跳转/选择/全屏关键路径） |
 | `src-tauri/` | Tauri 2 桌面与移动壳；含 `tauri.conf.json`、capabilities、main 入口、移动工程 |
 | `src-tauri/gen/android/` | Tauri 生成的 Android 工程；P0 阶段为占位骨架 |
 | `crates/pdfreader-core/` | 文档状态、设置模型、命令处理、错误类型 |
@@ -49,6 +50,7 @@
 | Typecheck / Format JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run lint` |
 | Test Rust | `cargo test --workspace` |
 | Test JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run test` |
+| E2E JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run e2e`（首次运行前先 `pnpm --dir src-ui exec playwright install chromium`） |
 | Build JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run build` |
 | Run UI dev server | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run dev` |
 | Run CLI | `cargo run -p pdfreader-cli -- <args>` |
@@ -65,7 +67,7 @@ CI 等价命令：`cargo fmt --all -- --check && cargo clippy --workspace --all-
 | Rust 集成测试 | `cargo test --workspace` | `fixtures/`（P1+ 启用） | 全部通过 |
 | CLI 黄金测试 | `cargo test -p pdfreader-cli` | `fixtures/pdfs/` + `fixtures/expected/` | 输出与预期 JSON 一致 |
 | JS 单元测试 | `pnpm --dir src-ui run test` | `src-ui/src/**/*.test.tsx` | 全部通过 |
-| UI E2E（P3+） | Playwright | `src-ui/e2e/` | 全部通过 |
+| UI E2E（P3+） | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run e2e` | `src-ui/e2e/` | 全部通过 |
 | Fixture 校验 | `cargo xtask verify-fixtures` | `fixtures/` | SHA256、结构匹配 |
 测试约束（来自全局规范）：每次改动后必须通过所有测试用例；禁止基于推论报告完成。
 
@@ -148,6 +150,7 @@ CI 不允许临时从网络下载未锁定 fixture。
 | `vite` | `8.1.3` |
 | `@vitejs/plugin-react` | `6.0.3` |
 | `vitest` | `4.1.9` |
+| `@playwright/test` | `1.61.1` |
 | `eslint` | `9.21.0` |
 | `@types/react` | `19.2.17` |
 | `@types/react-dom` | `19.2.3` |
