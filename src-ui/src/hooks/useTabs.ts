@@ -25,6 +25,7 @@ export interface TabState {
   uiFontScale: number;
   loading: boolean;
   error: string | null;
+  pending?: boolean;
 }
 
 export interface TabsState {
@@ -53,6 +54,22 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
   };
 }
 
+function makePendingSnapshot(path: string): DocumentSessionSnapshot {
+  return {
+    document_id: "",
+    path,
+    page_count: 0,
+    current_page: 0,
+    geometry: { page: 0, width_pt: 0, height_pt: 0, rotation: 0 },
+    can_go_back: false,
+    zoom: 1,
+    theme: "system",
+    background: "#FFFFFF",
+    font_family: null,
+    ui_font_scale: 1,
+  };
+}
+
 type ZoomMap = { [id: string]: number };
 type DebounceMap = { [id: string]: ReturnType<typeof setTimeout> };
 
@@ -60,6 +77,7 @@ export function useTabs() {
   const [state, setState] = useState<TabsState>({ tabs: [], activeId: null });
   const zoomRefs = useRef<ZoomMap>({});
   const debounceRefs = useRef<DebounceMap>({});
+  const pendingIdRef = useRef(0);
 
   const activeTab = state.tabs.find((t) => t.id === state.activeId) ?? null;
 
@@ -92,37 +110,72 @@ export function useTabs() {
 
   const open = useCallback(
     async (path: string, page?: number) => {
-      const snapshot: DocumentSessionSnapshot = await api.openDocument(path, page);
-      const existing = state.tabs.find((t) => t.id === snapshot.document_id);
-      if (existing) {
-        setState((prev) => ({ ...prev, activeId: existing.id }));
-        return snapshot;
-      }
-      const tab = emptyTab(snapshot);
-      tab.loading = true;
+      const tempId = `opening:${++pendingIdRef.current}`;
+      const pending: TabState = {
+        id: tempId,
+        snapshot: makePendingSnapshot(path),
+        outline: [],
+        render: null,
+        selection: null,
+        links: [],
+        zoom: 1,
+        theme: "system",
+        background: "#FFFFFF",
+        fontFamily: null,
+        uiFontScale: 1,
+        loading: true,
+        error: null,
+        pending: true,
+      };
       setState((prev) => ({
-        tabs: [...prev.tabs, tab],
-        activeId: tab.id,
+        ...prev,
+        tabs: [...prev.tabs, pending],
+        activeId: tempId,
       }));
-      zoomRefs.current[tab.id] = tab.zoom;
       try {
-        const outline = await api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
-        const render = await api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
-        const links = await api
-          .getLinks(tab.id, tab.snapshot.current_page)
-          .catch(() => [] as LinkAnnotation[]);
-        updateTab(tab.id, { outline, render, links, loading: false });
+        const snapshot = await api.openDocument(path, page);
+        const existing = state.tabs.find((t) => t.id === snapshot.document_id);
+        if (existing) {
+          setState((prev) => ({
+            ...prev,
+            tabs: prev.tabs.filter((t) => t.id !== tempId),
+            activeId: existing.id,
+          }));
+          return snapshot;
+        }
+        const tab = emptyTab(snapshot);
+        tab.loading = true;
+        setState((prev) => ({
+          ...prev,
+          tabs: [...prev.tabs.filter((t) => t.id !== tempId), tab],
+          activeId: tab.id,
+        }));
+        zoomRefs.current[tab.id] = tab.zoom;
+        try {
+          const outline = await api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
+          const render = await api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
+          const links = await api
+            .getLinks(tab.id, tab.snapshot.current_page)
+            .catch(() => [] as LinkAnnotation[]);
+          updateTab(tab.id, { outline, render, links, loading: false });
+        } catch (err) {
+          updateTab(tab.id, { loading: false, error: String(err) });
+        }
+        return snapshot;
       } catch (err) {
-        updateTab(tab.id, { loading: false, error: String(err) });
+        updateTab(tempId, { loading: false, error: String(err) });
+        return null;
       }
-      return snapshot;
     },
     [state.tabs, updateTab],
   );
 
   const closeTab = useCallback(
     async (id: string) => {
-      await api.closeDocument(id);
+      const tab = state.tabs.find((t) => t.id === id);
+      if (tab && !tab.pending) {
+        await api.closeDocument(id);
+      }
       setState((prev) => {
         const tabs = prev.tabs.filter((t) => t.id !== id);
         const activeId = prev.activeId === id ? tabs[0]?.id ?? null : prev.activeId;
@@ -132,7 +185,7 @@ export function useTabs() {
       if (debounceRefs.current[id]) clearTimeout(debounceRefs.current[id]);
       delete debounceRefs.current[id];
     },
-    [],
+    [state.tabs],
   );
 
   const persistPatch = useCallback(

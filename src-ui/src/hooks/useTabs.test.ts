@@ -1,0 +1,108 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const invoke = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invoke(...args),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn().mockResolvedValue(0),
+}));
+
+import { useTabs } from "./useTabs";
+import type { DocumentSessionSnapshot, RenderResult } from "../lib/types";
+
+const snapshot: DocumentSessionSnapshot = {
+  document_id: "doc-1",
+  path: "/tmp/x.pdf",
+  page_count: 3,
+  current_page: 1,
+  geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+  can_go_back: false,
+  zoom: 1,
+  theme: "light",
+  background: "#FFFFFF",
+  font_family: null,
+  ui_font_scale: 1,
+};
+
+const render1: RenderResult = {
+  cache_url: "cache://pdfreader/doc-1/page-1-scale-1.png",
+  page: 1,
+  scale: 1,
+  width: 595,
+  height: 842,
+  content_revision: 1,
+};
+
+beforeEach(() => {
+  invoke.mockReset();
+});
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("useTabs", () => {
+  it("creates a pending tab while open_document is in flight and replaces it with the real tab", async () => {
+    let resolveOpen: (value: DocumentSessionSnapshot) => void;
+    const openPromise = new Promise<DocumentSessionSnapshot>((resolve) => {
+      resolveOpen = resolve;
+    });
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return openPromise;
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") return Promise.resolve(render1);
+      if (cmd === "get_links") return Promise.resolve([]);
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    act(() => {
+      void result.current.open("/tmp/x.pdf");
+    });
+
+    expect(result.current.state.tabs).toHaveLength(1);
+    expect(result.current.state.tabs[0].pending).toBe(true);
+    expect(result.current.state.tabs[0].loading).toBe(true);
+    expect(result.current.state.activeId).toBe(result.current.state.tabs[0].id);
+
+    await act(async () => {
+      resolveOpen!(snapshot);
+    });
+
+    await waitFor(() => expect(result.current.state.tabs[0].pending).toBeFalsy());
+    expect(result.current.state.tabs[0].snapshot?.document_id).toBe("doc-1");
+    expect(result.current.state.tabs[0].render).toEqual(render1);
+  });
+
+  it("surfaces an error when open_document fails", async () => {
+    invoke.mockRejectedValue(new Error("cannot open file"));
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/bad.pdf");
+    });
+    await waitFor(() => expect(result.current.state.tabs[0].error).not.toBeNull());
+    expect(result.current.state.tabs[0].loading).toBe(false);
+    expect(result.current.state.tabs[0].snapshot?.path).toBe("/bad.pdf");
+  });
+
+  it("closes a pending tab without invoking close_document", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return new Promise(() => {});
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+    const { result } = renderHook(() => useTabs());
+    act(() => {
+      void result.current.open("/tmp/never.pdf");
+    });
+    const pendingId = result.current.state.tabs[0].id;
+    act(() => {
+      result.current.closeTab(pendingId);
+    });
+    expect(result.current.state.tabs).toHaveLength(0);
+    expect(invoke.mock.calls.some((call) => call[0] === "close_document")).toBe(false);
+  });
+});
