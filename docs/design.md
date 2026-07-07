@@ -132,7 +132,7 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 
 渲染 cache 规则：
 
-- `render_page` 返回 cache asset path、pixel size、page、scale、rotation、content_revision。
+- `render_page` 返回 cache asset path、pixel size、page、scale、content_revision。
 - cache 文件只由 Rust Core 创建、复用和回收；前端不得持久化 asset path。
 - 文档关闭、内存压力或 `cargo xtask clean` 可删除 cache；UI 必须能在 asset 失效后重新请求渲染。
 - Android 若使用自定义协议或 WebView asset loader，映射范围只能是 Rust Core 声明的 cache 根目录，禁止暴露任意本地文件路径。
@@ -145,12 +145,12 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 | `close_document` | document_id | `CloseDocumentResult` |
 | `get_outline` | document_id | outline tree JSON |
 | `get_page_geometry` | document_id, page | `PageGeometry` |
-| `render_page` | document_id, page, scale, rotation | cache asset path + pixel size |
+| `render_page` | document_id, page, scale | cache asset path + pixel size |
 | `get_text_layer` | document_id, page | `TextRun[]` |
 | `hit_test_selection` | document_id, anchor, focus | highlight rects + normalized text |
 | `get_links` | document_id, page | `LinkAnnotation[]` |
 | `copy_text` | document_id, text | `()` |
-| `navigate_to` | document_id, location, source | updated session snapshot |
+| `navigate_to` | document_id, location | updated session snapshot |
 | `navigation_back` | document_id | updated session snapshot |
 | `settings_get` | document_id | `DocumentSettings` |
 | `settings_set` | document_id, patch | updated settings |
@@ -761,10 +761,16 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 ## 立即下一步
 
-P0/P1 桌面、P2/P3 后端与 CLI、P4 桌面后端 + Tauri IPC + UI 均已对齐 `design.md` 并有测试覆盖。本次对齐修复了 `xtask build` 的 `current_dir`、`settings_set` 未立即落盘、`PageView` 点击而非拖选的问题，并更新了全局默认设置/最近文档的恢复路径。按价值排序：
+P0/P1 桌面、P2/P3 后端与 CLI、P4 桌面后端 + Tauri IPC + UI 均已对齐 `design.md` 并有测试覆盖。本次对齐完成了以下修复并提交：
 
-1. **macOS 端到端构建验证**：在配置好本机环境的 host 上跑 `cargo xtask build --target macos --out outputs/macos`，确认 `.app.tar.gz` 产物可用。
-2. **Android spike**：补齐 NDK/JRE 后执行 `cargo tauri android init/build`，按 `design.md:90-98` 通过标准验证；失败则切 Plan B。
-3. **PDF 内链接点击 UI**：将 `get_links` 结果渲染为可点击热区，GoTo 链接入导航栈，URI 链接显示外部跳转确认并交给系统浏览器。
-4. **跨页文本选择**：扩展 `hit_test_selection` 支持 anchor/focus 位于不同页面。
-5. **渲染 cache 协议统一**：桌面评估从 `file://` cache 路径迁移到 Tauri 自定义协议，避免暴露任意本地路径；Android 按 `design.md:93-94` 决策。
+1. **`cargo xtask build --target macos --out outputs/macos` 已通过端到端验证**，产物 `outputs/macos/pdfreader.app.tar.gz` 可正常生成；修复了 `beforeBuildCommand` 的 CWD 适配、`.app` bundle 目标与产物路径，并补全了 Tauri bundler 需要的平台图标。
+2. **`PageView` 增加 4 px 拖选阈值**，指针移动低于阈值时视为点击，不再误触发文本选择。
+3. **`settings_set` 已立即落盘**（UI 通过 `useDocument` 的 500 ms debounce 控制调用频率）；全局默认设置与最近文档恢复路径已生效。
+
+此前已完成的链路（均有对应提交与测试）：PDF 内链接热区与 GoTo/URI 处理、`hit_test_selection` 跨页选择、`cache://` 受控 cache 协议替代 `file://`。
+
+按价值排序的剩余工作：
+
+1. **Android spike**：补齐 NDK/JRE 后执行 `cargo tauri android init/build`，按 `design.md:90-98` 通过标准验证；失败则切 Plan B。
+2. **macOS 产物 smoke test**：在干净环境解压 `outputs/macos/pdfreader.app.tar.gz` 并打开 fixture PDF，验证启动、PDFium 动态库加载、最近文档恢复。
+3. **构建命令副作用**：当前 `cargo tauri build` 仍会在仓库根目录产生 `node_modules/` 与 `pnpm-lock.yaml`（已加入 `.gitignore`），后续可评估改为完全在 `src-ui/` 内执行，避免 workspace 元数据抖动。
