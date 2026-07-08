@@ -20,9 +20,21 @@ export interface TabState {
   id: string;
   snapshot: DocumentSessionSnapshot;
   outline: OutlineNode[];
+  /** Mirror of the current page's render (kept for tests / legacy readers). */
   render: RenderResult | null;
-  selection: SelectionResult | null;
+  /** All rendered page bitmaps, keyed by 1-based page number. */
+  renders: Record<number, RenderResult>;
+  /** Link annotations per page, keyed by 1-based page number. */
+  linksByPage: Record<number, LinkAnnotation[]>;
+  /** Mirror of the current page's link annotations. */
   links: LinkAnnotation[];
+  selection: SelectionResult | null;
+  /** Which page the active selection belongs to. */
+  selectionPage: number | null;
+  /** Locally-tracked current page (advanced by scroll without IPC). */
+  currentPage: number;
+  /** When non-null, the reader scrolls this page into view, then clears. */
+  scrollTarget: number | null;
   zoom: number;
   theme: Theme;
   background: string;
@@ -49,8 +61,13 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
     snapshot,
     outline: [],
     render: null,
-    selection: null,
+    renders: {},
+    linksByPage: {},
     links: [],
+    selection: null,
+    selectionPage: null,
+    currentPage: snapshot.current_page,
+    scrollTarget: snapshot.current_page,
     zoom: clampZoom(snapshot.zoom),
     theme: snapshot.theme,
     background: snapshot.background,
@@ -107,17 +124,27 @@ export function useTabs() {
     [],
   );
 
-  const renderForTab = useCallback(
-    async (id: string, snap: DocumentSessionSnapshot, scale: number) => {
-      const render = await api.renderPage(id, snap.current_page, scale);
-      // Fetch link annotations for the page so the UI can render hot zones
-      // (design.md:312-319). A missing link layer must not block rendering.
+  /** Render a single page and merge it into the renders/links maps. */
+  const renderPageInto = useCallback(
+    async (id: string, page: number, scale: number) => {
+      const render = await api.renderPage(id, page, scale);
       const links = await api
-        .getLinks(id, snap.current_page)
+        .getLinks(id, page)
         .catch(() => [] as LinkAnnotation[]);
-      updateTab(id, { render, links });
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((t) => {
+          if (t.id !== id) return t;
+          const renders = { ...t.renders, [page]: render };
+          const linksByPage = { ...t.linksByPage, [page]: links };
+          // Keep the current-page mirror in sync when it changes.
+          const renderMirror = renders[t.currentPage] ?? t.render;
+          const linksMirror = linksByPage[t.currentPage] ?? t.links;
+          return { ...t, renders, linksByPage, render: renderMirror, links: linksMirror };
+        }),
+      }));
     },
-    [updateTab],
+    [],
   );
 
   const open = useCallback(
@@ -128,8 +155,13 @@ export function useTabs() {
         snapshot: makePendingSnapshot(path),
         outline: [],
         render: null,
-        selection: null,
+        renders: {},
+        linksByPage: {},
         links: [],
+        selection: null,
+        selectionPage: null,
+        currentPage: page ?? 1,
+        scrollTarget: page ?? 1,
         zoom: 1,
         theme: "system",
         background: "#FFFFFF",
@@ -165,8 +197,8 @@ export function useTabs() {
         }));
         zoomRefs.current[tab.id] = tab.zoom;
         try {
-          const renderPromise = api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
           const outlinePromise = api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
+          const renderPromise = api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
           const linksPromise = api
             .getLinks(tab.id, tab.snapshot.current_page)
             .catch(() => [] as LinkAnnotation[]);
@@ -180,7 +212,26 @@ export function useTabs() {
             Promise.all([outlinePromise, renderPromise, linksPromise]),
             timeoutPromise,
           ]);
-          updateTab(tab.id, { outline, render, links, loading: false });
+          updateTab(tab.id, {
+            outline,
+            render,
+            links,
+            renders: { [tab.snapshot.current_page]: render },
+            linksByPage: { [tab.snapshot.current_page]: links },
+            loading: false,
+          });
+
+          // Continuous pages: render the remaining pages in the background so
+          // the user can scroll through the whole document (design.md:321).
+          // Pages populate `renders` progressively; failures of a non-first
+          // page are non-fatal and just leave a placeholder.
+          const total = tab.snapshot.page_count;
+          for (let p = 1; p <= total; p++) {
+            if (p === tab.snapshot.current_page) continue;
+            void renderPageInto(tab.id, p, tab.zoom).catch(() => {
+              /* leave placeholder for this page */
+            });
+          }
         } catch (err) {
           updateTab(tab.id, { loading: false, error: formatError(err) });
         }
@@ -190,7 +241,7 @@ export function useTabs() {
         return null;
       }
     },
-    [state.tabs, updateTab],
+    [state.tabs, updateTab, renderPageInto],
   );
 
   const closeTab = useCallback(
@@ -262,14 +313,21 @@ export function useTabs() {
       zoomRefs.current[id] = next;
       updateTab(id, { zoom: next, loading: true });
       try {
-        await renderForTab(id, tab.snapshot, next);
+        // Continuous pages: re-render every page at the new zoom so the whole
+        // stack stays sharp (design.md:321).
+        const total = tab.snapshot.page_count;
+        await Promise.all(
+          Array.from({ length: total }, (_, i) =>
+            renderPageInto(id, i + 1, next),
+          ),
+        );
         updateTab(id, { loading: false });
         persistPatch(id, { zoom: next });
       } catch (err) {
         updateTab(id, { loading: false, error: formatError(err) });
       }
     },
-    [state.tabs, renderForTab, updateTab, persistPatch],
+    [state.tabs, renderPageInto, updateTab, persistPatch],
   );
 
   const setTheme = useCallback(
@@ -304,16 +362,25 @@ export function useTabs() {
     async (id: string, page: number) => {
       const tab = state.tabs.find((t) => t.id === id);
       if (!tab) return;
-      updateTab(id, { loading: true });
       try {
         const snapshot = await api.navigateTo(id, { page, x: 0, y: 0 });
-        updateTab(id, { snapshot, loading: false });
-        await renderForTab(id, snapshot, zoomRefs.current[id] ?? tab.zoom);
+        updateTab(id, {
+          snapshot,
+          currentPage: snapshot.current_page,
+          scrollTarget: snapshot.current_page,
+          render: tab.renders[snapshot.current_page] ?? tab.render,
+          links: tab.linksByPage[snapshot.current_page] ?? tab.links,
+        });
+        // Ensure the destination page is rendered even if background batch is
+        // still in flight or the page was evicted.
+        if (!tab.renders[snapshot.current_page]) {
+          void renderPageInto(id, snapshot.current_page, zoomRefs.current[id] ?? tab.zoom);
+        }
       } catch (err) {
-        updateTab(id, { loading: false, error: formatError(err) });
+        updateTab(id, { error: formatError(err) });
       }
     },
-    [state.tabs, renderForTab, updateTab],
+    [state.tabs, renderPageInto, updateTab],
   );
 
   const back = useCallback(
@@ -322,20 +389,88 @@ export function useTabs() {
       if (!tab) return;
       try {
         const snapshot = await api.navigationBack(id);
-        updateTab(id, { snapshot });
-        await renderForTab(id, snapshot, zoomRefs.current[id] ?? tab.zoom);
+        updateTab(id, {
+          snapshot,
+          currentPage: snapshot.current_page,
+          scrollTarget: snapshot.current_page,
+          render: tab.renders[snapshot.current_page] ?? tab.render,
+          links: tab.linksByPage[snapshot.current_page] ?? tab.links,
+        });
+        if (!tab.renders[snapshot.current_page]) {
+          void renderPageInto(id, snapshot.current_page, zoomRefs.current[id] ?? tab.zoom);
+        }
       } catch (err) {
         updateTab(id, { error: formatError(err) });
       }
     },
-    [state.tabs, renderForTab, updateTab],
+    [state.tabs, renderPageInto, updateTab],
   );
 
+  /** Advance the current page locally (continuous scroll — no back-stack
+   *  entry, no IPC). Mirrors render/links from the maps. */
+  const setCurrentPage = useCallback(
+    (id: string, page: number) => {
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((t) => {
+          if (t.id !== id) return t;
+          if (page === t.currentPage) return t;
+          return {
+            ...t,
+            currentPage: page,
+            render: t.renders[page] ?? t.render,
+            links: t.linksByPage[page] ?? t.links,
+          };
+        }),
+      }));
+    },
+    [],
+  );
+
+  /** Scroll the reader to a page locally (continuous scroll — no back-stack
+   *  entry, no IPC, design.md:558). Updates the current page and sets a
+   *  scroll target the ContinuousView consumes. */
+  const scrollToPage = useCallback(
+    (id: string, page: number) => {
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((t) => {
+          if (t.id !== id) return t;
+          const total = t.snapshot.page_count;
+          const clamped = Math.max(1, Math.min(total || page, page));
+          if (clamped === t.currentPage && t.scrollTarget === clamped) return t;
+          return {
+            ...t,
+            currentPage: clamped,
+            scrollTarget: clamped,
+            render: t.renders[clamped] ?? t.render,
+            links: t.linksByPage[clamped] ?? t.links,
+          };
+        }),
+      }));
+    },
+    [],
+  );
+
+  const consumeScrollTarget = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      tabs: prev.tabs.map((t) =>
+        t.id === id && t.scrollTarget != null ? { ...t, scrollTarget: null } : t,
+      ),
+    }));
+  }, []);
+
   const selectText = useCallback(
-    async (id: string, anchor: ViewportPoint, focus: ViewportPoint) => {
+    async (
+      id: string,
+      page: number,
+      anchor: ViewportPoint,
+      focus: ViewportPoint,
+    ) => {
       try {
         const result = await api.hitTestSelection(id, anchor, focus);
-        updateTab(id, { selection: result });
+        updateTab(id, { selection: result, selectionPage: page });
       } catch (err) {
         updateTab(id, { error: formatError(err) });
       }
@@ -345,9 +480,16 @@ export function useTabs() {
 
   const clearSelection = useCallback(
     (id: string) => {
-      updateTab(id, { selection: null });
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((t) =>
+          t.id === id && (t.selection || t.selectionPage)
+            ? { ...t, selection: null, selectionPage: null }
+            : t,
+        ),
+      }));
     },
-    [updateTab],
+    [],
   );
 
   const copySelection = useCallback(
@@ -503,5 +645,8 @@ export function useTabs() {
     copySelection,
     openExternal,
     clearSettingsWarning,
+    setCurrentPage,
+    scrollToPage,
+    consumeScrollTarget,
   };
 }

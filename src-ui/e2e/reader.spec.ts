@@ -303,8 +303,8 @@ test.describe("reading key paths", () => {
       }),
     });
     await openPdf(page);
-    await expect(page.locator(".page-error")).toBeVisible({ timeout: 5000 });
-    await expect(page.locator(".page-error")).toContainText("Failed to load page image");
+    await expect(page.locator(".page-error").first()).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".page-error").first()).toContainText("Failed to load page image");
   });
 });
 

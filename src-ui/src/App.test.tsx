@@ -136,15 +136,21 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
 
     await waitFor(() => {
-      expect(screen.getByTestId("page-bitmap")).toBeInTheDocument();
+      expect(screen.getAllByTestId("page-bitmap").length).toBeGreaterThan(0);
     });
+    // Continuous scroll: PageDown advances the current page locally without
+    // entering the navigation back-stack (design.md:558).
+    const callsBefore = invokeMock.mock.calls.filter(
+      (c) => c[0] === "navigate_to",
+    ).length;
     fireEvent.keyDown(window, { key: "PageDown" });
     await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith("navigate_to", {
-        documentId: "sha256:paged",
-        location: { page: 2, x: 0, y: 0 },
-      });
+      expect(screen.getByTestId("page-indicator")).toHaveTextContent("2 / 5");
     });
+    const callsAfter = invokeMock.mock.calls.filter(
+      (c) => c[0] === "navigate_to",
+    ).length;
+    expect(callsAfter).toBe(callsBefore);
   });
 
   it("cancels text selection with Escape (design.md:385)", async () => {

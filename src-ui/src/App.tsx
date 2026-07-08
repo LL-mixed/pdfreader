@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
+import { ContinuousView } from "./components/ContinuousView";
 import { OutlineTree } from "./components/OutlineTree";
-import { PageView } from "./components/PageView";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
@@ -29,6 +29,9 @@ function App() {
     copySelection,
     openExternal,
     clearSettingsWarning,
+    setCurrentPage,
+    scrollToPage,
+    consumeScrollTarget,
   } = useTabs();
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
@@ -93,20 +96,21 @@ function App() {
   }, [open]);
 
   const handleSelect = (
+    page: number,
     anchor: { x: number; y: number },
     focus: { x: number; y: number },
     viewport: { width: number; height: number },
   ) => {
     if (!id || !snapshot) return;
     const viewportFor = (p: { x: number; y: number }) => ({
-      page: snapshot.current_page,
+      page,
       x: p.x,
       y: p.y,
       zoom: activeTab.zoom,
       viewport_width: viewport.width,
       viewport_height: viewport.height,
     });
-    void selectText(id, viewportFor(anchor), viewportFor(focus));
+    void selectText(id, page, viewportFor(anchor), viewportFor(focus));
   };
 
   const handlePick = async () => {
@@ -118,7 +122,20 @@ function App() {
     }
   };
 
-  // Keyboard page navigation (design.md:719).
+  /** Jump to an adjacent page locally (continuous scroll — no back-stack
+   *  entry, design.md:558). */
+  const jumpPage = (delta: number) => {
+    if (!id || !activeTab) return;
+    const total = activeTab.snapshot.page_count;
+    if (total <= 0) return;
+    const next = Math.max(1, Math.min(total, activeTab.currentPage + delta));
+    if (next !== activeTab.currentPage) {
+      scrollToPage(id, next);
+    }
+  };
+
+  // Keyboard page navigation (design.md:719). In continuous mode this advances
+  // the current page locally without entering the navigation back-stack.
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (!id || !snapshot) return;
@@ -138,22 +155,24 @@ function App() {
       }
       if (e.key === "PageDown" || e.key === "ArrowDown" || e.key === "ArrowRight") {
         e.preventDefault();
-        const next = Math.min(snapshot.current_page + 1, snapshot.page_count);
-        if (next !== snapshot.current_page) void goTo(id, next);
+        jumpPage(1);
       } else if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "ArrowLeft") {
         e.preventDefault();
-        const prev = Math.max(snapshot.current_page - 1, 1);
-        if (prev !== snapshot.current_page) void goTo(id, prev);
+        jumpPage(-1);
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [id, snapshot, activeTab?.selection, clearSelection, goTo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, snapshot, activeTab?.selection, activeTab?.currentPage, clearSelection]);
+
+  const themeAttr = activeTab?.theme ?? "light";
+  const recentPaths = recent.map((r) => r.path);
 
   return (
     <div
       className={`app ${fullscreen ? "fullscreen" : ""}`}
-      data-theme={activeTab?.theme ?? "light"}
+      data-theme={themeAttr}
       style={{
         fontFamily: activeTab?.fontFamily ?? undefined,
         fontSize: activeTab?.uiFontScale
@@ -218,21 +237,15 @@ function App() {
 
       {activeTab && !fullscreen && (
         <Toolbar
-          page={snapshot?.current_page ?? 0}
+          page={activeTab.currentPage}
           pageCount={snapshot?.page_count ?? 0}
           canGoBack={snapshot?.can_go_back ?? false}
           zoom={activeTab.zoom}
           onZoomIn={() => id && void setZoom(id, activeTab.zoom + 0.25)}
           onZoomOut={() => id && void setZoom(id, activeTab.zoom - 0.25)}
           onBack={() => id && void back(id)}
-          onPrevPage={() =>
-            id && snapshot && void goTo(id, Math.max(snapshot.current_page - 1, 1))
-          }
-          onNextPage={() =>
-            id &&
-            snapshot &&
-            void goTo(id, Math.min(snapshot.current_page + 1, snapshot.page_count))
-          }
+          onPrevPage={() => jumpPage(-1)}
+          onNextPage={() => jumpPage(1)}
         />
       )}
 
@@ -270,57 +283,34 @@ function App() {
             )}
           </aside>
         )}
-        <main
-          className="reader"
-          style={{ background: activeTab?.background }}
-          data-theme={activeTab?.theme}
-          onClick={() => id && clearSelection(id)}
-        >
-          <PageView
-            render={activeTab?.render ?? null}
-            selection={activeTab?.selection ?? null}
-            links={activeTab?.links ?? []}
-            geometry={snapshot?.geometry ?? null}
-            loading={activeTab?.loading ?? false}
-            error={activeTab?.error ?? null}
-            onSelectStart={() => id && clearSelection(id)}
-            onSelect={handleSelect}
-            onNavigateLink={(page) => id && void goTo(id, page)}
-            onOpenExternalLink={(url) => void openExternal(url)}
-          />
-          {activeTab?.selection && id && (
-            <button
-              type="button"
-              className="copy-button"
-              onClick={() => void copySelection(id)}
-            >
-              Copy
-            </button>
-          )}
-          {activeTab?.copyFeedback && (
-            <div className="copy-feedback" role="status" aria-live="polite">
-              {activeTab.copyFeedback}
-            </div>
-          )}
-          {!activeTab && recent.length > 0 && (
-            <div className="recent-docs" data-testid="recent-docs">
-              <h2>Recent documents</h2>
-              <ul>
-                {recent.map((doc) => (
-                  <li key={doc.path}>
-                    <button
-                      type="button"
-                      className="recent-doc"
-                      onClick={() => void open(doc.path)}
-                    >
-                      {doc.path}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </main>
+        <ContinuousView
+          hasDocument={!!activeTab}
+          pageCount={snapshot?.page_count ?? 0}
+          currentPage={activeTab?.currentPage ?? 0}
+          pageWidthPt={snapshot?.geometry.width_pt ?? 0}
+          pageHeightPt={snapshot?.geometry.height_pt ?? 0}
+          zoom={activeTab?.zoom ?? 1}
+          renders={activeTab?.renders ?? {}}
+          linksByPage={activeTab?.linksByPage ?? {}}
+          selection={activeTab?.selection ?? null}
+          selectionPage={activeTab?.selectionPage ?? null}
+          scrollTarget={activeTab?.scrollTarget ?? null}
+          loading={activeTab?.loading ?? false}
+          error={activeTab?.error ?? null}
+          theme={themeAttr}
+          background={activeTab?.background ?? ""}
+          recentPaths={recentPaths}
+          onSelectStart={() => id && clearSelection(id)}
+          onSelect={handleSelect}
+          onNavigateLink={(page) => id && void goTo(id, page)}
+          onOpenExternalLink={(url) => void openExternal(url)}
+          onCurrentPageChange={(page) => id && setCurrentPage(id, page)}
+          onConsumeScrollTarget={() => id && consumeScrollTarget(id)}
+          onClearSelection={() => id && clearSelection(id)}
+          onOpenRecent={(p) => void open(p)}
+          onCopy={() => id && void copySelection(id)}
+          copyFeedback={activeTab?.copyFeedback ?? null}
+        />
       </div>
     </div>
   );

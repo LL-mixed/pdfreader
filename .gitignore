@@ -26,4 +26,4 @@ req.md
 # flow tool state
 aflow/*
 
-aflows/*
+aflows/*.DS_Store
