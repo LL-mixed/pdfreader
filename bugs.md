@@ -105,7 +105,9 @@ commit：见本次 `fix(reader): drop stale-scale page renders` — 根因是竞
 当前设置背景色看起来是个pdf 内容显示区加了一层带颜色的呕吐明蒙版，这是背景色吗？
 所谓的背景色，是只在渲染显示 pdf 文件的时候，每个页面的背景色啊
 
-status：open
+status：fixed
+
+commit：见本次 `fix(render): paint page background via PDFium clear colour` — 根因：上一个修复用 CSS `mix-blend-mode: multiply` 给整页位图（含文字/图片）染色，所以看起来像一层带色蒙版。正确做法是在渲染时让 PDFium 把位图清成目标颜色（`PdfRenderConfig::set_clear_color`），页面内容再正常叠画上去——只有空白处变成所选底色，文字像素保持原样。`render_page` 全链路（core → session → Tauri command → CLI `--background` → UI）新增可选背景色参数；缓存文件名纳入 `bg-RRGGBB` 以保证换色时 `<img>` 真正重载；`setBackground` 改为重渲全部页面（带背景竞态丢弃）。CSS 去掉 multiply/isolation。15 单测 + 58 JS 单测 + 10 e2e 全绿。
 
 
 # 当前是 UI font 和 UI font scale，但是为啥不是pdf 文档字体设置？

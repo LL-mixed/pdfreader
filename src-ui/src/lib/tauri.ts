@@ -41,8 +41,18 @@ export const getLinks = (documentId: string, page: number) =>
 export const getPageGeometry = (documentId: string, page: number) =>
   invoke<PageGeometry>("get_page_geometry", { documentId, page });
 
-export const renderPage = (documentId: string, page: number, scale: number) =>
-  invoke<RenderResult>("render_page", { documentId, page, scale });
+export const renderPage = (
+  documentId: string,
+  page: number,
+  scale: number,
+  background?: string,
+) =>
+  invoke<RenderResult>("render_page", {
+    documentId,
+    page,
+    scale,
+    background: background ?? null,
+  });
 
 export const getTextLayer = (documentId: string, page: number) =>
   invoke<TextRun[]>("get_text_layer", { documentId, page });

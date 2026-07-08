@@ -447,7 +447,7 @@ fn bench_open(fixture: &str, runs: u32) -> Result<(), Box<dyn std::error::Error>
 
         let t = Instant::now();
         let _ = doc
-            .render_page(PageNumber::new(1), 1.0)
+            .render_page(PageNumber::new(1), 1.0, None)
             .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
         let render = t.elapsed().as_micros();
 
@@ -535,7 +535,7 @@ mod tests {
 
         let doc = pdfreader_pdf::Document::open(&pdf).unwrap();
         let rendered = doc
-            .render_page(pdfreader_core::types::PageNumber::new(1), 1.0)
+            .render_page(pdfreader_core::types::PageNumber::new(1), 1.0, None)
             .unwrap();
         let out = golden.join("single_page_text_p1.png");
         fs::write(&out, &rendered.bytes).unwrap();

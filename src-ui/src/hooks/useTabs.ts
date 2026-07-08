@@ -95,8 +95,9 @@ function makePendingSnapshot(path: string): DocumentSessionSnapshot {
   };
 }
 
-type ZoomMap = { [id: string]: number };
-type DebounceMap = { [id: string]: ReturnType<typeof setTimeout> };
+  type ZoomMap = { [id: string]: number };
+  type BgMap = { [id: string]: string };
+  type DebounceMap = { [id: string]: ReturnType<typeof setTimeout> };
 
 export function useTabs() {
   const [state, setState] = useState<TabsState>({
@@ -105,6 +106,7 @@ export function useTabs() {
     settingsWarning: null,
   });
   const zoomRefs = useRef<ZoomMap>({});
+  const bgRefs = useRef<BgMap>({});
   const debounceRefs = useRef<DebounceMap>({});
   const pendingIdRef = useRef(0);
 
@@ -134,14 +136,17 @@ export function useTabs() {
    *  wrong scale. We drop any render whose requested scale no longer matches
    *  the tab's current desired zoom (`zoomRefs`). */
   const renderPageInto = useCallback(
-    async (id: string, page: number, scale: number) => {
-      const render = await api.renderPage(id, page, scale);
+    async (id: string, page: number, scale: number, background: string) => {
+      const render = await api.renderPage(id, page, scale, background);
       const links = await api
         .getLinks(id, page)
         .catch(() => [] as LinkAnnotation[]);
-      // Drop renders requested at a zoom the user has since moved away from.
+      // Drop renders requested at a zoom/background the user has since moved
+      // away from (Bug 12 zoom race + background re-render race).
       const desired = zoomRefs.current[id];
+      const desiredBg = bgRefs.current[id];
       if (desired !== undefined && Math.abs(desired - scale) > 1e-6) return;
+      if (desiredBg !== undefined && desiredBg !== background) return;
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {
@@ -207,9 +212,15 @@ export function useTabs() {
           activeId: tab.id,
         }));
         zoomRefs.current[tab.id] = tab.zoom;
+        bgRefs.current[tab.id] = tab.background;
         try {
           const outlinePromise = api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
-          const renderPromise = api.renderPage(tab.id, tab.snapshot.current_page, tab.zoom);
+          const renderPromise = api.renderPage(
+            tab.id,
+            tab.snapshot.current_page,
+            tab.zoom,
+            tab.background,
+          );
           const linksPromise = api
             .getLinks(tab.id, tab.snapshot.current_page)
             .catch(() => [] as LinkAnnotation[]);
@@ -239,7 +250,7 @@ export function useTabs() {
           const total = tab.snapshot.page_count;
           for (let p = 1; p <= total; p++) {
             if (p === tab.snapshot.current_page) continue;
-            void renderPageInto(tab.id, p, tab.zoom).catch(() => {
+            void renderPageInto(tab.id, p, tab.zoom, tab.background).catch(() => {
               /* leave placeholder for this page */
             });
           }
@@ -293,6 +304,7 @@ export function useTabs() {
         return { tabs, activeId, settingsWarning: warning ?? prev.settingsWarning };
       });
       delete zoomRefs.current[id];
+      delete bgRefs.current[id];
       if (debounceRefs.current[id]) clearTimeout(debounceRefs.current[id]);
       delete debounceRefs.current[id];
     },
@@ -329,7 +341,7 @@ export function useTabs() {
         const total = tab.snapshot.page_count;
         await Promise.all(
           Array.from({ length: total }, (_, i) =>
-            renderPageInto(id, i + 1, next),
+            renderPageInto(id, i + 1, next, tab.background),
           ),
         );
         updateTab(id, { loading: false });
@@ -349,10 +361,30 @@ export function useTabs() {
   );
 
   const setBackground = useCallback(
-    (id: string, background: string) => {
-      persistPatch(id, { background });
+    async (id: string, background: string) => {
+      const tab = state.tabs.find((t) => t.id === id);
+      if (!tab) return;
+      // The paper colour is baked into the bitmap at render time, so a change
+      // must re-render every page (not just restyle). Track the desired
+      // background in a ref so stale in-flight renders are dropped before they
+      // clobber the fresh ones.
+      bgRefs.current[id] = background;
+      updateTab(id, { background, loading: true });
+      try {
+        const total = tab.snapshot.page_count;
+        const zoom = zoomRefs.current[id] ?? tab.zoom;
+        await Promise.all(
+          Array.from({ length: total }, (_, i) =>
+            renderPageInto(id, i + 1, zoom, background),
+          ),
+        );
+        updateTab(id, { loading: false });
+        persistPatch(id, { background });
+      } catch (err) {
+        updateTab(id, { loading: false, error: formatError(err) });
+      }
     },
-    [persistPatch],
+    [state.tabs, renderPageInto, updateTab, persistPatch],
   );
 
   const setFontFamily = useCallback(
@@ -385,7 +417,12 @@ export function useTabs() {
         // Ensure the destination page is rendered even if background batch is
         // still in flight or the page was evicted.
         if (!tab.renders[snapshot.current_page]) {
-          void renderPageInto(id, snapshot.current_page, zoomRefs.current[id] ?? tab.zoom);
+          void renderPageInto(
+            id,
+            snapshot.current_page,
+            zoomRefs.current[id] ?? tab.zoom,
+            tab.background,
+          );
         }
       } catch (err) {
         updateTab(id, { error: formatError(err) });
@@ -408,7 +445,12 @@ export function useTabs() {
           links: tab.linksByPage[snapshot.current_page] ?? tab.links,
         });
         if (!tab.renders[snapshot.current_page]) {
-          void renderPageInto(id, snapshot.current_page, zoomRefs.current[id] ?? tab.zoom);
+          void renderPageInto(
+            id,
+            snapshot.current_page,
+            zoomRefs.current[id] ?? tab.zoom,
+            tab.background,
+          );
         }
       } catch (err) {
         updateTab(id, { error: formatError(err) });
@@ -607,6 +649,10 @@ export function useTabs() {
         if (zoomRefs.current[payload.old_document_id] !== undefined) {
           zoomRefs.current[payload.new_document_id] = zoomRefs.current[payload.old_document_id];
           delete zoomRefs.current[payload.old_document_id];
+        }
+        if (bgRefs.current[payload.old_document_id] !== undefined) {
+          bgRefs.current[payload.new_document_id] = bgRefs.current[payload.old_document_id];
+          delete bgRefs.current[payload.old_document_id];
         }
         if (debounceRefs.current[payload.old_document_id] !== undefined) {
           debounceRefs.current[payload.new_document_id] = debounceRefs.current[payload.old_document_id];

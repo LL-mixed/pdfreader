@@ -286,7 +286,18 @@ impl Document {
     ///
     /// The page is rendered at its native size multiplied by `scale` and
     /// written to a PNG-encoded byte buffer.
-    pub fn render_page(&self, page: PageNumber, scale: f64) -> Result<RenderedPage, PdfError> {
+    ///
+    /// When `background` is `Some(color)`, PDFium clears the destination
+    /// bitmap to that colour before drawing the page content on top. This is
+    /// the page's true paper colour — only the empty/white areas adopt it,
+    /// text and images keep their original pixels (unlike a CSS tint which
+    /// would darken the content too). `None` keeps PDFium's default white.
+    pub fn render_page(
+        &self,
+        page: PageNumber,
+        scale: f64,
+        background: Option<&pdfreader_core::types::Color>,
+    ) -> Result<RenderedPage, PdfError> {
         self.with_pdfium(|doc| {
             let page_index = Self::page_index(doc, page)?;
             let pdf_page =
@@ -297,9 +308,14 @@ impl Document {
                         reason: err.to_string(),
                     })?;
 
-            let config = PdfRenderConfig::new()
+            let mut config = PdfRenderConfig::new()
                 .set_target_width((pdf_page.width().value as f64 * scale) as i32)
                 .set_maximum_height((pdf_page.height().value as f64 * scale) as i32);
+            if let Some(color) = background {
+                if let Some(pdf_color) = pdf_color_from_hex(color.as_str()) {
+                    config = config.set_clear_color(pdf_color);
+                }
+            }
 
             let bitmap =
                 pdf_page
@@ -365,6 +381,21 @@ impl Document {
         }
         Ok(page_index)
     }
+}
+
+/// Parse a `#RRGGBB` hex colour into a fully opaque PDFium clear colour.
+/// Returns `None` for malformed input so the caller can fall back to the
+/// default white rather than failing an entire render over a bad setting.
+fn pdf_color_from_hex(value: &str) -> Option<PdfColor> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' {
+        return None;
+    }
+    let hex = std::str::from_utf8(&bytes[1..]).ok()?;
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some(PdfColor::new(r, g, b, 255))
 }
 
 fn bind_pdfium() -> Result<std::sync::Arc<std::sync::Mutex<Pdfium>>, PdfError> {
@@ -475,7 +506,7 @@ mod tests {
         pdfreader_testkit::single_page_text(&path, "Hello PDF").unwrap();
 
         let doc = Document::open(&path).unwrap();
-        match doc.render_page(PageNumber::new(99), 1.0) {
+        match doc.render_page(PageNumber::new(99), 1.0, None) {
             Err(PdfError::InvalidPage { .. }) => {}
             other => panic!("expected InvalidPage, got {other:?}"),
         }
@@ -494,10 +525,59 @@ mod tests {
         let doc = Document::open(&path).unwrap();
         assert_eq!(doc.page_count().unwrap(), 1);
 
-        let rendered = doc.render_page(PageNumber::new(1), 1.0).unwrap();
+        let rendered = doc.render_page(PageNumber::new(1), 1.0, None).unwrap();
         assert!(rendered.bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         assert!(rendered.width > 0);
         assert!(rendered.height > 0);
+    }
+
+    #[test]
+    fn render_with_background_tints_the_blank_page() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blank.pdf");
+        pdfreader_testkit::blank_pages(&path, 1).unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let red = pdfreader_core::types::Color::new("#FF0000".to_string());
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, Some(&red))
+            .unwrap();
+        // Decode and sample a corner pixel — a blank page cleared to red must
+        // be dominantly red, not white.
+        let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+        let pixel = img.get_pixel(2, 2);
+        assert!(
+            pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60,
+            "expected red background, got rgb({}, {}, {})",
+            pixel[0],
+            pixel[1],
+            pixel[2]
+        );
+    }
+
+    #[test]
+    fn render_with_white_background_matches_no_background() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blank.pdf");
+        pdfreader_testkit::blank_pages(&path, 1).unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let white = pdfreader_core::types::Color::new("#FFFFFF".to_string());
+        let a = doc.render_page(PageNumber::new(1), 1.0, None).unwrap();
+        let b = doc
+            .render_page(PageNumber::new(1), 1.0, Some(&white))
+            .unwrap();
+        assert_eq!(a.bytes, b.bytes);
     }
 
     #[test]

@@ -651,37 +651,46 @@ impl SessionRegistry {
 
     /// `render_page` (`design.md:148`): render into the cache root and return
     /// a URL + pixel size. The cache root is `StorePaths::cache_dir()`.
+    ///
+    /// `background` (`#RRGGBB`) is applied as the page's true paper colour by
+    /// PDFium's clear step; pass `None` for the default white.
     pub fn render_page(
         &mut self,
         id: &DocumentId,
         page: PageNumber,
         scale: f64,
+        background: Option<&str>,
     ) -> CommandResult<RenderResult> {
         let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
             .get_mut(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
+        let bg_color = background.and_then(|hex| {
+            pdfreader_core::types::Color::is_valid(hex)
+                .then(|| pdfreader_core::types::Color::new(hex.to_string()))
+        });
         let RenderedPage {
             width,
             height,
             bytes,
             ..
-        } = open.document.render_page(page, scale)?;
+        } = open.document.render_page(page, scale, bg_color.as_ref())?;
         open.render_revision = open.render_revision.saturating_add(1);
 
         let dir = self.paths.cache_dir().join(live_id.to_string());
         std::fs::create_dir_all(&dir)?;
-        let file = dir.join(format!("page-{}-scale-{scale}.png", page.get()));
+        // Fold the background colour into the cache key so a changed paper
+        // colour produces a new URL and the <img> actually reloads, instead of
+        // the browser serving the stale same-URL bitmap.
+        let bg_tag = background.unwrap_or("FFFFFF").trim_start_matches('#');
+        let name = format!("page-{}-scale-{scale}-bg-{bg_tag}.png", page.get());
+        let file = dir.join(&name);
         std::fs::write(&file, &bytes)?;
         // Tauri custom protocols on macOS/Linux are loaded as
         // `<scheme>://localhost/<path>`, so keep the URL in that shape while
         // still hiding the absolute cache path from the frontend.
-        let cache_url = format!(
-            "cache://localhost/{}/page-{}-scale-{scale}.png",
-            live_id,
-            page.get()
-        );
+        let cache_url = format!("cache://localhost/{}/{}", live_id, name);
         Ok(RenderResult {
             cache_url,
             page: page.get(),
@@ -1130,7 +1139,7 @@ mod tests {
         let mut reg = SessionRegistry::with_home(home.clone());
         let snap = reg.open(&pdf, None).unwrap();
         let id = DocumentId::new(snap.document_id.clone());
-        reg.render_page(&id, PageNumber::new(1), 1.0).unwrap();
+        reg.render_page(&id, PageNumber::new(1), 1.0, None).unwrap();
 
         let cache_dir = home.join("cache").join(id.to_string());
         assert!(cache_dir.exists(), "cache dir should exist after render");
@@ -1273,7 +1282,7 @@ mod tests {
         let mut reg = SessionRegistry::with_home(home.clone());
         let snap = reg.open(&pdf, None).unwrap();
         let id = DocumentId::new(snap.document_id.clone());
-        let result = reg.render_page(&id, PageNumber::new(1), 1.0).unwrap();
+        let result = reg.render_page(&id, PageNumber::new(1), 1.0, None).unwrap();
         assert!(
             result.cache_url.starts_with("cache://localhost/"),
             "cache_url must use Tauri's scoped custom protocol shape, got: {}",
@@ -1286,11 +1295,54 @@ mod tests {
         let expected_file = home
             .join("cache")
             .join(id.to_string())
-            .join("page-1-scale-1.png");
+            .join("page-1-scale-1-bg-FFFFFF.png");
         assert!(
             expected_file.exists(),
             "expected cached PNG at {expected_file:?}"
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn render_page_background_changes_cache_key_and_pixels() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("blank.pdf");
+        pdfreader_testkit::blank_pages(&pdf, 1).unwrap();
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+        let white = reg
+            .render_page(&id, PageNumber::new(1), 1.0, Some("#FFFFFF"))
+            .unwrap();
+        let red = reg
+            .render_page(&id, PageNumber::new(1), 1.0, Some("#FF0000"))
+            .unwrap();
+        assert_ne!(white.cache_url, red.cache_url, "background must change URL");
+        assert!(
+            red.cache_url.ends_with("bg-FF0000.png"),
+            "got {}",
+            red.cache_url
+        );
+        // The red render must actually differ from the white render — proving
+        // the paper colour reached PDFium rather than being ignored.
+        let white_bytes = std::fs::read(
+            home.join("cache")
+                .join(id.to_string())
+                .join("page-1-scale-1-bg-FFFFFF.png"),
+        )
+        .unwrap();
+        let red_bytes = std::fs::read(
+            home.join("cache")
+                .join(id.to_string())
+                .join("page-1-scale-1-bg-FF0000.png"),
+        )
+        .unwrap();
+        assert_ne!(white_bytes, red_bytes, "background must alter the bitmap");
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1700,7 +1752,7 @@ mod tests {
         }
 
         let rendered = reg
-            .render_page(&transient, PageNumber::new(1), 1.0)
+            .render_page(&transient, PageNumber::new(1), 1.0, None)
             .expect("old transient id must resolve to the live stable session");
         assert!(rendered.cache_url.starts_with("cache://localhost/"));
         assert!(rendered.width > 0);

@@ -63,6 +63,7 @@ describe("useDocument", () => {
       documentId: "doc-1",
       page: 1,
       scale: 1,
+      background: null,
     });
   });
 
@@ -100,6 +101,7 @@ describe("useDocument", () => {
       documentId: "doc-1",
       page: 1,
       scale: 1.25,
+      background: null,
     });
 
     act(() => {

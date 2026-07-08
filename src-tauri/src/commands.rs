@@ -145,12 +145,14 @@ pub fn render_page(
     document_id: String,
     page: usize,
     scale: f64,
+    background: Option<String>,
 ) -> CommandResult<RenderResult> {
     let mut reg = lock(&state)?;
     let result = reg.render_page(
         &pdfreader_core::types::DocumentId::new(document_id),
         PageNumber::new(page),
         scale,
+        background.as_deref(),
     );
     poll_and_emit(&app, &mut reg);
     match result {

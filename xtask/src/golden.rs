@@ -135,7 +135,7 @@ fn check_one(
 fn render_first_page(pdf: &Path) -> Result<Vec<u8>, String> {
     let doc = Document::open(pdf).map_err(|e| e.to_string())?;
     let rendered = doc
-        .render_page(PageNumber::new(1), 1.0)
+        .render_page(PageNumber::new(1), 1.0, None)
         .map_err(|e| e.to_string())?;
     Ok(rendered.bytes)
 }

@@ -57,6 +57,8 @@ pub enum Commands {
         #[arg(long)]
         scale: Option<f64>,
         #[arg(long)]
+        background: Option<String>,
+        #[arg(long)]
         out: Option<PathBuf>,
     },
     /// List recently opened documents from the global config.
@@ -115,8 +117,9 @@ pub fn run(cli: Cli) -> Result<()> {
             file,
             page,
             scale,
+            background,
             out,
-        }) => render(file, page, scale, out),
+        }) => render(file, page, scale, background, out),
         Some(Commands::Recent {}) => list_recent(),
         Some(Commands::Fonts {}) => list_fonts(),
         None => bail!("no subcommand provided"),
@@ -374,6 +377,7 @@ fn render(
     file: PathBuf,
     page: Option<usize>,
     scale: Option<f64>,
+    background: Option<String>,
     out: Option<PathBuf>,
 ) -> Result<()> {
     let page = PageNumber::new(page.unwrap_or(1));
@@ -381,9 +385,18 @@ fn render(
     if !(0.0..=10.0).contains(&scale) {
         bail!("scale must be between 0.0 and 10.0");
     }
+    let bg = match background.as_deref() {
+        Some(hex) => {
+            if !pdfreader_core::types::Color::is_valid(hex) {
+                bail!("invalid background color '{hex}' (expected #RRGGBB)");
+            }
+            Some(pdfreader_core::types::Color::new(hex.to_string()))
+        }
+        None => None,
+    };
     let doc = Document::open(&file).map_err(|err| anyhow::anyhow!("{err}"))?;
     let rendered = doc
-        .render_page(page, scale)
+        .render_page(page, scale, bg.as_ref())
         .map_err(|err| anyhow::anyhow!("{err}"))
         .with_context(|| format!("render page {} of '{}'", page.get(), file.display()))?;
     match out {

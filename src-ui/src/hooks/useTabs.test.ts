@@ -145,6 +145,41 @@ describe("useTabs", () => {
     expect(result.current.state.settingsWarning).toContain("disk full");
   });
 
+  it("re-renders every page with the new background when setBackground is called", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") return Promise.resolve(render1);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "settings_set") return Promise.resolve(snapshot);
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    const id = result.current.state.tabs[0].id;
+    // Drain the open flow's background batch renders (pages 2..3).
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    invoke.mockClear();
+
+    await act(async () => {
+      await result.current.setBackground(id, "#FF0000");
+    });
+
+    await waitFor(() => expect(result.current.state.tabs[0].loading).toBe(false));
+    expect(result.current.state.tabs[0].background).toBe("#FF0000");
+    const renderCalls = invoke.mock.calls.filter((c) => c[0] === "render_page");
+    // 3-page document → 3 re-renders, each carrying the new paper colour.
+    expect(renderCalls).toHaveLength(3);
+    for (const call of renderCalls) {
+      expect((call[1] as { background: string }).background).toBe("#FF0000");
+    }
+  });
+
   it("closes a pending tab without invoking close_document", async () => {
     invoke.mockImplementation((cmd: string) => {
       if (cmd === "open_document") return new Promise(() => {});
