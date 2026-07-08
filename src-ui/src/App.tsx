@@ -84,30 +84,57 @@ function App() {
   // Drag-and-drop file opening (design.md:183). Tauri 2 surfaces webview drag
   // events via getCurrentWebview().onDragDropEvent; outside the shell the call
   // rejects and we skip wiring.
+  //
+  // The listener is registered ONCE (mount-only) and reads the latest `open`
+  // through a ref. Previously the effect depended on `open`, which is recreated
+  // whenever `state.tabs` changes; each drop mutated tabs → `open` changed →
+  // the effect re-ran and tried to clean up, but the async `unlisten` was still
+  // undefined at cleanup time, so stale listeners leaked. One drop then fired
+  // every accumulated listener, spawning many tabs and cascading until the app
+  // crashed (Bug 4). The ref + mount-once pattern keeps exactly one listener.
+  const openRef = useRef(open);
+  openRef.current = open;
+  const openingPathsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let cancelled = false;
     (async () => {
       try {
         const { getCurrentWebview } = await import("@tauri-apps/api/webview");
         const webview = getCurrentWebview();
-        unlisten = await webview.onDragDropEvent((event) => {
+        const stop = await webview.onDragDropEvent((event) => {
           if (event.payload.type !== "drop") return;
           const paths: unknown = (event.payload as { paths?: unknown }).paths;
           if (!Array.isArray(paths)) return;
           for (const p of paths) {
-            if (typeof p === "string" && p.toLowerCase().endsWith(".pdf")) {
-              void open(p);
+            if (typeof p !== "string" || !p.toLowerCase().endsWith(".pdf")) {
+              continue;
             }
+            // Defensive dedupe: if the same path is already being opened
+            // (e.g. duplicate drop events), skip so we don't stack pending
+            // tabs before the backend path-dedup resolves.
+            if (openingPathsRef.current.has(p)) continue;
+            openingPathsRef.current.add(p);
+            void openRef.current(p).finally(() => {
+              openingPathsRef.current.delete(p);
+            });
           }
         });
+        if (cancelled) {
+          // Registered after the component unmounted/effect tore down; undo.
+          stop();
+        } else {
+          unlisten = stop;
+        }
       } catch {
         // Not in a Tauri shell (tests); drag-drop is unavailable.
       }
     })();
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
-  }, [open]);
+  }, []);
 
   const handleSelect = (
     page: number,

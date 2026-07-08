@@ -20,6 +20,7 @@ const { dropState } = vi.hoisted(() => ({
     handler: null as
       | ((event: { payload: { type: string; paths?: unknown } }) => void)
       | null,
+    registerCount: 0,
   },
 }));
 
@@ -29,6 +30,7 @@ vi.mock("@tauri-apps/api/webview", () => ({
       cb: (event: { payload: { type: string; paths?: unknown } }) => void,
     ) => {
       dropState.handler = cb;
+      dropState.registerCount += 1;
       return Promise.resolve(() => {
         dropState.handler = null;
       });
@@ -45,6 +47,7 @@ describe("App", () => {
       return Promise.reject(new Error(`unhandled invoke ${cmd}`));
     });
     dropState.handler = null;
+    dropState.registerCount = 0;
   });
 
   /** Open-file controls now live behind the application Menu (Bug 9). */
@@ -214,6 +217,68 @@ describe("App", () => {
         page: null,
       });
     });
+  });
+
+  it("registers the drop listener once and dedupes concurrent drops (Bug 4)", async () => {
+    const droppedSnapshot = {
+      document_id: "sha256:dup",
+      path: "/books/dup.pdf",
+      page_count: 1,
+      current_page: 1,
+      geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+      can_go_back: false,
+      zoom: 1.0,
+      theme: "light",
+      background: "#ffffff",
+      font_family: null,
+      pdf_font_family: null,
+      ui_font_scale: 1.0,
+    };
+    // Delay open_document so a second drop can arrive while the first is still
+    // in flight, exercising the concurrent-open dedupe guard.
+    let resolveOpen: (v: unknown) => void = () => {};
+    const openPromise = new Promise((res) => {
+      resolveOpen = res;
+    });
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_recent") return Promise.resolve([]);
+      if (cmd === "list_fonts") return Promise.resolve(["Helvetica"]);
+      if (cmd === "open_document") return openPromise;
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page")
+        return Promise.resolve({
+          cache_url: "data:image/png;base64,iVBORw0KGgo=",
+          page: 1,
+          scale: 1.0,
+          width: 100,
+          height: 100,
+          content_revision: 1,
+        });
+      if (cmd === "get_links") return Promise.resolve([]);
+      return Promise.reject(new Error(`unhandled invoke ${cmd}`));
+    });
+
+    render(<App />);
+    await waitFor(() => expect(dropState.handler).not.toBeNull());
+    const mountedRegistrations = dropState.registerCount;
+    expect(mountedRegistrations).toBe(1);
+
+    // Two synchronous drops of the SAME path before the first resolves: the
+    // in-flight guard collapses them into a single open_document call.
+    dropState.handler!({ payload: { type: "drop", paths: ["/books/dup.pdf"] } });
+    dropState.handler!({ payload: { type: "drop", paths: ["/books/dup.pdf"] } });
+
+    // Let the open finish, then flush UI updates.
+    resolveOpen(droppedSnapshot);
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.filter((c) => c[0] === "open_document").length,
+      ).toBe(1);
+    });
+
+    // The listener must NOT have been re-registered despite the tab state
+    // changing (the original root cause of the recursive cascade).
+    expect(dropState.registerCount).toBe(1);
   });
 
   it("fits the page width to the reader on open (Bug 8)", async () => {

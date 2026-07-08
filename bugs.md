@@ -140,7 +140,9 @@ commit：见本次 `fix(ui): make the outline sidebar resizable` — 在 `.main`
 
 看起来像是一直在递归打开很多个拖进来的 pdf 然后 crash 了
 
-status：open
+status：fixed
+
+commit：见本次 `fix(reader): stop drag-drop listener leak that cascaded into crashes` — 根因：拖放的 `useEffect` 依赖 `[open]`，而 `open` 的 `useCallback` 依赖 `state.tabs`，于是「drop → open → 新增 pending tab → state.tabs 变 → open 重建 → effect 重跑」。effect 的 cleanup 同步执行时 `unlisten` 还停在 async 注册阶段、仍是 undefined，旧监听器永远不被注销，泄漏累积；下一次 drop 触发全部已累积的监听器 → N 次 open → N 次 state 变更 → 指数级重注册 → crash。修复：改用 `openRef`（每次渲染同步刷新最新 `open`），effect 改为 mount-once（`[]` 依赖），全程只注册一个监听器，并加 `cancelled` 标志保证即便组件在 async 注册完成前卸载也能正确收尾。另加同路径并发打开去重（`openingPathsRef` Set）防止首个 open 尚未 resolve 时重复 drop 堆积 pending tab。新增 Bug 4 用例：断言注册次数始终为 1，且同路径连发两次 drop 只产生一次 `open_document`。69 单测全绿。
 
 # 无法通过标题栏拖动窗口
 
