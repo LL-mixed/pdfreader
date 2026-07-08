@@ -58,6 +58,7 @@ export interface DocumentSessionSnapshot {
   theme: Theme;
   background: string;
   font_family: string | null;
+  pdf_font_family: string | null;
   ui_font_scale: number;
 }
 
@@ -93,6 +94,7 @@ export interface ReadingSettings {
   theme: Theme;
   background: string;
   font_family: string | null;
+  pdf_font_family: string | null;
   ui_font_scale: number;
 }
 

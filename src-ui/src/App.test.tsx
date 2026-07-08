@@ -79,6 +79,7 @@ describe("App", () => {
       theme: "light",
       background: "#ffffff",
       font_family: null,
+      pdf_font_family: null,
       ui_font_scale: 1.0,
     };
     invokeMock.mockImplementation((cmd: string) => {
@@ -151,6 +152,7 @@ describe("App", () => {
       theme: "light",
       background: "#ffffff",
       font_family: null,
+      pdf_font_family: null,
       ui_font_scale: 1.0,
     };
     invokeMock.mockImplementation((cmd: string) => {
@@ -204,6 +206,7 @@ describe("App", () => {
       theme: "light",
       background: "#ffffff",
       font_family: null,
+      pdf_font_family: null,
       ui_font_scale: 1.0,
     };
     invokeMock.mockImplementation((cmd: string) => {
@@ -278,6 +281,7 @@ describe("App", () => {
       theme: "light",
       background: "#ffffff",
       font_family: null,
+      pdf_font_family: null,
       ui_font_scale: 1.0,
     };
 
@@ -388,6 +392,7 @@ describe("App", () => {
       theme: "light",
       background: "#ffffff",
       font_family: null,
+      pdf_font_family: null,
       ui_font_scale: 1.2,
     };
     invokeMock.mockImplementation((cmd: string) => {
@@ -437,6 +442,7 @@ describe("App", () => {
       theme: "light",
       background: "#ffffff",
       font_family: null,
+      pdf_font_family: null,
       ui_font_scale: 1.0,
     };
     invokeMock.mockImplementation((cmd: string) => {
@@ -498,6 +504,7 @@ describe("App", () => {
       theme: "light",
       background: "#ffffff",
       font_family: null,
+      pdf_font_family: null,
       ui_font_scale: 1.0,
     };
     invokeMock.mockImplementation((cmd: string) => {

@@ -39,6 +39,7 @@ export interface TabState {
   theme: Theme;
   background: string;
   fontFamily: string | null;
+  pdfFontFamily: string | null;
   uiFontScale: number;
   loading: boolean;
   error: string | null;
@@ -72,6 +73,7 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
     theme: snapshot.theme,
     background: snapshot.background,
     fontFamily: snapshot.font_family,
+    pdfFontFamily: snapshot.pdf_font_family,
     uiFontScale: snapshot.ui_font_scale,
     loading: false,
     error: null,
@@ -91,6 +93,7 @@ function makePendingSnapshot(path: string): DocumentSessionSnapshot {
     theme: "system",
     background: "#FFFFFF",
     font_family: null,
+    pdf_font_family: null,
     ui_font_scale: 1,
   };
 }
@@ -179,13 +182,14 @@ export function useTabs() {
         currentPage: page ?? 1,
         scrollTarget: page ?? 1,
         zoom: 1,
-        theme: "system",
-        background: "#FFFFFF",
-        fontFamily: null,
-        uiFontScale: 1,
-        loading: true,
-        error: null,
-        pending: true,
+    theme: "system",
+    background: "#FFFFFF",
+    fontFamily: null,
+    pdfFontFamily: null,
+    uiFontScale: 1,
+    loading: true,
+    error: null,
+    pending: true,
         copyFeedback: null,
       };
       setState((prev) => ({
@@ -278,13 +282,14 @@ export function useTabs() {
           delete debounceRefs.current[id];
         }
         try {
-          await api.settingsSet(id, {
-            zoom: tab.zoom,
-            theme: tab.theme,
-            background: tab.background,
-            font_family: tab.fontFamily,
-            ui_font_scale: tab.uiFontScale,
-          });
+        await api.settingsSet(id, {
+          zoom: tab.zoom,
+          theme: tab.theme,
+          background: tab.background,
+          font_family: tab.fontFamily,
+          pdf_font_family: tab.pdfFontFamily,
+          ui_font_scale: tab.uiFontScale,
+        });
         } catch {
           // close_document below will still attempt to flush; the warning path
           // handles any remaining failure.
@@ -321,6 +326,7 @@ export function useTabs() {
           theme: patch.theme,
           background: patch.background,
           font_family: patch.fontFamily,
+          pdf_font_family: patch.pdfFontFamily,
           ui_font_scale: patch.uiFontScale,
         });
       }, 500);
@@ -390,6 +396,13 @@ export function useTabs() {
   const setFontFamily = useCallback(
     (id: string, fontFamily: string | null) => {
       persistPatch(id, { fontFamily });
+    },
+    [persistPatch],
+  );
+
+  const setPdfFontFamily = useCallback(
+    (id: string, pdfFontFamily: string | null) => {
+      persistPatch(id, { pdfFontFamily });
     },
     [persistPatch],
   );
@@ -696,6 +709,7 @@ export function useTabs() {
     setTheme,
     setBackground,
     setFontFamily,
+    setPdfFontFamily,
     setUiFontScale,
     selectText,
     clearSelection,

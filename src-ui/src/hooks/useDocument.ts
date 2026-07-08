@@ -19,6 +19,7 @@ export interface DocumentState {
   theme: Theme;
   background: string;
   fontFamily: string | null;
+  pdfFontFamily: string | null;
   uiFontScale: number;
   loading: boolean;
   error: string | null;
@@ -33,6 +34,7 @@ const idle: DocumentState = {
   theme: "system",
   background: "#FFFFFF",
   fontFamily: null,
+  pdfFontFamily: null,
   uiFontScale: 1,
   loading: false,
   error: null,
@@ -83,6 +85,7 @@ export function useDocument() {
           theme: snapshot.theme,
           background: snapshot.background,
           fontFamily: snapshot.font_family,
+          pdfFontFamily: snapshot.pdf_font_family,
           uiFontScale: snapshot.ui_font_scale,
           loading: false,
           error: null,
@@ -108,6 +111,7 @@ export function useDocument() {
           theme: patch.theme,
           background: patch.background,
           font_family: patch.fontFamily,
+          pdf_font_family: patch.pdfFontFamily,
           ui_font_scale: patch.uiFontScale,
         });
       }, 500);

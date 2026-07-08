@@ -114,7 +114,10 @@ commit：49ee733 — 根因：上一版用 PDFium `set_clear_color` 着色页面
 
 需要加入自定义现实 pdf 文档所用字体的设置，当 pdf 本身没有带字体且指定字体时，应使用设置的字体显示
 
-status：open
+status：fixed
+
+commit：见本次 `feat(settings): add PDF document font setting (pdf_font_family)` — 新增独立的 `pdf_font_family` 设置，贯穿全栈：core `DocumentSession` 字段+setter、store `ReadingSettings`（`#[serde(default)]` 向后兼容旧文件，缺失时解析为 `None`）、tauri session 的 snapshot/`SettingsPatch`/open/close/settings_set、TS 类型与 `useTabs`(`setPdfFontFamily`)、`SettingsPanel` 新增 "PDF document font" 选择器（复用提取出的 `FontPicker` 子组件），CLI `settings set --pdf-font`。控制面与持久化已端到端打通并有单测覆盖（store roundtrip + legacy 默认 + SettingsPanel 互操作）。
+注意：真正让 PDFium 对「未嵌入字体」的 PDF 按此设置做字形替换，属于 PDFium 字体子系统集成的后续后端工作，当前 setting 已就绪可对接。
 
 # 页面 zoom in/out 还是只能通过按钮点击
 

@@ -26,6 +26,7 @@ pub struct DocumentSession {
     pub theme: Theme,
     pub background: Color,
     pub font_family: Option<String>,
+    pub pdf_font_family: Option<String>,
     pub ui_font_scale: FontScale,
     pub navigation: NavigationStack,
 }
@@ -43,6 +44,7 @@ impl DocumentSession {
             theme: Theme::System,
             background: Color::new(DEFAULT_BACKGROUND.to_string()),
             font_family: None,
+            pdf_font_family: None,
             ui_font_scale: FontScale::new(DEFAULT_UI_FONT_SCALE),
             navigation: NavigationStack::new(origin),
         }
@@ -84,6 +86,10 @@ impl DocumentSession {
         self.font_family = font_family;
     }
 
+    pub fn set_pdf_font_family(&mut self, pdf_font_family: Option<String>) {
+        self.pdf_font_family = pdf_font_family;
+    }
+
     pub fn set_ui_font_scale(&mut self, scale: FontScale) {
         self.ui_font_scale = scale;
     }
@@ -110,6 +116,7 @@ mod tests {
         assert_eq!(s.background.as_str(), "#FFFFFF");
         assert_eq!(s.ui_font_scale, FontScale::new(1.0));
         assert!(s.font_family.is_none());
+        assert!(s.pdf_font_family.is_none());
         assert!(!s.navigation.can_back());
     }
 

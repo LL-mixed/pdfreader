@@ -68,6 +68,7 @@ pub struct DocumentSessionSnapshot {
     pub theme: Theme,
     pub background: String,
     pub font_family: Option<String>,
+    pub pdf_font_family: Option<String>,
     pub ui_font_scale: f64,
 }
 
@@ -125,6 +126,7 @@ pub struct SettingsPatch {
     pub theme: Option<Theme>,
     pub background: Option<Color>,
     pub font_family: Option<Option<String>>,
+    pub pdf_font_family: Option<Option<String>>,
     pub ui_font_scale: Option<f64>,
 }
 
@@ -306,6 +308,7 @@ impl SessionRegistry {
             session.set_theme(saved.reading.theme);
             session.set_background(saved.reading.background);
             session.set_font_family(saved.reading.font_family);
+            session.set_pdf_font_family(saved.reading.pdf_font_family);
             session.set_ui_font_scale(saved.reading.ui_font_scale);
             session.scroll_to(Location::new(saved.reading.page, 0.0, 0.0));
         } else {
@@ -455,6 +458,7 @@ impl SessionRegistry {
             theme: open.session.theme,
             background: open.session.background.as_str().to_string(),
             font_family: open.session.font_family.clone(),
+            pdf_font_family: open.session.pdf_font_family.clone(),
             ui_font_scale: open.session.ui_font_scale.get(),
         })
     }
@@ -493,6 +497,7 @@ impl SessionRegistry {
                 theme: open.session.theme,
                 background: open.session.background.clone(),
                 font_family: open.session.font_family.clone(),
+                pdf_font_family: open.session.pdf_font_family.clone(),
                 ui_font_scale: open.session.ui_font_scale,
             },
             updated_at: Utc::now(),
@@ -758,6 +763,7 @@ impl SessionRegistry {
                     theme: open.session.theme,
                     background: open.session.background.clone(),
                     font_family: open.session.font_family.clone(),
+                    pdf_font_family: open.session.pdf_font_family.clone(),
                     ui_font_scale: open.session.ui_font_scale,
                 },
                 updated_at: Utc::now(),
@@ -789,6 +795,9 @@ impl SessionRegistry {
         }
         if let Some(f) = patch.font_family {
             open.session.set_font_family(f);
+        }
+        if let Some(f) = patch.pdf_font_family {
+            open.session.set_pdf_font_family(f);
         }
         if let Some(s) = patch.ui_font_scale {
             open.session.set_ui_font_scale(FontScale::new(s));
@@ -1399,6 +1408,7 @@ mod tests {
                     theme: Some(Theme::Dark),
                     background: Some(Color::new("#101010".to_string())),
                     font_family: Some(Some("Inter".to_string())),
+                    pdf_font_family: None,
                     ui_font_scale: Some(1.1),
                 },
             )
@@ -2067,6 +2077,7 @@ mod tests {
                 theme: Some(Theme::Dark),
                 background: Some(Color::new("#101010".to_string())),
                 font_family: Some(Some("Inter".to_string())),
+                pdf_font_family: None,
                 ui_font_scale: Some(1.1),
             },
         )

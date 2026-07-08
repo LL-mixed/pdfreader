@@ -32,6 +32,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     theme: "light",
     background: "#ffffff",
     font_family: null,
+    pdf_font_family: null,
     ui_font_scale: 1.0,
     ...overrides,
   };
@@ -106,6 +107,7 @@ function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
           theme: base.theme,
           background: base.background,
           font_family: base.font_family,
+          pdf_font_family: base.pdf_font_family,
           ui_font_scale: base.ui_font_scale,
         },
         updated_at: "2026-07-07T00:00:00Z",
@@ -124,6 +126,7 @@ function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
           theme: patch.theme ?? base.theme,
           background: patch.background ?? base.background,
           font_family: patch.font_family ?? base.font_family,
+          pdf_font_family: patch.pdf_font_family ?? base.pdf_font_family,
           ui_font_scale: patch.ui_font_scale ?? base.ui_font_scale,
         },
         updated_at: "2026-07-07T00:00:00Z",

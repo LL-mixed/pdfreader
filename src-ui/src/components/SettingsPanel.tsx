@@ -6,6 +6,7 @@ export interface SettingsPanelProps {
   theme: Theme;
   background: string;
   fontFamily: string | null;
+  pdfFontFamily: string | null;
   uiFontScale: number;
   /** Curated system font families from `list_fonts` (design.md:243). */
   fonts: string[];
@@ -14,6 +15,7 @@ export interface SettingsPanelProps {
   onThemeChange: (theme: Theme) => void;
   onBackgroundChange: (background: string) => void;
   onFontFamilyChange: (fontFamily: string | null) => void;
+  onPdfFontFamilyChange: (pdfFontFamily: string | null) => void;
   onUiFontScaleChange: (scale: number) => void;
 }
 
@@ -23,12 +25,14 @@ export function SettingsPanel({
   theme,
   background,
   fontFamily,
+  pdfFontFamily,
   uiFontScale,
   fonts,
   recentFonts,
   onThemeChange,
   onBackgroundChange,
   onFontFamilyChange,
+  onPdfFontFamilyChange,
   onUiFontScaleChange,
 }: SettingsPanelProps) {
   const inList =
@@ -121,6 +125,19 @@ export function SettingsPanel({
         />
       )}
 
+      <FontPicker
+        label="PDF document font"
+        ariaLabel="pdf document font family"
+        customAriaLabel="custom pdf document font"
+        value={pdfFontFamily}
+        fonts={fonts}
+        recentFonts={recentFonts}
+        onChange={onPdfFontFamilyChange}
+      />
+      <p className="settings-hint">
+        Used as a fallback for PDFs without embedded fonts.
+      </p>
+
       <label className="settings-row">
         UI font scale
         <input
@@ -135,5 +152,82 @@ export function SettingsPanel({
         <span>{Math.round(uiFontScale * 100)}%</span>
       </label>
     </form>
+  );
+}
+
+/** Reusable font-family picker with a "System default" option, curated and
+ *  recent optgroups, plus an "Other…" free-text escape hatch. Drives both the
+ *  UI chrome font and the PDF document font pickers. */
+function FontPicker({
+  label,
+  ariaLabel,
+  customAriaLabel,
+  value,
+  fonts,
+  recentFonts,
+  onChange,
+}: {
+  label: string;
+  ariaLabel: string;
+  customAriaLabel: string;
+  value: string | null;
+  fonts: string[];
+  recentFonts: string[];
+  onChange: (value: string | null) => void;
+}) {
+  const inList = value !== null && (fonts.includes(value) || recentFonts.includes(value));
+  const [otherMode, setOtherMode] = useState(!inList && value !== null);
+  const current = otherMode ? OTHER_SENTINEL : inList ? value : "";
+  return (
+    <>
+      <label className="settings-row">
+        {label}
+        <select
+          value={current ?? ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === OTHER_SENTINEL) {
+              setOtherMode(true);
+            } else if (v === "") {
+              setOtherMode(false);
+              onChange(null);
+            } else {
+              setOtherMode(false);
+              onChange(v);
+            }
+          }}
+          aria-label={ariaLabel}
+        >
+          <option value="">System default</option>
+          {recentFonts.length > 0 && (
+            <optgroup label="Recent">
+              {recentFonts.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <optgroup label="System fonts">
+            {fonts.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </optgroup>
+          <option value={OTHER_SENTINEL}>Other…</option>
+        </select>
+      </label>
+      {otherMode && (
+        <input
+          type="text"
+          className="settings-row"
+          value={value ?? ""}
+          placeholder="Custom font family"
+          onChange={(e) => onChange(e.target.value || null)}
+          aria-label={customAriaLabel}
+        />
+      )}
+    </>
   );
 }

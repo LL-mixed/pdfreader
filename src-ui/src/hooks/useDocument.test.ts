@@ -20,8 +20,9 @@ const snapshot: DocumentSessionSnapshot = {
   zoom: 1,
   theme: "light",
   background: "#FFFFFF",
-  font_family: null,
-  ui_font_scale: 1,
+    font_family: null,
+    pdf_font_family: null,
+    ui_font_scale: 1,
 };
 
 const outline: OutlineNode[] = [{ title: "Intro", page: 1, children: [] }];

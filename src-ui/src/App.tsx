@@ -24,6 +24,7 @@ function App() {
     setTheme,
     setBackground,
     setFontFamily,
+    setPdfFontFamily,
     setUiFontScale,
     selectText,
     clearSelection,
@@ -256,12 +257,14 @@ function App() {
                 theme={activeTab.theme}
                 background={activeTab.background}
                 fontFamily={activeTab.fontFamily}
+                pdfFontFamily={activeTab.pdfFontFamily}
                 uiFontScale={activeTab.uiFontScale}
                 fonts={fonts}
                 recentFonts={recentFonts}
                 onThemeChange={(theme) => setTheme(id, theme)}
                 onBackgroundChange={(bg) => setBackground(id, bg)}
                 onFontFamilyChange={(font) => setFontFamily(id, font)}
+                onPdfFontFamilyChange={(font) => setPdfFontFamily(id, font)}
                 onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}
               />
             ) : (

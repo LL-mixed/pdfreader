@@ -82,6 +82,8 @@ pub enum SettingsAction {
         background: Option<String>,
         #[arg(long)]
         font: Option<String>,
+        #[arg(long = "pdf-font")]
+        pdf_font: Option<String>,
         #[arg(long = "ui-font-scale")]
         ui_font_scale: Option<f64>,
     },
@@ -110,8 +112,9 @@ pub fn run(cli: Cli) -> Result<()> {
                 theme,
                 background,
                 font,
+                pdf_font,
                 ui_font_scale,
-            } => settings_set(file, zoom, theme, background, font, ui_font_scale),
+            } => settings_set(file, zoom, theme, background, font, pdf_font, ui_font_scale),
         },
         Some(Commands::Render {
             file,
@@ -297,17 +300,17 @@ fn settings_set(
     theme: Option<String>,
     background: Option<String>,
     font: Option<String>,
+    pdf_font: Option<String>,
     ui_font_scale: Option<f64>,
 ) -> Result<()> {
     if zoom.is_none()
         && theme.is_none()
         && background.is_none()
         && font.is_none()
+        && pdf_font.is_none()
         && ui_font_scale.is_none()
     {
-        bail!(
-            "settings set needs at least one of --zoom/--theme/--background/--font/--ui-font-scale"
-        );
+        bail!("settings set needs at least one of --zoom/--theme/--background/--font/--pdf-font/--ui-font-scale");
     }
     let paths = StorePaths::new(StorePaths::default_root());
     paths.ensure_dirs().ok();
@@ -328,6 +331,9 @@ fn settings_set(
     }
     if let Some(f) = font {
         settings.reading.font_family = Some(f);
+    }
+    if let Some(f) = pdf_font {
+        settings.reading.pdf_font_family = Some(f);
     }
     if let Some(scale) = ui_font_scale {
         settings.reading.ui_font_scale = FontScale::new(scale);
@@ -353,6 +359,7 @@ fn load_or_default(paths: &StorePaths, id: &DocumentId, file: &Path) -> Document
             theme: Theme::System,
             background: Color::new("#FFFFFF".to_string()),
             font_family: None,
+            pdf_font_family: None,
             ui_font_scale: FontScale::new(1.0),
         },
         updated_at: chrono::Utc::now(),

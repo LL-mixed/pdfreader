@@ -25,6 +25,7 @@ const snapshot: DocumentSessionSnapshot = {
   theme: "light",
   background: "#FFFFFF",
   font_family: null,
+  pdf_font_family: null,
   ui_font_scale: 1,
 };
 
