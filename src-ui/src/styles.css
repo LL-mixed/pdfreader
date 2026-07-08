@@ -504,6 +504,13 @@ select {
   scroll-behavior: auto;
 }
 
+/* Middle-mouse drag pan (Bug 2). */
+.reader.panning,
+.reader.panning * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
 .reader-overlay {
   position: absolute;
   top: 12px;

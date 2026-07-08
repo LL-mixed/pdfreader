@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PageView } from "./PageView";
 import type {
   LinkAnnotation,
@@ -48,6 +48,8 @@ export interface ContinuousViewProps {
   onOpenRecent?: (path: string) => void;
   onCopy?: () => void;
   onFitWidth?: (readerWidthPx: number, pageWidthPt: number) => void;
+  /** Ctrl/Cmd+wheel or trackpad pinch requests a new zoom (Bug 2). */
+  onWheelZoom?: (nextZoom: number) => void;
   /** Optional floating controls docked to the bottom of the reader
    *  (page/zoom toolbar, Bug 9). */
   dock?: ReactNode;
@@ -96,12 +98,17 @@ export function ContinuousView({
   onOpenRecent,
   onCopy,
   onFitWidth,
+  onWheelZoom,
   dock,
   copyFeedback,
 }: ContinuousViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
   const fitKeyRef = useRef<string | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const panRef = useRef({ active: false, x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
 
   // Fit the first page width to the reader on open (Bug 8). Runs once per
   // document id. Skipped in jsdom (clientWidth 0) so tests stay deterministic.
@@ -115,6 +122,72 @@ export function ContinuousView({
     fitKeyRef.current = docId;
     onFitWidth?.(readerWidth, pageWidthPt);
   }, [docId, pageWidthPt, onFitWidth]);
+
+  // Ctrl/Cmd+wheel and trackpad pinch zoom (Bug 2). macOS delivers pinch as a
+  // wheel event with ctrlKey set, so the ctrlKey check covers both. Attached
+  // as a native non-passive listener so we can preventDefault and stop the
+  // browser from pinching the whole page. Plain wheel falls through to native
+  // overflow scrolling.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !onWheelZoom) return;
+    let last = 0;
+    const handle = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const now = Date.now();
+      // Throttle: re-rendering every page per wheel tick is expensive, so
+      // coalesce rapid pinch/wheel streams into ~12 updates/second.
+      if (now - last < 80) return;
+      last = now;
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      const next = Math.max(0.25, Math.min(5, zoomRef.current * factor));
+      if (Math.abs(next - zoomRef.current) < 0.001) return;
+      onWheelZoom(next);
+    };
+    el.addEventListener("wheel", handle, { passive: false });
+    return () => el.removeEventListener("wheel", handle);
+  }, [onWheelZoom]);
+
+  // Middle-mouse-drag panning (Bug 2). Hold the middle button and move to pan
+  // the viewport when the page is zoomed past the window. Trackpad two-finger
+  // scroll already works via the native overflow:auto container; this covers
+  // the mouse user. Window-level listeners keep tracking the drag even if the
+  // cursor leaves the reader mid-pan.
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!panRef.current.active) return;
+      const dx = e.clientX - panRef.current.x;
+      const dy = e.clientY - panRef.current.y;
+      panRef.current.x = e.clientX;
+      panRef.current.y = e.clientY;
+      const el = scrollRef.current;
+      if (el) {
+        el.scrollLeft -= dx;
+        el.scrollTop -= dy;
+      }
+    };
+    const onUp = () => {
+      if (panRef.current.active) {
+        panRef.current.active = false;
+        setIsPanning(false);
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 1) return; // middle button only
+    // Suppress the browser's middle-click autoscroll cursor.
+    e.preventDefault();
+    panRef.current = { active: true, x: e.clientX, y: e.clientY };
+    setIsPanning(true);
+  };
 
   // Scroll-driven current-page tracking. Continuous scroll never calls the
   // backend; it only updates the local current page for the indicator. In
@@ -185,10 +258,11 @@ export function ContinuousView({
     <div className="reader-wrap">
     <main
       ref={scrollRef}
-      className="reader"
+      className={`reader${isPanning ? " panning" : ""}`}
       data-theme={theme}
       style={{ background }}
       onScroll={handleScroll}
+      onMouseDown={handleMouseDown}
       onClick={onClearSelection}
     >
       {loading && (

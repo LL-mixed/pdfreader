@@ -124,7 +124,9 @@ commit：见本次 `feat(settings): add PDF document font setting (pdf_font_fami
 需要加入通过 control/cmd+鼠标滚轮，或者 mac 触控板手势（双指结合、分开等）进行缩放
 当页面放大过大时也需要能通过鼠标中键按住后拖动，以及触控板手势（双指滑动）拖动进行页面显示区域的上下左右滚动
 
-status：open
+status：fixed
+
+commit：见本次 `fix(reader): add wheel/pinch zoom and middle-drag panning` — `ContinuousView` 新增原生（`passive:false`）wheel 监听：检测到 `ctrlKey`/`metaKey`（macOS 双指捏合手势浏览器也会带 `ctrlKey`）即 `preventDefault` 阻止浏览器整页缩放，并按 `deltaY` 方向以 ×1.15 步进计算新缩放、节流到 ~80ms 调 `onWheelZoom`（App 接 `setZoom`）；普通滚轮/双指滑动交给原生 `overflow:auto` 滚动。中键按下进入拖动平移：window 级 mousemove/mouseup 跟踪，按位移调整 `scrollLeft/scrollTop`，并在 `.reader.panning` 上切到 `grabbing` 光标。新增 `ContinuousView.test.tsx`（7 例：ctrl/cmd+wheel 缩放、普通滚轮不缩放、中键按下/松开切换 panning、左键不平移、拖动位移写回 scrollLeft）+ 空态渲染。67 单测全绿。
 
 # 侧边栏 outlines 区域宽度不可调
 

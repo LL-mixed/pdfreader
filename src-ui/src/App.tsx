@@ -318,6 +318,7 @@ function App() {
           onOpenRecent={(p) => void open(p)}
           onCopy={() => id && void copySelection(id)}
           onFitWidth={handleFitWidth}
+          onWheelZoom={(z) => id && void setZoom(id, z)}
           copyFeedback={activeTab?.copyFeedback ?? null}
         />
       </div>
