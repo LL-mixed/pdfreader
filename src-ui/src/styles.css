@@ -101,17 +101,23 @@ select {
   color: var(--text);
 }
 
-/* ---------- Top bar ---------------------------------------------------- */
+/* ---------- Top bar (acts as the window title bar, Bug 11) ------------ */
 
+/* With `titleBarStyle: "Overlay"` the webview extends under the native
+ * traffic lights. This strip is a drag region (`data-tauri-drag-region`) so
+ * the user can move the window from anywhere here; the embedded Menu button
+ * has no drag attribute and stays clickable. The left padding reserves room
+ * for the macOS traffic lights (~78px). */
 .top-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 6px 12px 6px 84px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   color: var(--text);
   flex-shrink: 0;
+  min-height: 32px;
 }
 
 /* ---------- Application menu (Bug 9) ---------------------------------- */

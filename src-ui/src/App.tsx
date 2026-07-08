@@ -200,7 +200,7 @@ function App() {
       }}
     >
       {!fullscreen && (
-        <header className="top-bar">
+        <header className="top-bar" data-tauri-drag-region>
           <Menu
             path={path}
             onPathChange={setPath}

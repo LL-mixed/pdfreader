@@ -83,3 +83,39 @@ status：fixed
 
 commit：见本次 `fix(ui): enable drag-and-drop PDF opening` — 拖放逻辑此前已写在 `App.tsx`（`getCurrentWebview().onDragDropEvent`，过滤 `.pdf` 后调用 `open`），但 `tauri.conf.json` 没有显式打开 `dragDropEnabled`。本次在窗口配置显式设 `"dragDropEnabled": true` 确保 Tauri 把 OS 拖放转发给 JS 事件；并补一个单测：mock `@tauri-apps/api/webview` 捕获回调，验证只对 `type=drop` 且后缀 `.pdf` 的路径触发 `open_document`，hover 与非 PDF 路径被忽略。
 
+# 把单独占一行的 ‘Menu’ 按钮放到窗口标题栏
+
+这个‘Menu’按钮当前单独占一行太傻了，应当放到最顶部窗口标题栏上去，或者 app 的系统菜单栏中去
+
+status：fixed
+
+commit：见本次 `fix(ui): move Menu button into a draggable window title bar` — 启用 Tauri 2 `titleBarStyle: "Overlay"` + `hiddenTitle`，把原本独占一行的 `.top-bar` 改造为窗口标题栏拖拽区（`data-tauri-drag-region`，左侧留 84px 让出 macOS 交通灯），Menu 按钮落在标题栏内、不带 drag 属性故点击照常。新增单测断言标题栏带 `data-tauri-drag-region` 且 Menu 在其内部；e2e 全屏用例继续基于 `.top-bar` 选择器，无需改动。56 单测 + 10 e2e 全绿。
+
+# 默认 fix-width 只 apply 到了 pdf 的第一页
+
+pdf 中只有第一页是 fit-width 的，从第二页往后又都不是了，什么鬼？
+且页面 scale 的比例看起来并没有 apply 到 pdf 中的所有页面？
+
+status：open
+
+# 设置背景色不是给加个带颜色的蒙版啊
+
+当前设置背景色看起来是个pdf 内容显示区加了一层带颜色的呕吐明蒙版，这是背景色吗？
+所谓的背景色，是只在渲染显示 pdf 文件的时候，每个页面的背景色啊
+
+status：open
+
+
+# 当前是 UI font 和 UI font scale，但是为啥不是pdf 文档字体设置？
+
+需要加入自定义现实 pdf 文档所用字体的设置，当 pdf 本身没有带字体且指定字体时，应使用设置的字体显示
+
+status：open
+
+# 页面 zoom in/out 还是只能通过按钮点击
+
+需要加入通过 control/cmd+鼠标滚轮，或者 mac 触控板手势（双指结合、分开等）进行缩放
+当页面放大过大时也需要能通过鼠标中键按住后拖动，以及触控板手势（双指滑动）拖动进行页面显示区域的上下左右滚动
+
+status：open
+

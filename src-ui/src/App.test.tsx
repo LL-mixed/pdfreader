@@ -58,6 +58,15 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Menu" })).toBeInTheDocument();
   });
 
+  it("mounts the menu inside a draggable title bar (Bug 11)", () => {
+    const { container } = render(<App />);
+    const titleBar = container.querySelector(".top-bar");
+    expect(titleBar).not.toBeNull();
+    expect(titleBar?.hasAttribute("data-tauri-drag-region")).toBe(true);
+    // The Menu button lives inside the title bar, not on its own row.
+    expect(titleBar?.querySelector('button[aria-label="Menu"]')).not.toBeNull();
+  });
+
   it("toggles the outline sidebar open and closed (Bug 6)", async () => {
     const snapshot = {
       document_id: "sha256:sidebar",
