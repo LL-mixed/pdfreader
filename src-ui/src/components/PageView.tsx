@@ -9,6 +9,8 @@ interface PageViewProps {
   geometry: { width_pt: number; height_pt: number } | null;
   loading: boolean;
   error: string | null;
+  /** Reading-surface background applied to the page itself (Bug 7). */
+  background?: string;
   onSelectStart?: () => void;
   onSelect?: (
     anchor: { x: number; y: number },
@@ -47,6 +49,7 @@ export function PageView({
   geometry,
   loading,
   error,
+  background,
   onSelectStart,
   onSelect,
   onNavigateLink,
@@ -133,6 +136,7 @@ export function PageView({
       onPointerUp={handlePointerUp}
       role="img"
       aria-label={`page ${render.page}`}
+      style={background ? { background } : undefined}
     >
       <img
         className="page-bitmap"

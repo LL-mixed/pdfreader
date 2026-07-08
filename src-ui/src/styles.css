@@ -436,11 +436,18 @@ select {
   box-shadow: 0 1px 4px var(--shadow), 0 0 0 1px rgba(0, 0, 0, 0.04);
   background: #ffffff;
   border-radius: 2px;
+  /* Contain the bitmap's blend mode so it tints only against this page's own
+   * background and never bleeds into the reader behind it (Bug 7). */
+  isolation: isolate;
 }
 
 .page-bitmap {
   display: block;
   user-select: none;
+  /* Multiply makes the opaque white page bitmap adopt the reading-surface
+   * tint set on .page-view (white -> tint, dark text stays dark). With the
+   * default white background this is a no-op (Bug 7). */
+  mix-blend-mode: multiply;
 }
 
 /* Link annotations render as transparent clickable hot zones over the page

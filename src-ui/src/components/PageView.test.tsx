@@ -42,6 +42,31 @@ describe("PageView", () => {
     expect(img?.getAttribute("alt")).toBe("page 1");
   });
 
+  it("applies the reading background to the page surface (Bug 7)", () => {
+    const render0: RenderResult = {
+      cache_url: "file:///cache/page.png",
+      page: 1,
+      scale: 1,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    };
+    const { container } = render(
+      <PageView
+        render={render0}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error={null}
+        background="#f4ecd8"
+      />,
+    );
+    const view = container.querySelector(".page-view") as HTMLElement;
+    expect(view).not.toBeNull();
+    expect(view.style.backgroundColor).toBe("rgb(244, 236, 216)");
+  });
+
   it("shows an error message", () => {
     render(
       <PageView

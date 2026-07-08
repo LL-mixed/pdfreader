@@ -54,7 +54,9 @@ commit：见本次 `fix(ui): add outline sidebar toggle` — 侧栏原本在非�
 
 背景颜色的设置应该要能够影响 pdf 页面本身的背景，而不是当前这样，页面背景还是白色，仅仅给‘白色背景的页面’外圈改变颜色
 
-status：open
+status：fixed
+
+commit：见本次 `fix(ui): tint the page surface with the reading background` — 根因：`.page-view` 写死 `background:#ffffff` 且不透明位图盖在上面，所以背景色只染到 `.reader` 的外圈空白。给 `PageView` 增加 `background` 属性内联到 `.page-view`，CSS 里给 `.page-bitmap` 设 `mix-blend-mode: multiply` 并给 `.page-view` 加 `isolation:isolate`（限定混合只对本页），白色页面区域于是被选定的阅读底色着色（默认白色时无变化）。
 
 # 显示pdf 页面的初始宽度未适配显示区宽度
 

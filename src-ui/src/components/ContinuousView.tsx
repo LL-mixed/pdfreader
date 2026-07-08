@@ -209,6 +209,7 @@ export function ContinuousView({
                     geometry={geometry}
                     loading={false}
                     error={null}
+                    background={background}
                     onSelectStart={onSelectStart}
                     onSelect={(anchor, focus, viewport) =>
                       onSelect?.(page, anchor, focus, viewport)
