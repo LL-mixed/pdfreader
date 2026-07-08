@@ -1,0 +1,445 @@
+/* PDF Reader — application stylesheet.
+ *
+ * Layout model: `.app` is a vertical flex column that fills the viewport.
+ * The chrome (top-bar, tab-bar, toolbar) stacks at the top; `.main` is a
+ * horizontal flex row that splits the sidebar from the reader and absorbs
+ * the remaining height (`min-height: 0` lets the reader scroll instead of
+ * the whole column growing). */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  font-size: 14px;
+  color: #1d1d1f;
+  background: #f5f5f7;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+input,
+select {
+  font: inherit;
+}
+
+/* ---------- App shell -------------------------------------------------- */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ---------- Top bar ---------------------------------------------------- */
+
+.top-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid #e3e3e6;
+  flex-shrink: 0;
+}
+
+.top-bar input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #d2d2d7;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.top-bar input[type="text"]:focus {
+  outline: none;
+  border-color: #0071e3;
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.15);
+}
+
+/* ---------- Buttons ---------------------------------------------------- */
+
+.top-bar button,
+.toolbar button,
+.fullscreen-controls button,
+.copy-button,
+.recent-doc,
+.outline-item,
+.tab-close {
+  background: #f0f0f2;
+  border: 1px solid #d2d2d7;
+  border-radius: 6px;
+  padding: 6px 10px;
+  line-height: 1;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.top-bar button:hover:not(:disabled),
+.toolbar button:hover:not(:disabled),
+.fullscreen-controls button:hover:not(:disabled),
+.copy-button:hover,
+.recent-doc:hover,
+.outline-item:hover:not(:disabled) {
+  background: #e5e5ea;
+  border-color: #c2c2c7;
+}
+
+.top-bar button:disabled,
+.toolbar button:disabled,
+.fullscreen-controls button:disabled,
+.outline-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.top-bar button[aria-pressed="true"] {
+  background: #0071e3;
+  border-color: #0071e3;
+  color: #ffffff;
+}
+
+/* ---------- Tab bar ---------------------------------------------------- */
+
+.tab-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 8px 0;
+  background: #ffffff;
+  border-bottom: 1px solid #e3e3e6;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  max-width: 220px;
+}
+
+.tab.active {
+  background: #f5f5f7;
+  border-color: #e3e3e6;
+}
+
+.tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-close {
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+  border-radius: 4px;
+}
+
+.tab-close:hover {
+  background: #e5e5ea;
+}
+
+/* ---------- Settings warning ------------------------------------------ */
+
+.settings-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #fff4e5;
+  border-bottom: 1px solid #ffd9a8;
+  color: #8a4b00;
+  flex-shrink: 0;
+}
+
+.settings-warning button {
+  background: transparent;
+  border: 1px solid #ffd9a8;
+  color: #8a4b00;
+}
+
+/* ---------- Toolbar ---------------------------------------------------- */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #ffffff;
+  border-bottom: 1px solid #e3e3e6;
+  flex-shrink: 0;
+}
+
+.toolbar .page-indicator,
+.toolbar .zoom-display {
+  min-width: 56px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #515154;
+}
+
+.toolbar button {
+  min-width: 30px;
+}
+
+/* ---------- Main split (sidebar + reader) ----------------------------- */
+
+.main {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0; /* allow the reader to scroll instead of growing */
+}
+
+/* ---------- Sidebar ---------------------------------------------------- */
+
+.sidebar {
+  width: 280px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  background: #ffffff;
+  border-right: 1px solid #e3e3e6;
+  padding: 12px;
+}
+
+/* ---------- Outline tree ---------------------------------------------- */
+
+.outline ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.outline ul ul {
+  padding-left: 12px;
+}
+
+.outline-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 5px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.outline-empty {
+  color: #86868b;
+  margin: 0;
+}
+
+/* ---------- Settings panel -------------------------------------------- */
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-panel fieldset {
+  border: 1px solid #e3e3e6;
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 0;
+}
+
+.settings-panel legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.settings-row input[type="color"] {
+  width: 40px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #d2d2d7;
+  border-radius: 4px;
+  background: none;
+}
+
+.settings-row select {
+  padding: 4px 6px;
+  border: 1px solid #d2d2d7;
+  border-radius: 4px;
+}
+
+/* ---------- Reader ----------------------------------------------------- */
+
+.reader {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px;
+  position: relative;
+}
+
+.page-placeholder,
+.page-error {
+  margin: auto;
+  padding: 24px 32px;
+  text-align: center;
+  color: #515154;
+}
+
+.page-error {
+  color: #c0392b;
+  background: #fdecea;
+  border: 1px solid #f5c6c0;
+  border-radius: 8px;
+}
+
+/* ---------- Page view -------------------------------------------------- */
+
+.page-view {
+  position: relative;
+  flex-shrink: 0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  background: #ffffff;
+  border-radius: 2px;
+}
+
+.page-bitmap {
+  display: block;
+  user-select: none;
+}
+
+.live-selection-rect {
+  position: absolute;
+  background: rgba(0, 113, 227, 0.18);
+  border: 1px solid rgba(0, 113, 227, 0.6);
+  pointer-events: none;
+}
+
+.selection-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.selection-rect {
+  position: absolute;
+  background: rgba(0, 113, 227, 0.28);
+}
+
+.copy-button {
+  position: sticky;
+  bottom: 16px;
+  align-self: center;
+  margin-top: 12px;
+  background: #0071e3;
+  border-color: #0071e3;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.copy-button:hover {
+  background: #0060c0;
+  border-color: #0060c0;
+}
+
+.copy-feedback {
+  position: sticky;
+  bottom: 16px;
+  align-self: center;
+  background: #1d1d1f;
+  color: #ffffff;
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+
+/* ---------- Recent documents ------------------------------------------ */
+
+.recent-docs {
+  margin: auto;
+  max-width: 480px;
+  width: 100%;
+}
+
+.recent-docs h2 {
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+
+.recent-docs ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.recent-doc {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: #ffffff;
+}
+
+/* ---------- Fullscreen ------------------------------------------------ */
+
+.app.fullscreen .main {
+  flex: 1 1 auto;
+}
+
+.fullscreen-controls {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #e3e3e6;
+  border-radius: 8px;
+  backdrop-filter: blur(8px);
+  z-index: 10;
+  transition: opacity 0.2s ease;
+}
+
+.fullscreen-controls.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
