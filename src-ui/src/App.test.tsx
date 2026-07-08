@@ -22,11 +22,15 @@ describe("App", () => {
     });
   });
 
-  it("renders the open prompt and toolbar", () => {
+  /** Open-file controls now live behind the application Menu (Bug 9). */
+  const openMenu = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+  };
+
+  it("renders the open prompt and a menu entry", () => {
     render(<App />);
     expect(screen.getByText("Open a PDF to begin reading.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open file" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Menu" })).toBeInTheDocument();
   });
 
   it("toggles the outline sidebar open and closed (Bug 6)", async () => {
@@ -64,6 +68,7 @@ describe("App", () => {
     });
 
     const { container } = render(<App />);
+    openMenu();
     const pathInput = screen.getByLabelText("pdf path");
     fireEvent.change(pathInput, { target: { value: "/books/sb.pdf" } });
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
@@ -75,8 +80,9 @@ describe("App", () => {
     expect(container.querySelector(".sidebar")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Intro" })).toBeInTheDocument();
 
-    // Toggle closes the sidebar.
-    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    // Toggle closes the sidebar (control lives in the menu, Bug 9).
+    openMenu();
+    fireEvent.click(screen.getByRole("button", { name: "Sidebar" }));
     await waitFor(() => {
       expect(container.querySelector(".sidebar")).toBeNull();
     });
@@ -149,6 +155,7 @@ describe("App", () => {
 
     try {
       render(<App />);
+      openMenu();
       const pathInput = screen.getByLabelText("pdf path");
       fireEvent.change(pathInput, { target: { value: "/books/fit.pdf" } });
       fireEvent.click(screen.getByRole("button", { name: "Open" }));
@@ -207,6 +214,7 @@ describe("App", () => {
     });
 
     const { container } = render(<App />);
+    openMenu();
     const pathInput = screen.getByLabelText("pdf path");
     fireEvent.change(pathInput, { target: { value: "/books/scaled.pdf" } });
     fireEvent.click(
@@ -258,6 +266,7 @@ describe("App", () => {
     });
 
     render(<App />);
+    openMenu();
     const pathInput = screen.getByLabelText("pdf path");
     fireEvent.change(pathInput, { target: { value: "/books/paged.pdf" } });
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
@@ -321,6 +330,7 @@ describe("App", () => {
     });
 
     const { container } = render(<App />);
+    openMenu();
     const pathInput = screen.getByLabelText("pdf path");
     fireEvent.change(pathInput, { target: { value: "/books/select.pdf" } });
     fireEvent.click(screen.getByRole("button", { name: "Open" }));

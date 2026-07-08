@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ContinuousView } from "./components/ContinuousView";
+import { Menu } from "./components/Menu";
 import { OutlineTree } from "./components/OutlineTree";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { TabBar } from "./components/TabBar";
@@ -200,51 +201,22 @@ function App() {
     >
       {!fullscreen && (
         <header className="top-bar">
-          <button
-            type="button"
-            onClick={() => setShowSidebar((s) => !s)}
-            disabled={!snapshot}
-            aria-pressed={showSidebar}
-            aria-label="Toggle sidebar"
-            title="Toggle sidebar"
-          >
-            Sidebar
-          </button>
-          <button type="button" onClick={handlePick} aria-label="Open file">
-            Open…
-          </button>
-          <input
-            type="text"
-            aria-label="pdf path"
-            placeholder="/path/to/file.pdf"
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-          />
-          <button
-            type="button"
-            onClick={() => void open(path)}
-            disabled={!path || activeTab?.loading}
-          >
-            Open
-          </button>
-          <button
-            type="button"
-            onClick={() => void toggleFullscreen()}
-            disabled={!snapshot}
-          >
-            Fullscreen
-          </button>
-          <button
-            type="button"
-            onClick={() => {
+          <Menu
+            path={path}
+            onPathChange={setPath}
+            onOpenPath={() => void open(path)}
+            onOpenFile={handlePick}
+            canOpen={!!path && !activeTab?.loading}
+            hasDocument={!!snapshot}
+            showSidebar={showSidebar}
+            onToggleSidebar={() => setShowSidebar((s) => !s)}
+            onToggleFullscreen={() => void toggleFullscreen()}
+            showSettings={showSettings}
+            onToggleSettings={() => {
               setShowSettings((s) => !s);
               setShowSidebar(true);
             }}
-            disabled={!snapshot}
-            aria-pressed={showSettings}
-          >
-            Settings
-          </button>
+          />
         </header>
       )}
 
@@ -264,20 +236,6 @@ function App() {
             Dismiss
           </button>
         </div>
-      )}
-
-      {activeTab && !fullscreen && (
-        <Toolbar
-          page={activeTab.currentPage}
-          pageCount={snapshot?.page_count ?? 0}
-          canGoBack={snapshot?.can_go_back ?? false}
-          zoom={activeTab.zoom}
-          onZoomIn={() => id && void setZoom(id, activeTab.zoom + 0.25)}
-          onZoomOut={() => id && void setZoom(id, activeTab.zoom - 0.25)}
-          onBack={() => id && void back(id)}
-          onPrevPage={() => jumpPage(-1)}
-          onNextPage={() => jumpPage(1)}
-        />
       )}
 
       {fullscreen && (
@@ -332,6 +290,21 @@ function App() {
           theme={themeAttr}
           background={activeTab?.background ?? ""}
           recentPaths={recentPaths}
+          dock={
+            activeTab && !fullscreen ? (
+              <Toolbar
+                page={activeTab.currentPage}
+                pageCount={snapshot?.page_count ?? 0}
+                canGoBack={snapshot?.can_go_back ?? false}
+                zoom={activeTab.zoom}
+                onZoomIn={() => id && void setZoom(id, activeTab.zoom + 0.25)}
+                onZoomOut={() => id && void setZoom(id, activeTab.zoom - 0.25)}
+                onBack={() => id && void back(id)}
+                onPrevPage={() => jumpPage(-1)}
+                onNextPage={() => jumpPage(1)}
+              />
+            ) : null
+          }
           onSelectStart={() => id && clearSelection(id)}
           onSelect={handleSelect}
           onNavigateLink={(page) => id && void goTo(id, page)}

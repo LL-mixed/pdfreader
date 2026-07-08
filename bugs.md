@@ -71,7 +71,9 @@ commit：见本次 `fix(ui): fit page width to reader on open` — 之前打开�
 把主界面除了 outline，tab，页面显示区之外的其他元素全部归置到其他入口比如菜单中去，不要摆在主界面上
 页面翻页和缩放放到页面显示区的底部去
 
-status：open
+status：fixed
+
+commit：见本次 `fix(ui): declutter chrome into a menu and float reading controls` — 新增 `Menu` 下拉组件（Open/Open…/Sidebar/Settings/Fullscreen 全部收进去，外部点击与 Escape 自动关闭），顶部只剩一个 "Menu" 按钮；原来的横向 `Toolbar`（翻页/缩放/返回/页码）改为阅读区底部居中的浮动 `.reader-dock` 胶囊。主界面现在只剩 tab、outline、页面、底部控件。单测/e2e 同步更新打开 Menu 的步骤，54 单测 + 10 e2e 全绿。
 
 # 不支持拖拽 pdf 到主界面打开
 

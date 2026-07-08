@@ -135,7 +135,12 @@ function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
   };
 }
 
+async function openMenu(page: import("@playwright/test").Page) {
+  await page.getByRole("button", { name: "Menu" }).click();
+}
+
 async function openPdf(page: import("@playwright/test").Page, path = "/books/sample.pdf") {
+  await openMenu(page);
   await page.getByLabel("pdf path").fill(path);
   await page.getByRole("button", { name: "Open", exact: true }).click();
 }
@@ -157,6 +162,8 @@ test.describe("reading key paths", () => {
     tauri,
   }) => {
     await openPdf(page);
+    await openMenu(page);
+    // Click the "dark" radio (label wraps the input + text).
     await page.getByRole("button", { name: "Settings" }).click();
     // Click the "dark" radio (label wraps the input + text).
     await page.locator("label.settings-row", { hasText: /^dark$/ }).click();
@@ -234,6 +241,7 @@ test.describe("reading key paths", () => {
     await page.getByRole("button", { name: "Chapter 2" }).click();
     await expect(page.getByTestId("page-indicator")).toHaveText("3 / 5");
     // Enter fullscreen; the window plugin calls resolve via the mock default.
+    await openMenu(page);
     await page.getByRole("button", { name: "Fullscreen" }).click();
     await expect(page.locator(".top-bar")).toHaveCount(0);
     await expect(page.locator(".reader")).toBeVisible();

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { PageView } from "./PageView";
 import type {
   LinkAnnotation,
@@ -48,6 +48,9 @@ export interface ContinuousViewProps {
   onOpenRecent?: (path: string) => void;
   onCopy?: () => void;
   onFitWidth?: (readerWidthPx: number, pageWidthPt: number) => void;
+  /** Optional floating controls docked to the bottom of the reader
+   *  (page/zoom toolbar, Bug 9). */
+  dock?: ReactNode;
   copyFeedback?: string | null;
 }
 
@@ -93,6 +96,7 @@ export function ContinuousView({
   onOpenRecent,
   onCopy,
   onFitWidth,
+  dock,
   copyFeedback,
 }: ContinuousViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -139,36 +143,38 @@ export function ContinuousView({
   // Empty state: no document open.
   if (!hasDocument) {
     return (
-      <main
-        className="reader"
-        data-theme={theme}
-        style={{ background }}
-        onClick={onClearSelection}
-      >
-        {recentPaths && recentPaths.length > 0 ? (
-          <div className="recent-docs" data-testid="recent-docs">
-            <h2>Recent documents</h2>
-            <ul>
-              {recentPaths.map((p) => (
-                <li key={p}>
-                  <button
-                    type="button"
-                    className="recent-doc"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenRecent?.(p);
-                    }}
-                  >
-                    {p}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : (
-          <div className="page-placeholder">Open a PDF to begin reading.</div>
-        )}
-      </main>
+      <div className="reader-wrap">
+        <main
+          className="reader"
+          data-theme={theme}
+          style={{ background }}
+          onClick={onClearSelection}
+        >
+          {recentPaths && recentPaths.length > 0 ? (
+            <div className="recent-docs" data-testid="recent-docs">
+              <h2>Recent documents</h2>
+              <ul>
+                {recentPaths.map((p) => (
+                  <li key={p}>
+                    <button
+                      type="button"
+                      className="recent-doc"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenRecent?.(p);
+                      }}
+                    >
+                      {p}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <div className="page-placeholder">Open a PDF to begin reading.</div>
+          )}
+        </main>
+      </div>
     );
   }
 
@@ -176,6 +182,7 @@ export function ContinuousView({
   const pageHeightPx = pageHeightPt * zoom;
 
   return (
+    <div className="reader-wrap">
     <main
       ref={scrollRef}
       className="reader"
@@ -266,6 +273,8 @@ export function ContinuousView({
           {copyFeedback}
         </div>
       )}
-    </main>
+      </main>
+      {dock && <div className="reader-dock">{dock}</div>}
+    </div>
   );
 }

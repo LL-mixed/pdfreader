@@ -114,7 +114,76 @@ select {
   flex-shrink: 0;
 }
 
-.top-bar input[type="text"] {
+/* ---------- Application menu (Bug 9) ---------------------------------- */
+
+.menu {
+  position: relative;
+}
+
+.menu-button {
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 6px 12px;
+  color: var(--text);
+}
+
+.menu-button:hover {
+  background: var(--hover);
+}
+
+.menu-button[aria-expanded="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.menu-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.menu-item {
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 7px 10px;
+  color: var(--text);
+}
+
+.menu-item:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.menu-item[aria-pressed="true"] {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.menu-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.menu-row input[type="text"] {
   flex: 1;
   min-width: 0;
   padding: 6px 8px;
@@ -124,10 +193,26 @@ select {
   color: var(--text);
 }
 
-.top-bar input[type="text"]:focus {
+.menu-row input[type="text"]:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.15);
+}
+
+.menu-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 0;
+}
+
+.top-bar input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
 }
 
 /* ---------- Buttons ---------------------------------------------------- */
@@ -249,9 +334,7 @@ select {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  padding: 6px 10px;
   color: var(--text);
   flex-shrink: 0;
 }
@@ -274,6 +357,38 @@ select {
   display: flex;
   flex: 1 1 auto;
   min-height: 0; /* allow the reader to scroll instead of growing */
+}
+
+/* ---------- Reader wrapper + floating dock ---------------------------- */
+
+.reader-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
+.reader-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 20;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 4px 10px;
+  box-shadow: 0 4px 16px var(--shadow);
+  pointer-events: auto;
+}
+
+.reader-dock .toolbar button {
+  background: transparent;
+  border: none;
+}
+
+.reader-dock .toolbar button:hover:not(:disabled) {
+  background: var(--hover);
 }
 
 /* ---------- Sidebar ---------------------------------------------------- */
