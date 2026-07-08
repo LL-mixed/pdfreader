@@ -443,6 +443,35 @@ select {
   user-select: none;
 }
 
+/* Link annotations render as transparent clickable hot zones over the page
+ * (design.md:312-319). They must be invisible until hover; default <button>
+ * styling would otherwise show them as grey boxes (Bug 5). */
+.link-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.link-zone {
+  position: absolute;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  color: transparent;
+  font: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.link-zone:hover {
+  background: rgba(0, 113, 227, 0.12);
+  border-color: rgba(0, 113, 227, 0.45);
+}
+
 .live-selection-rect {
   position: absolute;
   background: rgba(0, 113, 227, 0.18);

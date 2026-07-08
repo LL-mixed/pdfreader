@@ -26,4 +26,5 @@ req.md
 # flow tool state
 aflow/*
 
-aflows/*.DS_Store
+# macOS Finder metadata
+.DS_Store

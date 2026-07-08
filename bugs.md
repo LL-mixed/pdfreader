@@ -38,7 +38,9 @@ commit：见本次 `fix(ui): implement continuous scrollable page stack` — 新
 
 为什么显示为方块？
 
-status： open
+status：fixed
+
+commit：见本次 `fix(ui): style link hot zones as transparent overlays` — 根因：`styles.css` 从未给 `.link-overlay`/`.link-zone` 任何样式，链接热区是 `<button>`，直接继承了浏览器默认按钮外观（灰底+边框+圆角），所以肉眼看到一个个方块。新增 `.link-overlay`（绝对定位、`pointer-events:none`）与 `.link-zone`（透明背景、无边框、`pointer-events:auto`、hover 时淡蓝高亮），让热区默认不可见、悬停才提示。
 
 # outline 侧栏无法关闭/打开
 
