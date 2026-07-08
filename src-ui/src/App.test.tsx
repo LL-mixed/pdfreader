@@ -12,6 +12,30 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn(),
 }));
 
+// Capture the Tauri drag-drop handler so tests can simulate a file drop
+// (Bug 10). `vi.hoisted` keeps the holder available inside the hoisted mock
+// factory.
+const { dropState } = vi.hoisted(() => ({
+  dropState: {
+    handler: null as
+      | ((event: { payload: { type: string; paths?: unknown } }) => void)
+      | null,
+  },
+}));
+
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: (
+      cb: (event: { payload: { type: string; paths?: unknown } }) => void,
+    ) => {
+      dropState.handler = cb;
+      return Promise.resolve(() => {
+        dropState.handler = null;
+      });
+    },
+  }),
+}));
+
 describe("App", () => {
   beforeEach(() => {
     invokeMock.mockReset();
@@ -20,6 +44,7 @@ describe("App", () => {
       if (cmd === "list_fonts") return Promise.resolve(["Helvetica", "Arial"]);
       return Promise.reject(new Error(`unhandled invoke ${cmd}`));
     });
+    dropState.handler = null;
   });
 
   /** Open-file controls now live behind the application Menu (Bug 9). */
@@ -103,6 +128,59 @@ describe("App", () => {
       expect(screen.getByTestId("recent-docs")).toBeInTheDocument();
     });
     expect(screen.getByText("/books/recent.pdf")).toBeInTheDocument();
+  });
+
+  it("opens a PDF dropped onto the window (Bug 10)", async () => {
+    const droppedSnapshot = {
+      document_id: "sha256:dropped",
+      path: "/books/dropped.pdf",
+      page_count: 1,
+      current_page: 1,
+      geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+      can_go_back: false,
+      zoom: 1.0,
+      theme: "light",
+      background: "#ffffff",
+      font_family: null,
+      ui_font_scale: 1.0,
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_recent") return Promise.resolve([]);
+      if (cmd === "list_fonts") return Promise.resolve(["Helvetica"]);
+      if (cmd === "open_document") return Promise.resolve(droppedSnapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page")
+        return Promise.resolve({
+          cache_url:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+          page: 1,
+          scale: 1.0,
+          width: 100,
+          height: 100,
+          content_revision: 1,
+        });
+      if (cmd === "get_links") return Promise.resolve([]);
+      return Promise.reject(new Error(`unhandled invoke ${cmd}`));
+    });
+
+    render(<App />);
+    await waitFor(() => expect(dropState.handler).not.toBeNull());
+
+    // Non-drop events and non-PDF paths must be ignored.
+    dropState.handler!({ payload: { type: "hover", paths: ["/x.pdf"] } });
+    dropState.handler!({ payload: { type: "drop", paths: ["/notes.txt"] } });
+    expect(
+      invokeMock.mock.calls.filter((c) => c[0] === "open_document").length,
+    ).toBe(0);
+
+    // A dropped PDF opens the document.
+    dropState.handler!({ payload: { type: "drop", paths: ["/books/dropped.pdf"] } });
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("open_document", {
+        path: "/books/dropped.pdf",
+        page: null,
+      });
+    });
   });
 
   it("fits the page width to the reader on open (Bug 8)", async () => {

@@ -79,5 +79,7 @@ commit：见本次 `fix(ui): declutter chrome into a menu and float reading cont
 
 需要支持这个拖拽 pdf 文件到主界面打开的功能
 
-status：open
+status：fixed
+
+commit：见本次 `fix(ui): enable drag-and-drop PDF opening` — 拖放逻辑此前已写在 `App.tsx`（`getCurrentWebview().onDragDropEvent`，过滤 `.pdf` 后调用 `open`），但 `tauri.conf.json` 没有显式打开 `dragDropEnabled`。本次在窗口配置显式设 `"dragDropEnabled": true` 确保 Tauri 把 OS 拖放转发给 JS 事件；并补一个单测：mock `@tauri-apps/api/webview` 捕获回调，验证只对 `type=drop` 且后缀 `.pdf` 的路径触发 `open_document`，hover 与非 PDF 路径被忽略。
 
