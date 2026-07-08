@@ -266,6 +266,116 @@ describe("App", () => {
     }
   });
 
+  it("drops stale-scale renders so fit-width applies to every page (Bug 12)", async () => {
+    const raceSnapshot = {
+      document_id: "sha256:race",
+      path: "/books/race.pdf",
+      page_count: 3,
+      current_page: 1,
+      geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+      can_go_back: false,
+      zoom: 1.0,
+      theme: "light",
+      background: "#ffffff",
+      font_family: null,
+      ui_font_scale: 1.0,
+    };
+
+    // The page-2 background render fired at the initial zoom (1.0) is the
+    // stale one. Hold it in a deferred and resolve it LAST; without the
+    // stale-scale guard it would clobber the fit-scale render for page 2.
+    let resolveStale: (v: unknown) => void = () => {};
+    const stalePromise = new Promise<unknown>((r) => {
+      resolveStale = r;
+    });
+    const png =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+    invokeMock.mockImplementation((cmd: string, args?: unknown) => {
+      const a = (args ?? {}) as { page?: number; scale?: number };
+      if (cmd === "list_recent") return Promise.resolve([]);
+      if (cmd === "list_fonts") return Promise.resolve(["Helvetica"]);
+      if (cmd === "open_document") return Promise.resolve(raceSnapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        const page = a.page ?? 0;
+        const scale = a.scale ?? 0;
+        if (page === 2 && Math.abs(scale - 1.0) < 1e-9) return stalePromise;
+        return Promise.resolve({
+          cache_url: png,
+          page,
+          scale,
+          width: Math.round(595 * scale),
+          height: Math.round(842 * scale),
+          content_revision: 1,
+        });
+      }
+      return Promise.reject(new Error(`unhandled invoke ${cmd}`));
+    });
+
+    // Pretend the reader has a real 1000px content width so fit-width fires.
+    const desc = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientWidth",
+    );
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return 1000;
+      },
+    });
+
+    try {
+      const { container } = render(<App />);
+      openMenu();
+      fireEvent.change(screen.getByLabelText("pdf path"), {
+        target: { value: "/books/race.pdf" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+      const fit = (1000 - 48) / 595;
+
+      // Pages 2 and 3 must both commit at the fit scale.
+      await waitFor(() => {
+        expect(container.querySelector('[data-page-number="2"] .page-bitmap')).toHaveAttribute(
+          "width",
+          String(Math.round(595 * fit)),
+        );
+        expect(container.querySelector('[data-page-number="3"] .page-bitmap')).toHaveAttribute(
+          "width",
+          String(Math.round(595 * fit)),
+        );
+      });
+
+      // Now let the stale 1.0-scale render for page 2 land. Flush microtasks so
+      // its setState commits before the assertion (waitFor would otherwise
+      // return on the first — still-correct — poll and miss the clobber).
+      resolveStale({
+        cache_url: png,
+        page: 2,
+        scale: 1.0,
+        width: 595,
+        height: 842,
+        content_revision: 1,
+      });
+      await new Promise((r) => setTimeout(r, 0));
+
+      // Page 2 stays at fit width: the stale render was dropped, not committed.
+      expect(container.querySelector('[data-page-number="2"] .page-bitmap')).toHaveAttribute(
+        "width",
+        String(Math.round(595 * fit)),
+      );
+    } finally {
+      if (desc) {
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", desc);
+      } else {
+        delete (HTMLElement.prototype as unknown as Record<string, unknown>)
+          .clientWidth;
+      }
+    }
+  });
+
   it("applies ui_font_scale to the app font size (design.md:480)", async () => {
     const scaledSnapshot = {
       document_id: "sha256:scaled",

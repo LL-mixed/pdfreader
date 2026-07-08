@@ -124,13 +124,24 @@ export function useTabs() {
     [],
   );
 
-  /** Render a single page and merge it into the renders/links maps. */
+  /** Render a single page and merge it into the renders/links maps.
+   *
+   *  Stale-scale guard (Bug 12): a page can have multiple in-flight renders
+   *  at different scales — the open flow fires background renders at the
+   *  initial zoom, then fit-width / manual zoom triggers a re-render at a new
+   *  zoom. Whichever resolves last would otherwise win, so a slow 1.0-scale
+   *  render can clobber a fresh fit-scale render and leave pages 2..N at the
+   *  wrong scale. We drop any render whose requested scale no longer matches
+   *  the tab's current desired zoom (`zoomRefs`). */
   const renderPageInto = useCallback(
     async (id: string, page: number, scale: number) => {
       const render = await api.renderPage(id, page, scale);
       const links = await api
         .getLinks(id, page)
         .catch(() => [] as LinkAnnotation[]);
+      // Drop renders requested at a zoom the user has since moved away from.
+      const desired = zoomRefs.current[id];
+      if (desired !== undefined && Math.abs(desired - scale) > 1e-6) return;
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {

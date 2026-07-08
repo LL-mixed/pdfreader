@@ -96,7 +96,9 @@ commit：见本次 `fix(ui): move Menu button into a draggable window title bar`
 pdf 中只有第一页是 fit-width 的，从第二页往后又都不是了，什么鬼？
 且页面 scale 的比例看起来并没有 apply 到 pdf 中的所有页面？
 
-status：open
+status：fixed
+
+commit：见本次 `fix(reader): drop stale-scale page renders` — 根因是竞态：`useTabs.open()` 用原始 zoom(1.0)后台批量渲染第 2 页起的所有页(fire-and-forget)，随后 `ContinuousView` 的 fit-width 触发 `setZoom(fit)` 又对全部页重渲染；两组 `renderPageInto` 并发，晚解析的那次 setState 覆盖最终状态，于是第 2 页起常被旧的 1.0 缩放覆盖。手动快速缩放同理。修复：在 `renderPageInto` 提交前比对请求 scale 与当前期望 zoom(`zoomRefs`)，不一致即丢弃，杜绝过期缩放覆盖新缩放。新增红绿验证过的回归测试（用 deferred 让旧 scale 渲染最晚解析）。57 单测 + 10 e2e 全绿。
 
 # 设置背景色不是给加个带颜色的蒙版啊
 
