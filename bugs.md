@@ -148,6 +148,8 @@ commit：见本次 `fix(reader): stop drag-drop listener leak that cascaded into
 
 主窗口当前失去了通过拖动标题栏拖动窗口的能力，需要修复这个 bug
 
-status：open
+status：fixed
+
+commit：见本次 `fix(ui): drag the window from the title bar via startDragging` — 根因：Tauri 2 的 `data-tauri-drag-region` 自动处理是把 mousedown 监听挂到具体 DOM 元素上的，而 React 在每次 zoom/tab/settings 变更时都会重渲染 `.top-bar` 头部，导致自动监听与实际 DOM 脱钩、拖动失效。改为在 header 上加显式 `onMouseDown`：左键且 `target` 不属于 `button/input/[role=separator]/.menu-panel` 时，动态 `import("@tauri-apps/api/window")` 调 `getCurrentWindow().startDragging()`（这套调用始终读最新 React 状态、不受重渲染影响，并在 Tauri 壳外/tests 里静默 no-op）。保留 `data-tauri-drag-region` 作为原生兼容。新增 Bug 5 用例：mock `startDragging`，断言空白标题栏 mousedown 触发一次、右键不触发、点 Menu 按钮不触发。70 单测全绿。
 
 

@@ -24,6 +24,14 @@ const { dropState } = vi.hoisted(() => ({
   },
 }));
 
+const { windowState } = vi.hoisted(() => ({
+  windowState: { startDragging: vi.fn() },
+}));
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ startDragging: windowState.startDragging }),
+}));
+
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({
     onDragDropEvent: (
@@ -48,6 +56,7 @@ describe("App", () => {
     });
     dropState.handler = null;
     dropState.registerCount = 0;
+    windowState.startDragging.mockClear();
   });
 
   /** Open-file controls now live behind the application Menu (Bug 9). */
@@ -68,6 +77,26 @@ describe("App", () => {
     expect(titleBar?.hasAttribute("data-tauri-drag-region")).toBe(true);
     // The Menu button lives inside the title bar, not on its own row.
     expect(titleBar?.querySelector('button[aria-label="Menu"]')).not.toBeNull();
+  });
+
+  it("drags the window from the title bar but not from its buttons (Bug 5)", async () => {
+    const { container } = render(<App />);
+    const titleBar = container.querySelector(".top-bar") as HTMLElement;
+    // Mousedown on the bare title bar starts a window drag.
+    fireEvent.mouseDown(titleBar, { button: 0 });
+    await waitFor(() => expect(windowState.startDragging).toHaveBeenCalledTimes(1));
+    // Right-click does not drag.
+    windowState.startDragging.mockClear();
+    fireEvent.mouseDown(titleBar, { button: 2 });
+    await Promise.resolve();
+    expect(windowState.startDragging).not.toHaveBeenCalled();
+    // Mousedown on the Menu button does not drag (it toggles the menu).
+    const menuButton = titleBar.querySelector(
+      'button[aria-label="Menu"]',
+    ) as HTMLElement;
+    fireEvent.mouseDown(menuButton, { button: 0 });
+    await Promise.resolve();
+    expect(windowState.startDragging).not.toHaveBeenCalled();
   });
 
   it("toggles the outline sidebar open and closed (Bug 6)", async () => {

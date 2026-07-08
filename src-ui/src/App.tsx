@@ -252,6 +252,27 @@ function App() {
     window.addEventListener("mouseup", onUp);
   };
 
+  /** Start dragging the OS window from the custom title bar (Bug 5).
+   *
+   *  Tauri 2 normally wires `data-tauri-drag-region` automatically, but that
+   *  handler is attached to the DOM element and can be lost when React re-
+   *  renders the header (which happens on every zoom / tab / settings change).
+   *  Calling `startDragging()` explicitly on mousedown is the reliable path
+   *  and survives re-renders. Interactive children (Menu button, inputs) opt
+   *  out via the `closest` check so they keep working. */
+  const handleTitleBarMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("button, input, [role='separator'], .menu-panel")) {
+      return;
+    }
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow().startDragging())
+      .catch(() => {
+        // Not in the Tauri shell (tests); nothing to drag.
+      });
+  };
+
   return (
     <div
       className={`app ${fullscreen ? "fullscreen" : ""}`}
@@ -264,7 +285,11 @@ function App() {
       }}
     >
       {!fullscreen && (
-        <header className="top-bar" data-tauri-drag-region>
+        <header
+          className="top-bar"
+          data-tauri-drag-region
+          onMouseDown={handleTitleBarMouseDown}
+        >
           <Menu
             path={path}
             onPathChange={setPath}
