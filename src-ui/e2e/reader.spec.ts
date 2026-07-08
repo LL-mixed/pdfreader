@@ -220,8 +220,9 @@ test.describe("reading key paths", () => {
   }) => {
     await openPdf(page);
     await expect(page.locator(".copy-button")).toHaveCount(0);
-    // Selection fires on pointerup over the page view.
-    const view = page.locator(".page-view");
+    // Selection fires on pointerup over the page view. Continuous mode renders
+    // one .page-view per page, so target the first explicitly.
+    const view = page.locator(".page-view").first();
     const box = await view.boundingBox();
     expect(box).not.toBeNull();
     await page.mouse.move(box!.x + 20, box!.y + 20);
