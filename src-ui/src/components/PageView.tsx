@@ -54,6 +54,7 @@ export function PageView({
 }: PageViewProps) {
   const dragRef = useRef<DragState | null>(null);
   const [liveRect, setLiveRect] = useState<LiveRect | null>(null);
+  const [imgError, setImgError] = useState(false);
 
   const pointerOffset = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -113,10 +114,10 @@ export function PageView({
   if (loading) {
     return <div className="page-placeholder">Rendering…</div>;
   }
-  if (error) {
+  if (error || imgError) {
     return (
       <div className="page-error" role="alert">
-        {error}
+        {error ?? "Failed to load page image."}
       </div>
     );
   }
@@ -141,6 +142,7 @@ export function PageView({
         height={render.height}
         data-testid="page-bitmap"
         draggable={false}
+        onError={() => setImgError(true)}
       />
       {geometry && onNavigateLink && onOpenExternalLink && (
         <LinkOverlay

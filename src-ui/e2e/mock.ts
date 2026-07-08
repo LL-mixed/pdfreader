@@ -31,6 +31,9 @@ const INIT_SCRIPT = `
       currentWebview: { label: "main", windowLabel: "main" },
     },
   };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: function () {},
+  };
 })();
 `;
 

@@ -176,12 +176,12 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 桌面和 Android 统一使用 Tauri command/event/channel：
 
 - 普通请求使用 `invoke`：打开文档、获取目录、获取页面几何、获取文本层、跳转、设置读写。
-- 大数据首版固定为文件句柄：渲染位图不走 base64；后端写入受控 cache 文件，前端拿 `asset://` 或 Shell 提供的等价只读本地资源协议显示。channel 流式二进制只作为 Android 协议不可用时的 P1 临时降级和后续性能优化，不作为桌面首选路径。
+- 大数据首版固定为文件句柄：渲染位图不走 base64；后端写入受控 cache 文件。桌面端前端拿 Tauri 自定义协议 `cache://localhost/<relative-cache-path>` 显示，authority 必须使用 Tauri macOS/Linux 约定的 `localhost`；Android 可使用 `asset://` 或 Shell 提供的等价只读本地资源协议。channel 流式二进制只作为 Android 协议不可用时的 P1 临时降级和后续性能优化，不作为桌面首选路径。
 - 后端状态变化使用 event：渲染完成、渲染失败、设置保存结果、导航栈变化、文档元数据变化。
 
 渲染 cache 规则：
 
-- `render_page` 返回 cache asset path、pixel size、page、scale、content_revision。
+- `render_page` 返回不泄露本地绝对路径的 cache asset URL、pixel size、page、scale、content_revision。
 - cache 文件只由 Rust Core 创建、复用和回收；前端不得持久化 asset path。
 - 文档关闭、内存压力或 `cargo xtask clean` 可删除 cache；UI 必须能在 asset 失效后重新请求渲染。
 - Android 若使用自定义协议或 WebView asset loader，映射范围只能是 Rust Core 声明的 cache 根目录，禁止暴露任意本地文件路径。
@@ -251,7 +251,7 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 - 后端负责路径规范化、session 创建、PDFium 错误、渲染缓存和事件发出。
 - 前端负责打开入口、loading/error/ready 状态、tab 切换和错误行动按钮。
 - CLI 负责在没有 GUI 的情况下复现 Core 能力，不能作为 GUI 成功的替代证明。
-- 测试必须覆盖正常打开、渲染失败、asset 加载失败、重复打开四类路径。
+- 测试必须覆盖正常打开、渲染失败、asset 加载失败、重复打开四类路径。当前 `src-ui/e2e/reader.spec.ts` 第 1 项覆盖正常打开，第 3 项覆盖重复打开，第 9、10 项分别覆盖 `render_page` 失败与 cache asset 加载失败。
 
 完成标准：
 
@@ -690,6 +690,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 - 打开两个 tab 后状态互不污染。
 - 点击目录跳转并可返回。
 - 拖选文本后复制按钮可用。
+- 渲染失败或 asset 加载失败时显示可行动错误。
 - 全屏进入和退出后位置不丢失。
 
 ### 跨平台测试
@@ -855,7 +856,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：关闭 `BUG1`，保证 macOS open 对话框选中文件后进入可见阅读状态。
 
-状态：已完成。后端 `open_document` 已覆盖路径规范化、文件不存在、PDF 损坏/加密等错误类型；前端 `useTabs` 已实现 `Idle → Opening → Rendering → Ready / Failed` 状态机并在 tab 内展示 loading 与可行动错误；`src-ui/e2e/reader.spec.ts` 第 8 项已覆盖打开缺失 PDF 的错误路径。macOS 真实 PDF GUI smoke 仍待执行。
+状态：已完成。后端 `open_document` 已覆盖路径规范化、文件不存在、PDF 损坏/加密等错误类型；前端 `useTabs` 已实现 `Idle → Opening → Rendering → Ready / Failed` 状态机并在 tab 内展示 loading 与可行动错误；`src-ui/e2e/reader.spec.ts` 第 8 项已覆盖打开缺失 PDF 的错误路径，第 9、10 项覆盖 `render_page` 失败与 cache asset 加载失败。macOS 真实 PDF GUI smoke 已使用 `fixtures/pdfs/generated/single_page_text.pdf` 验证：打包 app 可打开并显示第一页位图。
 
 交付：
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { formatError } from "../lib/errors";
 import * as api from "../lib/tauri";
 import type {
   DocumentSessionSnapshot,
@@ -181,11 +182,11 @@ export function useTabs() {
           ]);
           updateTab(tab.id, { outline, render, links, loading: false });
         } catch (err) {
-          updateTab(tab.id, { loading: false, error: String(err) });
+          updateTab(tab.id, { loading: false, error: formatError(err) });
         }
         return snapshot;
       } catch (err) {
-        updateTab(tempId, { loading: false, error: String(err) });
+        updateTab(tempId, { loading: false, error: formatError(err) });
         return null;
       }
     },
@@ -265,7 +266,7 @@ export function useTabs() {
         updateTab(id, { loading: false });
         persistPatch(id, { zoom: next });
       } catch (err) {
-        updateTab(id, { loading: false, error: String(err) });
+        updateTab(id, { loading: false, error: formatError(err) });
       }
     },
     [state.tabs, renderForTab, updateTab, persistPatch],
@@ -309,7 +310,7 @@ export function useTabs() {
         updateTab(id, { snapshot, loading: false });
         await renderForTab(id, snapshot, zoomRefs.current[id] ?? tab.zoom);
       } catch (err) {
-        updateTab(id, { loading: false, error: String(err) });
+        updateTab(id, { loading: false, error: formatError(err) });
       }
     },
     [state.tabs, renderForTab, updateTab],
@@ -324,7 +325,7 @@ export function useTabs() {
         updateTab(id, { snapshot });
         await renderForTab(id, snapshot, zoomRefs.current[id] ?? tab.zoom);
       } catch (err) {
-        updateTab(id, { error: String(err) });
+        updateTab(id, { error: formatError(err) });
       }
     },
     [state.tabs, renderForTab, updateTab],
@@ -336,7 +337,7 @@ export function useTabs() {
         const result = await api.hitTestSelection(id, anchor, focus);
         updateTab(id, { selection: result });
       } catch (err) {
-        updateTab(id, { error: String(err) });
+        updateTab(id, { error: formatError(err) });
       }
     },
     [updateTab],
@@ -360,7 +361,7 @@ export function useTabs() {
           updateTab(id, { copyFeedback: null });
         }, 2000);
       } catch (err) {
-        updateTab(id, { error: String(err) });
+        updateTab(id, { error: formatError(err) });
       }
     },
     [state.tabs, updateTab],
@@ -380,7 +381,7 @@ export function useTabs() {
         setState((prev) => ({
           ...prev,
           tabs: prev.tabs.map((t) =>
-            t.id === prev.activeId ? { ...t, error: String(err) } : t,
+            t.id === prev.activeId ? { ...t, error: formatError(err) } : t,
           ),
         }));
       }

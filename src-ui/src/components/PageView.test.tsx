@@ -272,4 +272,29 @@ describe("PageView", () => {
     expect(container.querySelectorAll(".live-selection-rect").length).toBe(0);
     expect(onSelect).toHaveBeenCalled();
   });
+
+  it("shows an error when the page image fails to load", () => {
+    const render0: RenderResult = {
+      cache_url: "file:///cache/missing.png",
+      page: 1,
+      scale: 1,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    };
+    render(
+      <PageView
+        render={render0}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error={null}
+      />,
+    );
+    const img = document.querySelector("img");
+    if (!img) throw new Error("img not found");
+    fireEvent.error(img);
+    expect(screen.getByText("Failed to load page image.")).toBeTruthy();
+  });
 });

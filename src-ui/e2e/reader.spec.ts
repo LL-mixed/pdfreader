@@ -8,7 +8,11 @@
  *   3. open two tabs and confirm their settings are isolated
  *   4. click an outline entry to navigate, then return
  *   5. drag-select text and confirm the Copy button becomes available
- *   6. enter and exit fullscreen with the reading position preserved
+ * 6. enter and exit fullscreen with the reading position preserved
+ * 7. click a PDF GoTo link hot zone and navigate
+ * 8. opening a missing PDF surfaces an actionable error in the tab
+ * 9. render_page failure surfaces an actionable error in the tab
+ * 10. broken cache URL surfaces an actionable error after the image fails to load
  */
 import { test, expect } from "./mock";
 
@@ -268,6 +272,39 @@ test.describe("reading key paths", () => {
     await openPdf(page, "/missing.pdf");
     await expect(page.locator(".page-error")).toBeVisible();
     await expect(page.locator(".tab-title")).toHaveText("missing.pdf");
+  });
+
+  test("9. render_page failure surfaces an actionable error in the tab", async ({
+    page,
+    tauri,
+  }) => {
+    await tauri.mock({
+      render_page: () => {
+        throw new Error("PDFium render failed");
+      },
+    });
+    await openPdf(page);
+    await expect(page.locator(".page-error")).toBeVisible();
+    await expect(page.locator(".page-error")).toContainText("PDFium render failed");
+  });
+
+  test("10. broken cache URL surfaces an actionable error after the image fails to load", async ({
+    page,
+    tauri,
+  }) => {
+    await tauri.mock({
+      render_page: () => ({
+        cache_url: "invalid://missing-page.png",
+        page: 1,
+        scale: 1.0,
+        width: 595,
+        height: 842,
+        content_revision: 1,
+      }),
+    });
+    await openPdf(page);
+    await expect(page.locator(".page-error")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".page-error")).toContainText("Failed to load page image");
   });
 });
 

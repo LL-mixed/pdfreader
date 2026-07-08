@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatError } from "../lib/errors";
 import * as api from "../lib/tauri";
 import type {
   DocumentSessionSnapshot,
@@ -88,7 +89,7 @@ export function useDocument() {
         });
         return snapshot;
       } catch (err) {
-        setState({ ...idle, loading: false, error: String(err) });
+        setState({ ...idle, loading: false, error: formatError(err) });
         return null;
       }
     },
@@ -126,7 +127,7 @@ export function useDocument() {
         setState((prev) => ({ ...prev, loading: false }));
         persistPatch({ zoom: next });
       } catch (err) {
-        setState((prev) => ({ ...prev, loading: false, error: String(err) }));
+        setState((prev) => ({ ...prev, loading: false, error: formatError(err) }));
       }
     },
     [renderPage, persistPatch],
@@ -171,7 +172,7 @@ export function useDocument() {
         await renderPage(snapshot, zoomRef.current);
         setState((prev) => ({ ...prev, snapshot, loading: false }));
       } catch (err) {
-        setState((prev) => ({ ...prev, loading: false, error: String(err) }));
+        setState((prev) => ({ ...prev, loading: false, error: formatError(err) }));
       }
     },
     [renderPage],
@@ -186,7 +187,7 @@ export function useDocument() {
       await renderPage(snapshot, zoomRef.current);
       setState((prev) => ({ ...prev, snapshot }));
     } catch (err) {
-      setState((prev) => ({ ...prev, error: String(err) }));
+      setState((prev) => ({ ...prev, error: formatError(err) }));
     }
   }, [renderPage]);
 
@@ -198,7 +199,7 @@ export function useDocument() {
         const result = await api.hitTestSelection(current.document_id, anchor, focus);
         setState((prev) => ({ ...prev, selection: result }));
       } catch (err) {
-        setState((prev) => ({ ...prev, error: String(err) }));
+        setState((prev) => ({ ...prev, error: formatError(err) }));
       }
     },
     [],
@@ -214,7 +215,7 @@ export function useDocument() {
     try {
       await api.copyText(current.document_id, state.selection.text);
     } catch (err) {
-      setState((prev) => ({ ...prev, error: String(err) }));
+      setState((prev) => ({ ...prev, error: formatError(err) }));
     }
   }, [state.selection]);
 

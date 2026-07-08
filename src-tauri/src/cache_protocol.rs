@@ -1,9 +1,10 @@
 //! Scoped `cache://` URI protocol resolver (`design.md:130-138,769`).
 //!
-//! Rendered page bitmaps are served to the webview via an opaque `cache://`
-//! URL instead of a `file://` absolute path, so the frontend never learns the
-//! real filesystem location and a compromised/replayable URL can never reach
-//! outside the cache root. The resolver joins the URL path onto
+//! Rendered page bitmaps are served to the webview via an opaque
+//! `cache://localhost/<relative-path>` URL instead of a `file://` absolute path,
+//! so the frontend never learns the real filesystem location and a
+//! compromised/replayable URL can never reach outside the cache root. The
+//! resolver joins the URL path onto
 //! [`StorePaths::cache_dir`] and rejects anything that escapes via `..` or an
 //! absolute path.
 //!
@@ -49,9 +50,10 @@ pub fn resolve(cache_root: &Path, uri: &str) -> CacheResolution {
 
 /// Extract the path relative to the cache root from a `cache://` URI.
 ///
-/// Accepts both `cache://<authority>/<rel>` and `cache:///<rel>` forms by
-/// stripping everything up to and including the first `/` after the scheme
-/// authority, then trimming leading slashes.
+/// Tauri custom protocols are expected as `cache://localhost/<rel>` on macOS
+/// and Linux. The resolver also accepts other authorities and no-authority
+/// forms so the pure parser stays tolerant while the URL generator owns the
+/// canonical shape.
 fn extract_relative_path(uri: &str) -> Option<String> {
     let after_scheme = uri.split("://").nth(1)?;
     let slash_idx = after_scheme.find('/')?;
@@ -84,7 +86,7 @@ mod tests {
         let root = seeded_root();
         let res = resolve(
             root.path(),
-            "cache://pdfreader/sha256:abc/page-1-scale-1.0.png",
+            "cache://localhost/sha256:abc/page-1-scale-1.0.png",
         );
         match res {
             CacheResolution::Bytes(b) => assert_eq!(b, b"PNG-BYTES"),
@@ -106,7 +108,7 @@ mod tests {
         let outside = root.path().parent().unwrap().join("secret.txt");
         fs::write(&outside, "TOPSECRET").unwrap();
         let uri = format!(
-            "cache://pdfreader/sha256:abc/../../../{}",
+            "cache://localhost/sha256:abc/../../../{}",
             outside.file_name().unwrap().to_string_lossy()
         );
         let res = resolve(root.path(), &uri);
@@ -120,7 +122,7 @@ mod tests {
     #[test]
     fn resolve_rejects_missing_file() {
         let root = seeded_root();
-        let res = resolve(root.path(), "cache://pdfreader/sha256:abc/missing.png");
+        let res = resolve(root.path(), "cache://localhost/sha256:abc/missing.png");
         assert!(matches!(res, CacheResolution::NotFound));
     }
 
@@ -132,13 +134,17 @@ mod tests {
             CacheResolution::NotFound
         ));
         assert!(matches!(
-            resolve(root.path(), "cache://pdfreader"),
+            resolve(root.path(), "cache://localhost"),
             CacheResolution::NotFound
         ));
     }
 
     #[test]
     fn extract_relative_path_strips_authority() {
+        assert_eq!(
+            extract_relative_path("cache://localhost/a/b.png").as_deref(),
+            Some("a/b.png")
+        );
         assert_eq!(
             extract_relative_path("cache://host/a/b.png").as_deref(),
             Some("a/b.png")

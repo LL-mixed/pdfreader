@@ -29,7 +29,7 @@ const snapshot: DocumentSessionSnapshot = {
 };
 
 const render1: RenderResult = {
-  cache_url: "cache://pdfreader/doc-1/page-1-scale-1.png",
+  cache_url: "cache://localhost/doc-1/page-1-scale-1.png",
   page: 1,
   scale: 1,
   width: 595,
@@ -87,6 +87,34 @@ describe("useTabs", () => {
     await waitFor(() => expect(result.current.state.tabs[0].error).not.toBeNull());
     expect(result.current.state.tabs[0].loading).toBe(false);
     expect(result.current.state.tabs[0].snapshot?.path).toBe("/bad.pdf");
+  });
+
+  it("surfaces structured render_page errors as readable text", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        return Promise.reject({
+          kind: "render_failed",
+          message: "render failed for page 1: PDFium unavailable",
+          reason: "PDFium unavailable",
+        });
+      }
+      if (cmd === "get_links") return Promise.resolve([]);
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.tabs[0].error).toBe(
+        "render failed for page 1: PDFium unavailable",
+      );
+    });
+    expect(result.current.state.tabs[0].render).toBeNull();
   });
 
   it("surfaces close_document flush warnings as settingsWarning", async () => {

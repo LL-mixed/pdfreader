@@ -173,6 +173,11 @@ pub struct SessionRegistry {
     /// spawning duplicate tabs for content that is already open
     /// (`design.md:287-292,368-372`).
     stable_index: HashMap<DocumentId, DocumentId>,
+    /// Map old transient ids to the current live session id after background
+    /// stable-id migration. This keeps in-flight UI commands working when
+    /// `open_document` returns a transient id and the identity thread lands
+    /// before the first `render_page` IPC arrives.
+    identity_aliases: HashMap<DocumentId, DocumentId>,
     /// Background settings-flush retry threads spawned on close when the
     /// initial save failed (`design.md:198-202`). Each handle writes its
     /// outcome into `flush_outcomes`.
@@ -194,6 +199,7 @@ impl SessionRegistry {
             paths,
             identity_threads: HashMap::new(),
             stable_index: HashMap::new(),
+            identity_aliases: HashMap::new(),
             pending_flush_threads: HashMap::new(),
             flush_outcomes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         }
@@ -230,7 +236,14 @@ impl SessionRegistry {
 
     /// Is a document with this id already open?
     pub fn contains(&self, id: &DocumentId) -> bool {
-        self.sessions.contains_key(id)
+        self.sessions.contains_key(&self.resolve_live_id(id))
+    }
+
+    fn resolve_live_id(&self, id: &DocumentId) -> DocumentId {
+        self.identity_aliases
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| id.clone())
     }
 
     /// `open_document` (`design.md:144`): compute the transient id, reuse the
@@ -380,6 +393,7 @@ impl SessionRegistry {
                         // Drop the duplicate; keep the original tab. Settings
                         // for the dropped session have already been migrated
                         // above so they survive under the stable id.
+                        self.identity_aliases.insert(transient.clone(), existing);
                         changes.push((
                             TransientDocumentId(transient),
                             StableDocumentId(stable.clone()),
@@ -389,6 +403,8 @@ impl SessionRegistry {
                 }
                 self.sessions.insert(stable.clone(), open);
                 self.stable_index.insert(stable.clone(), stable.clone());
+                self.identity_aliases
+                    .insert(transient.clone(), stable.clone());
                 changes.push((TransientDocumentId(transient), StableDocumentId(stable)));
             } else {
                 // Session closed before stable id landed; still migrate any
@@ -450,10 +466,13 @@ impl SessionRegistry {
     /// [`poll_flush_outcomes`] so the command layer can emit
     /// `settings:saved` / `settings:save_failed`.
     pub fn close_document(&mut self, id: &DocumentId) -> CommandResult<CloseDocumentResult> {
-        let Some(open) = self.sessions.get(id) else {
+        let live_id = self.resolve_live_id(id);
+        let Some(open) = self.sessions.get(&live_id) else {
             // Session may have already been merged out by stable-id dedup;
             // still drop any stale stable-index entries pointing at it.
-            self.stable_index.retain(|_, v| v != id);
+            self.stable_index.retain(|_, v| v != &live_id);
+            self.identity_aliases
+                .retain(|alias, target| alias != id && target != &live_id);
             return Ok(CloseDocumentResult {
                 settings_flushed: true,
                 warning: None,
@@ -461,10 +480,12 @@ impl SessionRegistry {
         };
         // Drop stable-index entries pointing at this session so future opens
         // don't dedup against a closed tab.
-        self.stable_index.retain(|_, v| v != id);
+        self.stable_index.retain(|_, v| v != &live_id);
+        self.identity_aliases
+            .retain(|alias, target| alias != id && target != &live_id);
         let settings = DocumentSettingsV1 {
             schema_version: DocumentSettingsV1::SCHEMA_VERSION,
-            document_id: id.clone(),
+            document_id: live_id.clone(),
             path_hint: Some(open.session.path.clone()),
             reading: ReadingSettings {
                 page: open.session.current_page,
@@ -476,8 +497,8 @@ impl SessionRegistry {
             },
             updated_at: Utc::now(),
         };
-        let cache_dir = self.paths.cache_dir().join(id.to_string());
-        self.sessions.remove(id);
+        let cache_dir = self.paths.cache_dir().join(live_id.to_string());
+        self.sessions.remove(&live_id);
         std::thread::spawn(move || {
             if cache_dir.exists() {
                 let _ = std::fs::remove_dir_all(&cache_dir);
@@ -494,9 +515,11 @@ impl SessionRegistry {
                 let logger = store::Logger::new(&self.paths);
                 let _ = logger.log(
                     store::Level::Error,
-                    &format!("settings save failed for {id}: {reason}; background retry started"),
+                    &format!(
+                        "settings save failed for {live_id}: {reason}; background retry started"
+                    ),
                 );
-                self.spawn_flush_retry(id.clone(), settings);
+                self.spawn_flush_retry(live_id.clone(), settings);
                 Ok(CloseDocumentResult {
                     settings_flushed: false,
                     warning: Some(CloseWarning::SettingsNotFlushed { reason }),
@@ -598,25 +621,28 @@ impl SessionRegistry {
     }
 
     pub fn outline(&self, id: &DocumentId) -> CommandResult<Vec<OutlineNode>> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get(id)
+            .get(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         open.document.outline().map_err(CommandError::from)
     }
 
     pub fn links(&self, id: &DocumentId, page: PageNumber) -> CommandResult<Vec<LinkAnnotation>> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get(id)
+            .get(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         open.document.links(page).map_err(CommandError::from)
     }
 
     pub fn page_geometry(&self, id: &DocumentId, page: PageNumber) -> CommandResult<PageGeometry> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get(id)
+            .get(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         open.document
             .page_geometry(page)
@@ -631,9 +657,10 @@ impl SessionRegistry {
         page: PageNumber,
         scale: f64,
     ) -> CommandResult<RenderResult> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get_mut(id)
+            .get_mut(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         let RenderedPage {
             width,
@@ -643,15 +670,16 @@ impl SessionRegistry {
         } = open.document.render_page(page, scale)?;
         open.render_revision = open.render_revision.saturating_add(1);
 
-        let dir = self.paths.cache_dir().join(id.to_string());
+        let dir = self.paths.cache_dir().join(live_id.to_string());
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("page-{}-scale-{scale}.png", page.get()));
         std::fs::write(&file, &bytes)?;
-        // design.md:130-138,769 — serve via the scoped cache:// protocol so the
-        // frontend only ever sees an opaque URL, never the absolute cache path.
+        // Tauri custom protocols on macOS/Linux are loaded as
+        // `<scheme>://localhost/<path>`, so keep the URL in that shape while
+        // still hiding the absolute cache path from the frontend.
         let cache_url = format!(
-            "cache://pdfreader/{}/page-{}-scale-{scale}.png",
-            id,
+            "cache://localhost/{}/page-{}-scale-{scale}.png",
+            live_id,
             page.get()
         );
         Ok(RenderResult {
@@ -665,9 +693,10 @@ impl SessionRegistry {
     }
 
     pub fn text_layer(&self, id: &DocumentId, page: PageNumber) -> CommandResult<Vec<TextRun>> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get(id)
+            .get(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         open.document.text_runs(page).map_err(CommandError::from)
     }
@@ -678,38 +707,41 @@ impl SessionRegistry {
         id: &DocumentId,
         location: Location,
     ) -> CommandResult<DocumentSessionSnapshot> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get_mut(id)
+            .get_mut(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         open.session.navigate(location);
         open.interacted = true;
-        self.snapshot(id)
+        self.snapshot(&live_id)
     }
 
     /// `navigation_back` (`design.md:152`).
     pub fn navigation_back(&mut self, id: &DocumentId) -> CommandResult<DocumentSessionSnapshot> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get_mut(id)
+            .get_mut(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         if open.session.navigation.can_back() {
             open.session.back()?;
             open.interacted = true;
         }
-        self.snapshot(id)
+        self.snapshot(&live_id)
     }
 
     pub fn settings_get(&self, id: &DocumentId) -> CommandResult<DocumentSettingsV1> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get(id)
+            .get(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
-        match pdfreader_store::load(&self.paths, id) {
+        match pdfreader_store::load(&self.paths, &live_id) {
             Ok(s) => Ok(s),
             Err(_) => Ok(DocumentSettingsV1 {
                 schema_version: DocumentSettingsV1::SCHEMA_VERSION,
-                document_id: id.clone(),
+                document_id: live_id.clone(),
                 path_hint: Some(open.session.path.clone()),
                 reading: ReadingSettings {
                     page: open.session.current_page,
@@ -732,9 +764,10 @@ impl SessionRegistry {
         id: &DocumentId,
         patch: SettingsPatch,
     ) -> CommandResult<DocumentSettingsV1> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get_mut(id)
+            .get_mut(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         if let Some(z) = patch.zoom {
             open.session.set_zoom(ZoomLevel::new(z));
@@ -756,7 +789,7 @@ impl SessionRegistry {
                 .scroll_to(Location::new(PageNumber::new(p), 0.0, 0.0));
         }
         open.interacted = true;
-        let updated = self.settings_get(id)?;
+        let updated = self.settings_get(&live_id)?;
         store::save(&self.paths, &updated)?;
         Ok(updated)
     }
@@ -792,9 +825,10 @@ impl SessionRegistry {
         anchor: ViewportPoint,
         focus: ViewportPoint,
     ) -> CommandResult<SelectionResult> {
+        let live_id = self.resolve_live_id(id);
         let open = self
             .sessions
-            .get_mut(id)
+            .get_mut(&live_id)
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
 
         // Drive the per-session selection state machine through one full
@@ -1241,8 +1275,8 @@ mod tests {
         let id = DocumentId::new(snap.document_id.clone());
         let result = reg.render_page(&id, PageNumber::new(1), 1.0).unwrap();
         assert!(
-            result.cache_url.starts_with("cache://"),
-            "cache_url must use the scoped cache:// protocol, got: {}",
+            result.cache_url.starts_with("cache://localhost/"),
+            "cache_url must use Tauri's scoped custom protocol shape, got: {}",
             result.cache_url
         );
         assert!(result.cache_url.ends_with(".png"));
@@ -1636,6 +1670,40 @@ mod tests {
         // The migrated settings file should exist under the stable id.
         let loaded = pdfreader_store::load(&reg.paths, &stable.0).unwrap();
         assert_eq!(loaded.document_id.to_string(), stable.0.to_string());
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn render_page_accepts_transient_id_after_stable_identity_migration() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("race.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "identity race").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let transient = DocumentId::new(snap.document_id.clone());
+
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            let changes = reg.poll_identity_changes().unwrap();
+            if !changes.is_empty() || attempts > 80 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        let rendered = reg
+            .render_page(&transient, PageNumber::new(1), 1.0)
+            .expect("old transient id must resolve to the live stable session");
+        assert!(rendered.cache_url.starts_with("cache://localhost/"));
+        assert!(rendered.width > 0);
 
         let _ = std::fs::remove_dir_all(&home);
     }
