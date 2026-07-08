@@ -38,6 +38,14 @@ function App() {
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [showSidebar, setShowSidebar] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    if (typeof localStorage === "undefined") return 280;
+    const saved = localStorage.getItem("pdfreader:sidebarWidth");
+    const n = saved ? parseInt(saved, 10) : NaN;
+    return Number.isFinite(n) && n >= 180 && n <= 600 ? n : 280;
+  });
+  const sidebarWidthRef = useRef(sidebarWidth);
+  sidebarWidthRef.current = sidebarWidth;
   const [recent, setRecent] = useState<RecentDocument[]>([]);
   const [fonts, setFonts] = useState<string[]>([]);
   const [recentFonts, setRecentFonts] = useState<string[]>([]);
@@ -189,6 +197,34 @@ function App() {
     void setZoom(id, z);
   };
 
+  /** Begin dragging the sidebar resizer (Bug 3). The sidebar is docked to the
+   *  left edge so the pointer's clientX maps directly to its width. Window-
+   *  level listeners keep tracking the drag past the resizer hit area and
+   *  persist the final width to localStorage. */
+  const startSidebarResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const clamp = (w: number) => Math.max(180, Math.min(600, w));
+    const onMove = (ev: MouseEvent) => {
+      const w = clamp(ev.clientX);
+      sidebarWidthRef.current = w;
+      setSidebarWidth(w);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      try {
+        localStorage.setItem(
+          "pdfreader:sidebarWidth",
+          String(sidebarWidthRef.current),
+        );
+      } catch {
+        // localStorage unavailable (private mode); keep in-memory width only.
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   return (
     <div
       className={`app ${fullscreen ? "fullscreen" : ""}`}
@@ -251,29 +287,38 @@ function App() {
 
       <div className="main">
         {showSidebar && !fullscreen && (
-          <aside className="sidebar">
-            {showSettings && id ? (
-              <SettingsPanel
-                theme={activeTab.theme}
-                background={activeTab.background}
-                fontFamily={activeTab.fontFamily}
-                pdfFontFamily={activeTab.pdfFontFamily}
-                uiFontScale={activeTab.uiFontScale}
-                fonts={fonts}
-                recentFonts={recentFonts}
-                onThemeChange={(theme) => setTheme(id, theme)}
-                onBackgroundChange={(bg) => setBackground(id, bg)}
-                onFontFamilyChange={(font) => setFontFamily(id, font)}
-                onPdfFontFamilyChange={(font) => setPdfFontFamily(id, font)}
-                onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}
-              />
-            ) : (
-              <OutlineTree
-                nodes={activeTab?.outline ?? []}
-                onNavigate={(page) => id && void goTo(id, page)}
-              />
-            )}
-          </aside>
+          <>
+            <aside className="sidebar" style={{ width: sidebarWidth }}>
+              {showSettings && id ? (
+                <SettingsPanel
+                  theme={activeTab.theme}
+                  background={activeTab.background}
+                  fontFamily={activeTab.fontFamily}
+                  pdfFontFamily={activeTab.pdfFontFamily}
+                  uiFontScale={activeTab.uiFontScale}
+                  fonts={fonts}
+                  recentFonts={recentFonts}
+                  onThemeChange={(theme) => setTheme(id, theme)}
+                  onBackgroundChange={(bg) => setBackground(id, bg)}
+                  onFontFamilyChange={(font) => setFontFamily(id, font)}
+                  onPdfFontFamilyChange={(font) => setPdfFontFamily(id, font)}
+                  onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}
+                />
+              ) : (
+                <OutlineTree
+                  nodes={activeTab?.outline ?? []}
+                  onNavigate={(page) => id && void goTo(id, page)}
+                />
+              )}
+            </aside>
+            <div
+              className="sidebar-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="resize sidebar"
+              onMouseDown={startSidebarResize}
+            />
+          </>
         )}
         <ContinuousView
           hasDocument={!!activeTab}

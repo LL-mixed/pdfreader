@@ -409,6 +409,23 @@ select {
   padding: 12px;
 }
 
+/* Resizable sidebar handle (Bug 3). Dragging updates the inline width on the
+ * sibling .sidebar. */
+.sidebar-resizer {
+  flex-shrink: 0;
+  width: 6px;
+  margin-left: -3px;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  z-index: 5;
+}
+
+.sidebar-resizer:hover,
+.sidebar-resizer:active {
+  background: var(--accent);
+}
+
 /* ---------- Outline tree ---------------------------------------------- */
 
 .outline ul {

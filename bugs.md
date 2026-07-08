@@ -132,7 +132,9 @@ commit：见本次 `fix(reader): add wheel/pinch zoom and middle-drag panning` �
 
 需要修改为可以调整宽度
 
-status：open
+status：fixed
+
+commit：见本次 `fix(ui): make the outline sidebar resizable` — 在 `.main` 的 sidebar 与 reader 之间新增 `.sidebar-resizer`（6px 宽、`col-resize` 光标、`role="separator"`），仅在侧栏可见且非全屏时出现。`App` 持有 `sidebarWidth` 状态（初始从 `localStorage` 读 `pdfreader:sidebarWidth`，缺省 280，限制 180–600），mousedown 后挂 window mousemove/mouseup：clientX 直接映射宽度并 clamp，mouseup 时把最终宽度写回 localStorage；`.sidebar` 改用内联 `style.width` 覆盖默认 280px。新增 App 用例验证拖动 420→宽 420、越界→夹到 600。68 单测全绿。
 
 # 拖动 pdf 文件到主界面导致打开很多个 tab 从而 app crash
 

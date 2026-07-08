@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import App from "./App";
 
@@ -122,6 +122,28 @@ describe("App", () => {
       expect(container.querySelector(".sidebar")).toBeNull();
     });
     expect(screen.queryByRole("button", { name: "Intro" })).not.toBeInTheDocument();
+  });
+
+  it("resizes the sidebar by dragging the separator (Bug 3)", () => {
+    const { container } = render(<App />);
+    const sidebar = container.querySelector(".sidebar") as HTMLElement;
+    const resizer = screen.getByRole("separator", { name: "resize sidebar" });
+    expect(resizer).toBeInTheDocument();
+    // The sidebar starts at the default width.
+    expect(sidebar.style.width).toBe("280px");
+    fireEvent.mouseDown(resizer);
+    act(() => {
+      window.dispatchEvent(new MouseEvent("mousemove", { clientX: 420 }));
+    });
+    expect(sidebar.style.width).toBe("420px");
+    // Width is clamped to the maximum.
+    act(() => {
+      window.dispatchEvent(new MouseEvent("mousemove", { clientX: 9999 }));
+    });
+    expect(sidebar.style.width).toBe("600px");
+    act(() => {
+      window.dispatchEvent(new MouseEvent("mouseup"));
+    });
   });
 
   it("shows the recent-documents panel when recent docs exist (design.md:183)", async () => {
