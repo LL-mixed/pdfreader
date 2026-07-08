@@ -153,6 +153,7 @@ function App() {
   return (
     <div
       className={`app ${fullscreen ? "fullscreen" : ""}`}
+      data-theme={activeTab?.theme ?? "light"}
       style={{
         fontFamily: activeTab?.fontFamily ?? undefined,
         fontSize: activeTab?.uiFontScale

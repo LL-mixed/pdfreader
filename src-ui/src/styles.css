@@ -4,7 +4,58 @@
  * The chrome (top-bar, tab-bar, toolbar) stacks at the top; `.main` is a
  * horizontal flex row that splits the sidebar from the reader and absorbs
  * the remaining height (`min-height: 0` lets the reader scroll instead of
- * the whole column growing). */
+ * the whole column growing).
+ *
+ * Theming: chrome colours are CSS custom properties declared on `.app` and
+ * flipped by the `data-theme` attribute (light | dark | system). `system`
+ * follows the OS via a prefers-color-scheme media query. The reading
+ * surface keeps its own inline `background` from the per-document setting,
+ * so theme and background never fight. */
+
+:root {
+  /* Light theme — default tokens for `.app`. */
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --surface-2: #f0f0f2;
+  --border: #e3e3e6;
+  --border-strong: #d2d2d7;
+  --text: #1d1d1f;
+  --text-muted: #515154;
+  --hover: #e5e5ea;
+  --accent: #0071e3;
+  --accent-strong: #0060c0;
+  --shadow: rgba(0, 0, 0, 0.18);
+}
+
+.app[data-theme="dark"] {
+  --bg: #1d1d1f;
+  --surface: #2c2c2e;
+  --surface-2: #3a3a3c;
+  --border: #3a3a3c;
+  --border-strong: #48484a;
+  --text: #e6e6e6;
+  --text-muted: #aeaeb2;
+  --hover: #48484a;
+  --accent: #0a84ff;
+  --accent-strong: #409cff;
+  --shadow: rgba(0, 0, 0, 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  .app[data-theme="system"] {
+    --bg: #1d1d1f;
+    --surface: #2c2c2e;
+    --surface-2: #3a3a3c;
+    --border: #3a3a3c;
+    --border-strong: #48484a;
+    --text: #e6e6e6;
+    --text-muted: #aeaeb2;
+    --hover: #48484a;
+    --accent: #0a84ff;
+    --accent-strong: #409cff;
+    --shadow: rgba(0, 0, 0, 0.5);
+  }
+}
 
 *,
 *::before,
@@ -46,6 +97,8 @@ select {
   flex-direction: column;
   height: 100vh;
   overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
 }
 
 /* ---------- Top bar ---------------------------------------------------- */
@@ -55,8 +108,9 @@ select {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  background: #ffffff;
-  border-bottom: 1px solid #e3e3e6;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
   flex-shrink: 0;
 }
 
@@ -64,14 +118,15 @@ select {
   flex: 1;
   min-width: 0;
   padding: 6px 8px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--surface);
+  color: var(--text);
 }
 
 .top-bar input[type="text"]:focus {
   outline: none;
-  border-color: #0071e3;
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.15);
 }
 
@@ -84,11 +139,12 @@ select {
 .recent-doc,
 .outline-item,
 .tab-close {
-  background: #f0f0f2;
-  border: 1px solid #d2d2d7;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 6px 10px;
   line-height: 1;
+  color: var(--text);
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
@@ -98,8 +154,8 @@ select {
 .copy-button:hover,
 .recent-doc:hover,
 .outline-item:hover:not(:disabled) {
-  background: #e5e5ea;
-  border-color: #c2c2c7;
+  background: var(--hover);
+  border-color: var(--border-strong);
 }
 
 .top-bar button:disabled,
@@ -111,8 +167,8 @@ select {
 }
 
 .top-bar button[aria-pressed="true"] {
-  background: #0071e3;
-  border-color: #0071e3;
+  background: var(--accent);
+  border-color: var(--accent);
   color: #ffffff;
 }
 
@@ -123,8 +179,9 @@ select {
   align-items: stretch;
   gap: 2px;
   padding: 6px 8px 0;
-  background: #ffffff;
-  border-bottom: 1px solid #e3e3e6;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
   overflow-x: auto;
   flex-shrink: 0;
 }
@@ -142,8 +199,8 @@ select {
 }
 
 .tab.active {
-  background: #f5f5f7;
-  border-color: #e3e3e6;
+  background: var(--bg);
+  border-color: var(--border);
 }
 
 .tab-title {
@@ -162,7 +219,7 @@ select {
 }
 
 .tab-close:hover {
-  background: #e5e5ea;
+  background: var(--hover);
 }
 
 /* ---------- Settings warning ------------------------------------------ */
@@ -193,8 +250,9 @@ select {
   justify-content: center;
   gap: 8px;
   padding: 8px 12px;
-  background: #ffffff;
-  border-bottom: 1px solid #e3e3e6;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
   flex-shrink: 0;
 }
 
@@ -203,7 +261,7 @@ select {
   min-width: 56px;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  color: #515154;
+  color: var(--text-muted);
 }
 
 .toolbar button {
@@ -224,8 +282,9 @@ select {
   width: 280px;
   flex-shrink: 0;
   overflow-y: auto;
-  background: #ffffff;
-  border-right: 1px solid #e3e3e6;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  color: var(--text);
   padding: 12px;
 }
 
@@ -255,7 +314,7 @@ select {
 }
 
 .outline-empty {
-  color: #86868b;
+  color: var(--text-muted);
   margin: 0;
 }
 
@@ -268,7 +327,7 @@ select {
 }
 
 .settings-panel fieldset {
-  border: 1px solid #e3e3e6;
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 8px 10px;
   margin: 0;
@@ -291,15 +350,17 @@ select {
   width: 40px;
   height: 28px;
   padding: 0;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   background: none;
 }
 
 .settings-row select {
   padding: 4px 6px;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
 }
 
 /* ---------- Reader ----------------------------------------------------- */
@@ -320,7 +381,7 @@ select {
   margin: auto;
   padding: 24px 32px;
   text-align: center;
-  color: #515154;
+  color: var(--text-muted);
 }
 
 .page-error {
@@ -335,7 +396,7 @@ select {
 .page-view {
   position: relative;
   flex-shrink: 0;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  box-shadow: 0 1px 4px var(--shadow), 0 0 0 1px rgba(0, 0, 0, 0.04);
   background: #ffffff;
   border-radius: 2px;
 }
@@ -368,15 +429,15 @@ select {
   bottom: 16px;
   align-self: center;
   margin-top: 12px;
-  background: #0071e3;
-  border-color: #0071e3;
+  background: var(--accent);
+  border-color: var(--accent);
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 2px 8px var(--shadow);
 }
 
 .copy-button:hover {
-  background: #0060c0;
-  border-color: #0060c0;
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 
 .copy-feedback {
@@ -400,6 +461,7 @@ select {
 .recent-docs h2 {
   font-size: 16px;
   margin: 0 0 12px;
+  color: var(--text);
 }
 
 .recent-docs ul {
@@ -415,7 +477,8 @@ select {
   display: block;
   width: 100%;
   text-align: left;
-  background: #ffffff;
+  background: var(--surface);
+  color: var(--text);
 }
 
 /* ---------- Fullscreen ------------------------------------------------ */
@@ -432,7 +495,7 @@ select {
   gap: 6px;
   padding: 6px;
   background: rgba(255, 255, 255, 0.9);
-  border: 1px solid #e3e3e6;
+  border: 1px solid var(--border);
   border-radius: 8px;
   backdrop-filter: blur(8px);
   z-index: 10;
