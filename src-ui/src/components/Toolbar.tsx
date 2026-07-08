@@ -5,10 +5,12 @@ interface ToolbarProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onBack: () => void;
+  onPrevPage: () => void;
+  onNextPage: () => void;
   zoom: number;
 }
 
-/** Compact reading toolbar: page indicator, zoom controls and a back button. */
+/** Compact reading toolbar: back, prev/next page, page indicator and zoom. */
 export function Toolbar({
   page,
   pageCount,
@@ -16,6 +18,8 @@ export function Toolbar({
   onZoomIn,
   onZoomOut,
   onBack,
+  onPrevPage,
+  onNextPage,
   zoom,
 }: ToolbarProps) {
   return (
@@ -23,9 +27,27 @@ export function Toolbar({
       <button type="button" onClick={onBack} disabled={!canGoBack} title="Go back">
         ←
       </button>
+      <button
+        type="button"
+        onClick={onPrevPage}
+        disabled={page <= 1}
+        title="Previous page"
+        aria-label="previous page"
+      >
+        ‹
+      </button>
       <span className="page-indicator" data-testid="page-indicator">
         {page} / {pageCount}
       </span>
+      <button
+        type="button"
+        onClick={onNextPage}
+        disabled={pageCount > 0 && page >= pageCount}
+        title="Next page"
+        aria-label="next page"
+      >
+        ›
+      </button>
       <button type="button" onClick={onZoomOut} title="Zoom out" aria-label="zoom out">
         −
       </button>

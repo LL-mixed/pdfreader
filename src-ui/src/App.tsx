@@ -224,6 +224,14 @@ function App() {
           onZoomIn={() => id && void setZoom(id, activeTab.zoom + 0.25)}
           onZoomOut={() => id && void setZoom(id, activeTab.zoom - 0.25)}
           onBack={() => id && void back(id)}
+          onPrevPage={() =>
+            id && snapshot && void goTo(id, Math.max(snapshot.current_page - 1, 1))
+          }
+          onNextPage={() =>
+            id &&
+            snapshot &&
+            void goTo(id, Math.min(snapshot.current_page + 1, snapshot.page_count))
+          }
         />
       )}
 

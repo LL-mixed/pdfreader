@@ -2,35 +2,26 @@ import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Toolbar } from "./Toolbar";
 
+const baseProps = {
+  pageCount: 10,
+  canGoBack: true,
+  zoom: 1.25,
+  onZoomIn: vi.fn(),
+  onZoomOut: vi.fn(),
+  onBack: vi.fn(),
+  onPrevPage: vi.fn(),
+  onNextPage: vi.fn(),
+};
+
 describe("Toolbar", () => {
   it("renders the page indicator and zoom level", () => {
-    render(
-      <Toolbar
-        page={3}
-        pageCount={10}
-        canGoBack={true}
-        zoom={1.25}
-        onZoomIn={vi.fn()}
-        onZoomOut={vi.fn()}
-        onBack={vi.fn()}
-      />,
-    );
+    render(<Toolbar {...baseProps} page={3} />);
     expect(screen.getByTestId("page-indicator").textContent).toBe("3 / 10");
     expect(screen.getByTestId("zoom-display").textContent).toBe("125%");
   });
 
   it("disables the back button when canGoBack is false", () => {
-    render(
-      <Toolbar
-        page={1}
-        pageCount={2}
-        canGoBack={false}
-        zoom={1}
-        onZoomIn={vi.fn()}
-        onZoomOut={vi.fn()}
-        onBack={vi.fn()}
-      />,
-    );
+    render(<Toolbar {...baseProps} canGoBack={false} page={1} pageCount={2} />);
     const back = screen.getByText("←").closest("button") as HTMLButtonElement;
     expect(back.disabled).toBe(true);
   });
@@ -40,18 +31,46 @@ describe("Toolbar", () => {
     const onZoomOut = vi.fn();
     render(
       <Toolbar
+        {...baseProps}
         page={1}
         pageCount={2}
-        canGoBack={false}
-        zoom={1}
         onZoomIn={onZoomIn}
         onZoomOut={onZoomOut}
-        onBack={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByLabelText("zoom in"));
     fireEvent.click(screen.getByLabelText("zoom out"));
     expect(onZoomIn).toHaveBeenCalledTimes(1);
     expect(onZoomOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires prev/next page handlers", () => {
+    const onPrevPage = vi.fn();
+    const onNextPage = vi.fn();
+    render(
+      <Toolbar
+        {...baseProps}
+        page={3}
+        pageCount={10}
+        onPrevPage={onPrevPage}
+        onNextPage={onNextPage}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("previous page"));
+    fireEvent.click(screen.getByLabelText("next page"));
+    expect(onPrevPage).toHaveBeenCalledTimes(1);
+    expect(onNextPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables prev on the first page and next on the last page", () => {
+    render(<Toolbar {...baseProps} page={1} pageCount={5} />);
+    expect(screen.getByLabelText("previous page")).toBeDisabled();
+    expect(screen.getByLabelText("next page")).not.toBeDisabled();
+  });
+
+  it("disables next on the last page", () => {
+    render(<Toolbar {...baseProps} page={5} pageCount={5} />);
+    expect(screen.getByLabelText("next page")).toBeDisabled();
+    expect(screen.getByLabelText("previous page")).not.toBeDisabled();
   });
 });
