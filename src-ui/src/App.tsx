@@ -35,6 +35,7 @@ function App() {
   } = useTabs();
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [showSidebar, setShowSidebar] = useState(true);
   const [recent, setRecent] = useState<RecentDocument[]>([]);
   const [fonts, setFonts] = useState<string[]>([]);
   const [recentFonts, setRecentFonts] = useState<string[]>([]);
@@ -182,6 +183,16 @@ function App() {
     >
       {!fullscreen && (
         <header className="top-bar">
+          <button
+            type="button"
+            onClick={() => setShowSidebar((s) => !s)}
+            disabled={!snapshot}
+            aria-pressed={showSidebar}
+            aria-label="Toggle sidebar"
+            title="Toggle sidebar"
+          >
+            Sidebar
+          </button>
           <button type="button" onClick={handlePick} aria-label="Open file">
             Open…
           </button>
@@ -208,7 +219,10 @@ function App() {
           </button>
           <button
             type="button"
-            onClick={() => setShowSettings((s) => !s)}
+            onClick={() => {
+              setShowSettings((s) => !s);
+              setShowSidebar(true);
+            }}
             disabled={!snapshot}
             aria-pressed={showSettings}
           >
@@ -260,7 +274,7 @@ function App() {
       )}
 
       <div className="main">
-        {!fullscreen && (
+        {showSidebar && !fullscreen && (
           <aside className="sidebar">
             {showSettings && id ? (
               <SettingsPanel

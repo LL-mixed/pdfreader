@@ -29,6 +29,60 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Open file" })).toBeInTheDocument();
   });
 
+  it("toggles the outline sidebar open and closed (Bug 6)", async () => {
+    const snapshot = {
+      document_id: "sha256:sidebar",
+      path: "/books/sb.pdf",
+      page_count: 1,
+      current_page: 1,
+      geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+      can_go_back: false,
+      zoom: 1.0,
+      theme: "light",
+      background: "#ffffff",
+      font_family: null,
+      ui_font_scale: 1.0,
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_recent") return Promise.resolve([]);
+      if (cmd === "list_fonts") return Promise.resolve(["Helvetica"]);
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline")
+        return Promise.resolve([{ title: "Intro", page: 1, children: [] }]);
+      if (cmd === "render_page")
+        return Promise.resolve({
+          cache_url:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+          page: 1,
+          scale: 1.0,
+          width: 100,
+          height: 100,
+          content_revision: 1,
+        });
+      if (cmd === "get_links") return Promise.resolve([]);
+      return Promise.reject(new Error(`unhandled invoke ${cmd}`));
+    });
+
+    const { container } = render(<App />);
+    const pathInput = screen.getByLabelText("pdf path");
+    fireEvent.change(pathInput, { target: { value: "/books/sb.pdf" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId("page-bitmap").length).toBeGreaterThan(0);
+    });
+    // Sidebar visible by default; outline entry present.
+    expect(container.querySelector(".sidebar")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Intro" })).toBeInTheDocument();
+
+    // Toggle closes the sidebar.
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    await waitFor(() => {
+      expect(container.querySelector(".sidebar")).toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: "Intro" })).not.toBeInTheDocument();
+  });
+
   it("shows the recent-documents panel when recent docs exist (design.md:183)", async () => {
     invokeMock.mockImplementation((cmd: string) => {
       if (cmd === "list_recent")

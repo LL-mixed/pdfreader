@@ -46,7 +46,9 @@ commit：见本次 `fix(ui): style link hot zones as transparent overlays` — �
 
 需要能够按需关闭，打开 outline 侧栏
 
-status： open
+status：fixed
+
+commit：见本次 `fix(ui): add outline sidebar toggle` — 侧栏原本在非全屏下常驻。新增 `showSidebar` 状态与 top-bar 的 "Sidebar" 切换按钮（`aria-pressed`，文档未打开时禁用）；关闭后 `.sidebar` 不渲染、阅读区自动占满。点 "Settings" 会自动把侧栏带出来，保证设置入口可达。新增单测覆盖开关。
 
 # 背景颜色设置后只影响页面边框
 
