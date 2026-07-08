@@ -62,7 +62,9 @@ commit：见本次 `fix(ui): tint the page surface with the reading background` 
 
 现实 一个 pdf 时，初始显示页面应该是 fit-width 风格
 
-status：open
+status：fixed
+
+commit：见本次 `fix(ui): fit page width to reader on open` — 之前打开就用 `snapshot.zoom`（默认 1.0）按原始点尺寸渲染，页面要么偏小要么溢出。`ContinuousView` 新增 `useLayoutEffect`：每个文档首次出现时测量 `.reader` 的 `clientWidth`，回调 `onFitWidth`；`App` 用 `(readerWidth-48)/pageWidthPt` 计算 fit-width 缩放并 `setZoom`（同一文档只 fit 一次，避免切 tab 时覆盖用户手动缩放）。jsdom 下 `clientWidth=0` 自动跳过，测试不受影响；新增 fit-width 单测。
 
 # 主要界面仍然太乱不够清爽
 

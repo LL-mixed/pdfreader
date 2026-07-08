@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { PageView } from "./PageView";
 import type {
   LinkAnnotation,
@@ -9,6 +9,8 @@ import type {
 export interface ContinuousViewProps {
   /** True when a document tab is active (any tab, even loading). */
   hasDocument: boolean;
+  /** Active document id (drives fit-width-on-open). */
+  docId: string | null;
   pageCount: number;
   currentPage: number;
   /** Native page size in PDF points (uniform across pages). */
@@ -45,6 +47,7 @@ export interface ContinuousViewProps {
   onClearSelection?: () => void;
   onOpenRecent?: (path: string) => void;
   onCopy?: () => void;
+  onFitWidth?: (readerWidthPx: number, pageWidthPt: number) => void;
   copyFeedback?: string | null;
 }
 
@@ -64,6 +67,7 @@ const PAGE_GAP_PX = 16;
  */
 export function ContinuousView({
   hasDocument,
+  docId,
   pageCount,
   currentPage,
   pageWidthPt,
@@ -88,10 +92,25 @@ export function ContinuousView({
   onClearSelection,
   onOpenRecent,
   onCopy,
+  onFitWidth,
   copyFeedback,
 }: ContinuousViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const fitKeyRef = useRef<string | null>(null);
+
+  // Fit the first page width to the reader on open (Bug 8). Runs once per
+  // document id. Skipped in jsdom (clientWidth 0) so tests stay deterministic.
+  useLayoutEffect(() => {
+    if (!docId || !pageWidthPt) return;
+    if (fitKeyRef.current === docId) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const readerWidth = el.clientWidth;
+    if (readerWidth <= 0) return; // no layout (jsdom) — leave zoom as-is
+    fitKeyRef.current = docId;
+    onFitWidth?.(readerWidth, pageWidthPt);
+  }, [docId, pageWidthPt, onFitWidth]);
 
   // Scroll-driven current-page tracking. Continuous scroll never calls the
   // backend; it only updates the local current page for the indicator. In

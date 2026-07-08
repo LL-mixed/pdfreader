@@ -99,6 +99,79 @@ describe("App", () => {
     expect(screen.getByText("/books/recent.pdf")).toBeInTheDocument();
   });
 
+  it("fits the page width to the reader on open (Bug 8)", async () => {
+    const fitSnapshot = {
+      document_id: "sha256:fit",
+      path: "/books/fit.pdf",
+      page_count: 2,
+      current_page: 1,
+      geometry: { page: 1, width_pt: 595, height_pt: 842, rotation: 0 },
+      can_go_back: false,
+      zoom: 1.0,
+      theme: "light",
+      background: "#ffffff",
+      font_family: null,
+      ui_font_scale: 1.0,
+    };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "list_recent") return Promise.resolve([]);
+      if (cmd === "list_fonts") return Promise.resolve(["Helvetica"]);
+      if (cmd === "open_document") return Promise.resolve(fitSnapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page")
+        return Promise.resolve({
+          cache_url:
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M8AAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+          page: 1,
+          scale: 1.0,
+          width: 100,
+          height: 100,
+          content_revision: 1,
+        });
+      if (cmd === "get_links") return Promise.resolve([]);
+      return Promise.reject(new Error(`unhandled invoke ${cmd}`));
+    });
+
+    // Pretend the reader has a real 1000px content width (jsdom reports 0).
+    const proto = HTMLElement.prototype as unknown as {
+      clientWidth: number;
+    };
+    const desc = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientWidth",
+    );
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return 1000;
+      },
+    });
+
+    try {
+      render(<App />);
+      const pathInput = screen.getByLabelText("pdf path");
+      fireEvent.change(pathInput, { target: { value: "/books/fit.pdf" } });
+      fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+      // Fit-width zoom = (1000 - 48) / 595 ≈ 1.6.
+      const expected = (1000 - 48) / 595;
+      await waitFor(() => {
+        const scales = invokeMock.mock.calls
+          .filter((c) => c[0] === "render_page")
+          .map((c) => (c[1] as { scale?: number }).scale ?? 0);
+        expect(
+          scales.some((s) => Math.abs(s - expected) < 0.05),
+        ).toBe(true);
+      });
+    } finally {
+      if (desc) {
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", desc);
+      } else {
+        delete (proto as Record<string, unknown>).clientWidth;
+      }
+    }
+  });
+
   it("applies ui_font_scale to the app font size (design.md:480)", async () => {
     const scaledSnapshot = {
       document_id: "sha256:scaled",

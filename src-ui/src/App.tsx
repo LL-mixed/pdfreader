@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ContinuousView } from "./components/ContinuousView";
 import { OutlineTree } from "./components/OutlineTree";
 import { SettingsPanel } from "./components/SettingsPanel";
@@ -39,6 +39,9 @@ function App() {
   const [recent, setRecent] = useState<RecentDocument[]>([]);
   const [fonts, setFonts] = useState<string[]>([]);
   const [recentFonts, setRecentFonts] = useState<string[]>([]);
+  /** Documents already fit-to-width on open (Bug 8); re-fitting the same doc
+   *  on every tab switch would discard the user's manual zoom. */
+  const fittedRef = useRef<Set<string>>(new Set());
 
   const id = activeTab?.id;
   const snapshot = activeTab?.snapshot;
@@ -170,6 +173,20 @@ function App() {
   const themeAttr = activeTab?.theme ?? "light";
   const recentPaths = recent.map((r) => r.path);
 
+  const handleFitWidth = (readerWidthPx: number, pageWidthPt: number) => {
+    if (!id || !activeTab || pageWidthPt <= 0) return;
+    if (fittedRef.current.has(id)) return;
+    fittedRef.current.add(id);
+    // Reserve the reader's 24px side padding so the page does not touch the
+    // edges.
+    const target = Math.max(0, readerWidthPx - 48);
+    let z = target / pageWidthPt;
+    if (!Number.isFinite(z) || z <= 0) return;
+    z = Math.max(0.25, Math.min(5, z));
+    if (Math.abs(z - activeTab.zoom) < 0.01) return;
+    void setZoom(id, z);
+  };
+
   return (
     <div
       className={`app ${fullscreen ? "fullscreen" : ""}`}
@@ -299,6 +316,7 @@ function App() {
         )}
         <ContinuousView
           hasDocument={!!activeTab}
+          docId={id ?? null}
           pageCount={snapshot?.page_count ?? 0}
           currentPage={activeTab?.currentPage ?? 0}
           pageWidthPt={snapshot?.geometry.width_pt ?? 0}
@@ -323,6 +341,7 @@ function App() {
           onClearSelection={() => id && clearSelection(id)}
           onOpenRecent={(p) => void open(p)}
           onCopy={() => id && void copySelection(id)}
+          onFitWidth={handleFitWidth}
           copyFeedback={activeTab?.copyFeedback ?? null}
         />
       </div>
