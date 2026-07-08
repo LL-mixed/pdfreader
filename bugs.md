@@ -105,9 +105,9 @@ commit：见本次 `fix(reader): drop stale-scale page renders` — 根因是竞
 当前设置背景色看起来是个pdf 内容显示区加了一层带颜色的呕吐明蒙版，这是背景色吗？
 所谓的背景色，是只在渲染显示 pdf 文件的时候，每个页面的背景色啊
 
-status：fixed
+status：open
 
-commit：见本次 `fix(render): paint page background via PDFium clear colour` — 根因：上一个修复用 CSS `mix-blend-mode: multiply` 给整页位图（含文字/图片）染色，所以看起来像一层带色蒙版。正确做法是在渲染时让 PDFium 把位图清成目标颜色（`PdfRenderConfig::set_clear_color`），页面内容再正常叠画上去——只有空白处变成所选底色，文字像素保持原样。`render_page` 全链路（core → session → Tauri command → CLI `--background` → UI）新增可选背景色参数；缓存文件名纳入 `bg-RRGGBB` 以保证换色时 `<img>` 真正重载；`setBackground` 改为重渲全部页面（带背景竞态丢弃）。CSS 去掉 multiply/isolation。15 单测 + 58 JS 单测 + 10 e2e 全绿。
+commit：见本次 `fix(render): paint page background via PDFium clear colour` — 根因：上一个修复用 CSS `mix-blend-mode: multiply` 给整页位图（含文字/图片）染色，所以看起来像一层带色蒙版。正确做法是在渲染时让 PDFium 把位图清成目标颜色（`PdfRenderConfig::set_clear_color`），页面内容再正常叠画上去——只有空白处变成所选底色，文字像素保持原样。`render_page` 全链路（core → session → Tauri command → CLI `--background` → UI）新增可选背景色参数；缓存文件名纳入 `bg-RRGGBB` 以保证换色时 `<img>` 真正重载；`setBackground` 改为重渲全部页面（带背景竞态丢弃）。CSS 去掉 multiply/isolation。15 单测 + 58 JS 单测 + 10 e2e 全绿。但是没效果啊，看起来开始原来的效果。
 
 
 # 当前是 UI font 和 UI font scale，但是为啥不是pdf 文档字体设置？
@@ -122,4 +122,23 @@ status：open
 当页面放大过大时也需要能通过鼠标中键按住后拖动，以及触控板手势（双指滑动）拖动进行页面显示区域的上下左右滚动
 
 status：open
+
+# 侧边栏 outlines 区域宽度不可调
+
+需要修改为可以调整宽度
+
+status：open
+
+# 拖动 pdf 文件到主界面导致打开很多个 tab 从而 app crash
+
+看起来像是一直在递归打开很多个拖进来的 pdf 然后 crash 了
+
+status：open
+
+# 无法通过标题栏拖动窗口
+
+主窗口当前失去了通过拖动标题栏拖动窗口的能力，需要修复这个 bug
+
+status：open
+
 

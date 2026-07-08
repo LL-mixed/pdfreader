@@ -287,11 +287,13 @@ impl Document {
     /// The page is rendered at its native size multiplied by `scale` and
     /// written to a PNG-encoded byte buffer.
     ///
-    /// When `background` is `Some(color)`, PDFium clears the destination
-    /// bitmap to that colour before drawing the page content on top. This is
-    /// the page's true paper colour — only the empty/white areas adopt it,
-    /// text and images keep their original pixels (unlike a CSS tint which
-    /// would darken the content too). `None` keeps PDFium's default white.
+    /// When `background` is `Some(color)`, the rendered bitmap is
+    /// post-processed so the near-white "paper" pixels adopt that colour while
+    /// text and coloured content keep their original pixels (unlike a CSS
+    /// multiply tint which would darken the whole page like a coloured mask).
+    /// This works for PDFs that draw their own opaque white substrate — a case
+    /// PDFium's clear-colour step cannot handle, since the white rectangle is
+    /// painted on top of the clear colour. `None` keeps the native white.
     pub fn render_page(
         &self,
         page: PageNumber,
@@ -308,14 +310,13 @@ impl Document {
                         reason: err.to_string(),
                     })?;
 
-            let mut config = PdfRenderConfig::new()
+            // Always render with PDFium's default white clear, then optionally
+            // recolour the paper pixels in post (see `tint_paper`). Using
+            // `set_clear_color` here would be defeated by PDFs that draw their
+            // own opaque white background rectangle.
+            let config = PdfRenderConfig::new()
                 .set_target_width((pdf_page.width().value as f64 * scale) as i32)
                 .set_maximum_height((pdf_page.height().value as f64 * scale) as i32);
-            if let Some(color) = background {
-                if let Some(pdf_color) = pdf_color_from_hex(color.as_str()) {
-                    config = config.set_clear_color(pdf_color);
-                }
-            }
 
             let bitmap =
                 pdf_page
@@ -325,10 +326,20 @@ impl Document {
                         reason: err.to_string(),
                     })?;
 
-            let image = bitmap.as_image().map_err(|err| PdfError::RenderFailed {
+            let mut image = bitmap.as_image().map_err(|err| PdfError::RenderFailed {
                 page: page.get(),
                 reason: err.to_string(),
             })?;
+
+            if let Some(color) = background {
+                if let Some([r, g, b]) = rgb_from_hex(color.as_str()) {
+                    // White target is a no-op (the paper is already white), so
+                    // skip the pixel walk for the common default.
+                    if !(r == 255 && g == 255 && b == 255) {
+                        tint_paper(&mut image, [r, g, b]);
+                    }
+                }
+            }
 
             let (width, height) = (image.width(), image.height());
             let mut bytes = Vec::new();
@@ -383,10 +394,10 @@ impl Document {
     }
 }
 
-/// Parse a `#RRGGBB` hex colour into a fully opaque PDFium clear colour.
+/// Parse a `#RRGGBB` hex colour into an `(r, g, b)` triple.
 /// Returns `None` for malformed input so the caller can fall back to the
 /// default white rather than failing an entire render over a bad setting.
-fn pdf_color_from_hex(value: &str) -> Option<PdfColor> {
+fn rgb_from_hex(value: &str) -> Option<[u8; 3]> {
     let bytes = value.as_bytes();
     if bytes.len() != 7 || bytes[0] != b'#' {
         return None;
@@ -395,7 +406,49 @@ fn pdf_color_from_hex(value: &str) -> Option<PdfColor> {
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
     let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
     let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-    Some(PdfColor::new(r, g, b, 255))
+    Some([r, g, b])
+}
+
+/// Recolour the near-white "paper" pixels of a rendered page to `target`,
+/// leaving chromatic content (text, images) untouched.
+///
+/// A pixel is treated as paper when it is nearly achromatic (low saturation:
+/// `max - min < 12`), regardless of brightness. Its new colour is the target
+/// scaled by the pixel's own luminance, so:
+/// - pure white paper (255,255,255) → target colour,
+/// - light anti-aliasing greys → proportionally dimmer target,
+/// - black text (0,0,0) → stays black,
+/// - coloured or saturated content → kept verbatim.
+///
+/// This mimics printing the document on coloured paper and works regardless of
+/// whether the PDF draws its own opaque white substrate.
+fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
+    let rgba = img.as_mut_rgba8();
+    let Some(buf) = rgba else {
+        return;
+    };
+    let [tr, tg, tb] = target;
+    let tr_f = tr as f32;
+    let tg_f = tg as f32;
+    let tb_f = tb as f32;
+    for pixel in buf.pixels_mut() {
+        let image::Rgba([r, g, b, a]) = *pixel;
+        if a == 0 {
+            continue;
+        }
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        // Saturation in 0..255; < 12 ≈ greyscale paper.
+        if mx.saturating_sub(mn) >= 12 {
+            continue;
+        }
+        // Luminance weight (proxy: brightest channel of an achromatic pixel).
+        let scale = mx as f32 / 255.0;
+        let nr = (tr_f * scale).round().clamp(0.0, 255.0) as u8;
+        let ng = (tg_f * scale).round().clamp(0.0, 255.0) as u8;
+        let nb = (tb_f * scale).round().clamp(0.0, 255.0) as u8;
+        *pixel = image::Rgba([nr, ng, nb, a]);
+    }
 }
 
 fn bind_pdfium() -> Result<std::sync::Arc<std::sync::Mutex<Pdfium>>, PdfError> {
@@ -562,6 +615,31 @@ mod tests {
     }
 
     #[test]
+    fn probe_text_page_background_pixels() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("text.pdf");
+        pdfreader_testkit::single_page_text(&path, "Hello PDF").unwrap();
+        let doc = Document::open(&path).unwrap();
+        let red = pdfreader_core::types::Color::new("#FF0000".to_string());
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, Some(&red))
+            .unwrap();
+        let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+        let corner = img.get_pixel(2, 2);
+        eprintln!(
+            "PROBE text-page red-bg corner pixel = rgb({}, {}, {})",
+            corner[0], corner[1], corner[2]
+        );
+        assert!(corner[0] > 200, "expected blank corner to be reddish");
+    }
+
+    #[test]
     fn render_with_white_background_matches_no_background() {
         if !pdfium_available() {
             eprintln!("skipping: no PDFium library available");
@@ -578,6 +656,39 @@ mod tests {
             .render_page(PageNumber::new(1), 1.0, Some(&white))
             .unwrap();
         assert_eq!(a.bytes, b.bytes);
+    }
+
+    #[test]
+    fn render_with_background_recolors_white_substrate_pdf() {
+        // Real-world PDFs (Word, browsers, LaTeX) draw an opaque white
+        // rectangle over the media box, which defeats PDFium's clear-colour
+        // step. The pixel-level paper tint must still recolour the page.
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("white_substrate.pdf");
+        pdfreader_testkit::single_page_text_on_white(&path, "Hello PDF").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let red = pdfreader_core::types::Color::new("#FF0000".to_string());
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, Some(&red))
+            .unwrap();
+        let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+        // A corner of the page is blank white substrate — it must become red,
+        // proving the tint works even when the PDF draws its own white rect.
+        let pixel = img.get_pixel(2, 2);
+        assert!(
+            pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60,
+            "expected red paper on white-substrate PDF, got rgb({}, {}, {})",
+            pixel[0],
+            pixel[1],
+            pixel[2]
+        );
     }
 
     #[test]
