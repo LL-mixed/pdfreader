@@ -8,6 +8,13 @@ repository.workspace = true
 
 [dependencies]
 thiserror = "=2.0.18"
+
+# `arboard` (clipboard) and `open` (default-app launcher) have no Android/iOS
+# backends and fail to cross-compile for those targets. Restrict them to
+# desktop targets; mobile paths are stubbed to return an "unsupported" error
+# until a native mobile backend (e.g. tauri-plugin-clipboard-manager) is wired
+# in. The Clipboard trait / open_url fn let callers stay target-agnostic.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 arboard = "=3.6.1"
 open = "=5.3.6"
 

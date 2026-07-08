@@ -28,3 +28,6 @@ aflow/*
 
 # macOS Finder metadata
 .DS_Store
+
+# zcode tool state
+.zcode/

@@ -24,3 +24,12 @@ rust_2018_idioms = { level = "warn", priority = -1 }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# pdfium-render 0.9.2 has a `c_char` bug: it casts to `*const i8` in the
+# sys-font-info callback, but `c_char` is `u8` on `aarch64-linux-android`, so
+# the crate fails to cross-compile for Android. The fix (cast to `*const
+# c_char` instead) is target-neutral, so this local override is invisible on
+# macOS/Linux desktop and restores the Android build. Track upstream for a
+# release containing the fix, then remove this patch.
+[patch.crates-io]
+pdfium-render = { path = "vendor/pdfium-render" }

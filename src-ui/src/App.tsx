@@ -96,6 +96,9 @@ function App() {
   openRef.current = open;
   const openingPathsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
+    // Drag-and-drop file opening is a desktop affordance; on Android there is
+    // no webview drag-drop surface (files are picked via the Menu / a picker).
+    if (api.isAndroid()) return;
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     (async () => {
@@ -273,9 +276,11 @@ function App() {
       });
   };
 
+  const mobile = api.isAndroid();
+
   return (
     <div
-      className={`app ${fullscreen ? "fullscreen" : ""}`}
+      className={`app ${fullscreen ? "fullscreen" : ""} ${mobile ? "mobile" : ""}`}
       data-theme={themeAttr}
       style={{
         fontFamily: activeTab?.fontFamily ?? undefined,
@@ -287,8 +292,15 @@ function App() {
       {!fullscreen && (
         <header
           className="top-bar"
-          data-tauri-drag-region
-          onMouseDown={handleTitleBarMouseDown}
+          // On desktop this is the draggable OS title bar (data-tauri-drag-region
+          // + startDragging). Android has no draggable window, so it becomes a
+          // plain slim bar holding only the Menu button.
+          {...(mobile
+            ? {}
+            : {
+                "data-tauri-drag-region": true,
+                onMouseDown: handleTitleBarMouseDown,
+              })}
         >
           <Menu
             path={path}

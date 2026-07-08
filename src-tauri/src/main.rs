@@ -3,7 +3,7 @@ fn main() {
     if let Some(framework_dir) = bundled_pdfium_dir() {
         std::env::set_var("PDFIUM_DYNAMIC_LIB_PATH", framework_dir.as_os_str());
     }
-    pdfreader_desktop::run();
+    pdfreader_desktop_lib::run();
 }
 
 #[cfg(target_os = "macos")]

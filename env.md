@@ -1,13 +1,13 @@
 # 开发环境备忘（Java / JDK / Android SDK / NDK）
 
 > 给我自己（AI 助手）看，避免失忆犯傻。**每次涉及 Android 构建前先读本文件。**
-> 最后核对日期：2026-07-06。重新核对命令见文末「复核脚本」。
+> 最后核对日期：2026-07-08（NDK 已装、Android APK 已跑通）。重新核对命令见文末「复核脚本」。
 
 ## TL;DR（最常踩的坑）
 
 1. **直接敲 `java -version` 会失败**，报 `Unable to locate a Java Runtime`。原因：所有 JDK 都是 Homebrew keg-only，**没有链接进 PATH**，环境里也没有 `JAVA_HOME`。要用必须显式指定路径。
 2. **Android SDK 在 `~/Library/Android/sdk`**，但 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 都是**空**。Gradle 能自己找到它（默认位置），但需要环境变量的脚本/CMake 要手动 export。
-3. **NDK 没装**。`~/Library/Android/sdk/ndk/` 是空目录。
+3. **NDK 已装 r27c**（`27.2.12479018`，Tauri 2 锁定版本），但装它的 Homebrew `sdkmanager` 默认往错误的 SDK 根写——必须带 `--sdk_root="$HOME/Library/Android/sdk"`，详见下方「Android NDK」。
 
 ---
 
@@ -94,19 +94,41 @@ sdkmanager --list_installed
 
 ## Android NDK
 
-### 现状：**未安装**
-- `~/Library/Android/sdk/ndk/` 目录存在但是**空的**。
-- `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` / `NDK_HOME` 均未设置。
-- `ndk-build` 命令不存在。
+### 现状：**已安装 r27c (27.2.12479018)**
+- 装在 `~/Library/Android/sdk/ndk/27.2.12479018`（Tauri 2 锁定的 NDK 版本）。
+- ⚠️ 安装坑：Homebrew 的 `sdkmanager`（`$(brew --prefix)/bin/sdkmanager`）默认把包装进 **Homebrew 自己的 SDK 根**（`$(brew --prefix)/share/android-commandlinetools/`），而不是 `$ANDROID_HOME`。Gradle/Tauri 用的是 `~/Library/Android/sdk`，所以必须显式带 `--sdk_root`：
+  ```sh
+  "$(brew --prefix)/share/android-commandlinetools/cmdline-tools/latest/bin/sdkmanager" \
+    --sdk_root="$HOME/Library/Android/sdk" "ndk;27.2.12479018"
+  ```
+- 装好后导出环境变量（构建 APK 必需）：
+  ```sh
+  export ANDROID_HOME="$HOME/Library/Android/sdk"
+  export ANDROID_SDK_ROOT="$ANDROID_HOME"
+  export NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+  export ANDROID_NDK_ROOT="$NDK_HOME"
+  export JAVA_HOME="$(brew --prefix openjdk@17)"
+  export PATH="$JAVA_HOME/bin:$PATH"
+  ```
+- Rust android target 也已装：`rustup target add aarch64-linux-android`（`cargo tauri android init` 会自动补装 armv7/i686/x86_64，全 4 个 ABI 都有）。
 
-### 需要时怎么装
+### 历史（曾是「未安装」）
+P0 启动时 NDK 缺失，`src-tauri/gen/android/` 仅占位。现已通过上述步骤装好并跑通 arm64-v8a debug APK 构建（见 `outputs/android/`）。
+
+## Android 构建（P4 落地）
+
+环境就绪后，构建 arm64-v8a debug APK：
 ```sh
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-# 装当前稳定版（示例 r27c）；具体版本查 https://developer.android.com/ndk/downloads
-sdkmanager "ndk;27.2.12479018"
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
-export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+cargo xtask fetch-pdfium-target --target android-arm64   # 预取 libpdfium.so 到 jniLibs
+cargo xtask build --target android --out outputs/android  # 调 cargo tauri android build --debug --target aarch64
+# 产物：outputs/android/pdfreader-arm64-v8a-debug.apk
 ```
+或直接：`cargo tauri android build --debug --target aarch64`（从 src-tauri/ 跑）。
+
+### 已知限制（移动端后续工作）
+- **文件打开**：`open_document` 走文件系统路径，而 Android scoped storage 默认禁止 app 读 `/sdcard/...`（`errno 13 Permission denied`）。当前只能打开 app 私有目录（`/data/data/com.pdfreader/files/`）下的 PDF。生产路径需接 Storage Access Framework / `tauri-plugin-dialog` 的 content-URI picker，把选中文件的流拷进私有目录再 open。
+- **剪贴板**：`copy_text` 在 Android 返回 "unsupported"（arboard 无 Android backend），需接 `tauri-plugin-clipboard-manager`。
+- **外链打开**：`open_external_url` 在 Android 返回 "unsupported"（`open` crate 无 Android backend），需接 `ACTION_VIEW` intent。
 
 ---
 

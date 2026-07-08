@@ -35,6 +35,35 @@ impl HostPlatform {
         }
     }
 
+    /// Resolve a `HostPlatform` from a pdfium-lock key (e.g. `"android-arm64"`).
+    /// Used to fetch a cross target's binary on a different host (e.g. fetching
+    /// the Android `.so` from macOS for an Android build).
+    pub fn from_lock_key(key: &str) -> Option<Self> {
+        match key {
+            "macos-arm64" => Some(Self {
+                os: "macos",
+                arch: "arm64",
+            }),
+            "macos-x64" => Some(Self {
+                os: "macos",
+                arch: "x64",
+            }),
+            "linux-x64" => Some(Self {
+                os: "linux",
+                arch: "x64",
+            }),
+            "linux-arm64" => Some(Self {
+                os: "linux",
+                arch: "arm64",
+            }),
+            "android-arm64" => Some(Self {
+                os: "android",
+                arch: "arm64",
+            }),
+            _ => None,
+        }
+    }
+
     pub fn lock_key(&self) -> &'static str {
         match (self.os, self.arch) {
             ("macos", "arm64") => "macos-arm64",

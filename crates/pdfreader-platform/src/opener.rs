@@ -20,7 +20,21 @@ pub fn open_url(url: &str) -> Result<(), PlatformError> {
             "refused to open URL with disallowed scheme: {url}"
         )));
     }
-    open::that(url).map_err(|e| PlatformError::Other(format!("failed to open URL: {e}")))
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        open::that(url).map_err(|e| PlatformError::Other(format!("failed to open URL: {e}")))
+    }
+    // The `open` crate has no Android/iOS backend. On mobile the URL launch
+    // should go through an `ACTION_VIEW` intent (e.g. via a Tauri plugin); until
+    // that is wired in we surface an explicit "unsupported" error rather than
+    // failing to compile. The scheme allow-list above still runs first.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = url;
+        Err(PlatformError::Other(
+            "opening URLs is not supported on mobile yet".to_string(),
+        ))
+    }
 }
 
 /// Return true only for `http`/`https` URLs. This is the allow-list gate that

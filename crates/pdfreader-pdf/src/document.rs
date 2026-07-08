@@ -454,24 +454,46 @@ fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
 fn bind_pdfium() -> Result<std::sync::Arc<std::sync::Mutex<Pdfium>>, PdfError> {
     static PDFIUM: std::sync::OnceLock<Result<std::sync::Arc<std::sync::Mutex<Pdfium>>, String>> =
         std::sync::OnceLock::new();
-    match PDFIUM.get_or_init(|| {
-        if let Ok(lib_dir) = std::env::var("PDFIUM_DYNAMIC_LIB_PATH") {
-            let lib_name = Pdfium::pdfium_platform_library_name_at_path(&lib_dir);
-            return Pdfium::bind_to_library(lib_name)
-                .map(Pdfium::new)
-                .map(|p| std::sync::Arc::new(std::sync::Mutex::new(p)))
-                .map_err(|err| {
-                    format!("failed to bind to PDFIUM_DYNAMIC_LIB_PATH library: {err}")
-                });
-        }
-        Pdfium::bind_to_system_library()
-            .map(Pdfium::new)
-            .map(|p| std::sync::Arc::new(std::sync::Mutex::new(p)))
-            .map_err(|err| format!("no PDFium library found: {err}"))
-    }) {
+    match PDFIUM.get_or_init(select_bindings) {
         Ok(pdfium) => Ok(std::sync::Arc::clone(pdfium)),
         Err(reason) => Err(PdfError::LibraryUnavailable(reason.clone())),
     }
+}
+
+/// Resolve the platform-appropriate pdfium bindings into an initialized
+/// [`Pdfium`]. On Android the library is bundled in the APK and loaded by the
+/// host; on desktop it is located via `PDFIUM_DYNAMIC_LIB_PATH` or the system
+/// loader. Splitting the two behind `cfg` (rather than an early return) avoids
+/// an `unreachable_code` warning on either target.
+fn select_bindings() -> Result<std::sync::Arc<std::sync::Mutex<Pdfium>>, String> {
+    let bindings = bind_platform()?;
+    let pdfium = Pdfium::new(bindings);
+    Ok(std::sync::Arc::new(std::sync::Mutex::new(pdfium)))
+}
+
+/// Bind to the bundled `libpdfium.so` on Android. The `.so` lives in the APK's
+/// `jniLibs/<abi>/` and is pre-loaded via `System.loadLibrary("pdfium")` by the
+/// host; `bind_to_system_library()` then `dlopen`s the soname, which resolves
+/// to the already-mapped library. There is no filesystem path to point at (the
+/// APK's nativeLibraryDir varies per install).
+#[cfg(target_os = "android")]
+fn bind_platform() -> Result<Box<dyn pdfium_render::prelude::PdfiumLibraryBindings>, String> {
+    Pdfium::bind_to_system_library()
+        .map_err(|err| format!("failed to bind to bundled libpdfium.so: {err}"))
+}
+
+/// Bind on desktop: prefer `PDFIUM_DYNAMIC_LIB_PATH` (the env var the build
+/// system / xtask sets), then fall back to the system loader.
+#[cfg(not(target_os = "android"))]
+fn bind_platform() -> Result<Box<dyn pdfium_render::prelude::PdfiumLibraryBindings>, String> {
+    if let Ok(lib_dir) = std::env::var("PDFIUM_DYNAMIC_LIB_PATH") {
+        let lib_name = Pdfium::pdfium_platform_library_name_at_path(&lib_dir);
+        if let Ok(bindings) = Pdfium::bind_to_library(lib_name) {
+            return Ok(bindings);
+        }
+        // Fall through to the system loader if the env-var path failed.
+    }
+    Pdfium::bind_to_system_library().map_err(|err| format!("no PDFium library found: {err}"))
 }
 
 #[cfg(test)]

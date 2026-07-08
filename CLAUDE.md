@@ -29,6 +29,7 @@
 | `crates/pdfreader-cli/` | 命令行接口（`pdfreader` 二进制） |
 | `crates/pdfreader-testkit/` | 测试专用 PDF 生成器（`pdf-writer`），dev-only，产出空白/多页/目录/链接/旋转样本供 workspace 测试使用 |
 | `xtask/` | Rust 实现的下载、构建、打包、清理、验证任务 |
+| `vendor/pdfium-render/` | pdfium-render 0.9.2 的本地 patch（修 Android `c_char` 编译错误）；上游发版后可移除（见根 `Cargo.toml` 的 `[patch.crates-io]`） |
 | `fixtures/` | 测试 PDF、字体、预期文本、预期结构化输出 |
 | `fixtures/pdfs/generated/` | 项目自造 PDF（Rust 测试工具生成） |
 | `fixtures/pdfs/third-party/` | 第三方公开 PDF；每个文件必须附 `SOURCE.md` |
@@ -56,8 +57,9 @@
 | Run CLI | `cargo run -p pdfreader-cli -- <args>` |
 | Run desktop shell (GUI) | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run tauri:dev` |
 | Fetch PDFium host binary | `cargo xtask fetch-pdfium` | sets `PDFIUM_DYNAMIC_LIB_PATH` for tests/build |
+| Fetch PDFium for a cross target | `cargo xtask fetch-pdfium-target --target android-arm64` | stages `libpdfium.so` for the Android jniLibs |
 | Clean build artifacts | `cargo xtask clean` | keeps `outputs/.gitkeep` |
-| xtask 别名 | `cargo xtask <subcommand>` | build / verify-fixtures / fetch-fixtures / bench-open / clean / fetch-pdfium |
+| xtask 别名 | `cargo xtask <subcommand>` | build / verify-fixtures / fetch-fixtures / bench-open / clean / fetch-pdfium / fetch-pdfium-target |
 
 CI 等价命令：`cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace`。
 
@@ -159,22 +161,25 @@ CI 不允许临时从网络下载未锁定 fixture。
 
 ## Android 环境状态
 
-P0 启动时本机环境（design.md 第 651 行要求"P0 只生成并登记骨架，不构建 APK"）：
+P0 启动时本机环境（design.md 第 651 行）原状：NDK/JRE 缺失，`gen/android/` 仅占位。**现已就绪并落地 Android 构建**（详见 `env.md`）：
 
-- `~/Library/Android/sdk` 存在；build-tools `34.0.0`、`36.0.0`、`36.1.0` 在位。
-- NDK：缺失。
-- cmdline-tools：缺失。
-- JRE/JDK：仅有 `/usr/bin/java` stub，无可用 Java runtime。
-- 因此 P0 阶段 `cargo tauri android init` 无法执行；`src-tauri/gen/android/` 为占位目录，附 README 说明前置依赖。
+- `~/Library/Android/sdk` 存在；build-tools `34/35/36` 在位。
+- NDK：**已装 r27c (`27.2.12479018`)**，Tauri 2 锁定版本。
+- cmdline-tools：Homebrew `android-commandlinetools` 提供 `sdkmanager`（注意默认 SDK 根坑，见 `env.md`）。
+- JDK：`openjdk@17` 已装（keg-only，需 `export JAVA_HOME="$(brew --prefix openjdk@17)"`）。
+- Rust android targets：`aarch64-linux-android`（+ `cargo tauri android init` 自动补齐 armv7/i686/x86_64）。
+- `cargo tauri android init` 已执行，`src-tauri/gen/android/` 为真实 Gradle 工程（含 `MainActivity.kt` 预加载 `libpdfium.so`、`jniLibs/arm64-v8a/`）。
 
-环境就绪后必须执行 `cargo tauri android init` 才能进入 P1 Android spike。
+构建命令：`cargo xtask build --target android --out outputs/android`（产物 `pdfreader-arm64-v8a-debug.apk`）。验证：APK 安装到 arm64 模拟器后能打开并渲染 PDF（sample，33 页）。
+
+**已知移动端后续工作**（不阻断「能构建能渲染」出口）：① 生产文件打开需接 SAF/content-URI picker（scoped storage 禁止直读 `/sdcard`）；② `copy_text`/`open_external_url` 在 Android 返回 unsupported，需接 `tauri-plugin-clipboard-manager` 与 `ACTION_VIEW` intent。
 
 ## 阶段交付对照
 
 | 阶段 | 状态 | 关键产物 |
 | --- | --- | --- |
 | P0 工程骨架 | 已完成 | CLAUDE.md、workspace、UI 骨架、Tauri 壳、CLI/xtask 骨架 |
-| P1 打开与渲染 | 桌面完成 / Android 延后 | `xtask/pdfium-lock.json`、PDFium 主机二进制获取、`pdfreader render` CLI、outline/links/text-layer 能力验证；Android spike 待 NDK/JRE |
+| P1 打开与渲染 | 桌面 + Android 完成 | `xtask/pdfium-lock.json`、PDFium 主机二进制获取、`pdfreader render` CLI、outline/links/text-layer；Android arm64 PDFium `.so` 打包 + 渲染验证 |
 | P2 目录、跳转、缩放 | 后端完成 | outline、link、`NavigationStack`、`DocumentSession`、`inspect` CLI、UI 目录树与导航 |
-| P3 文本、复制、主题、持久化 | 后端完成 | `text_runs`、`viewport_to_pdf` 矩阵、`SelectionMachine`、arboard 剪贴板、`store`（原子读写/迁移/config/identity）、`text/copy/settings` CLI |
-| P4 多 Tab、全屏、Android | 桌面后端/UI/IPC/测试已完成；macOS 产物待真实 smoke，Linux/Android 产物未实现 | `SessionRegistry` 多会话隔离、Tauri 11 command 接线、`xtask build(macOS)`；UI Tab/全屏、Android 构建延后 |
+| P3 文本、复制、主题、持久化 | 后端完成（桌面） | `text_runs`、`viewport_to_pdf` 矩阵、`SelectionMachine`、arboard 剪贴板、`store`（原子读写/迁移/config/identity）、`text/copy/settings` CLI |
+| P4 多 Tab、全屏、Android | 桌面 + Android arm64 debug APK 完成；Linux 产物待目标主机/CI | `SessionRegistry` 多会话隔离、Tauri 11 command 接线、`xtask build(macOS/Android)`；`[lib]` cdylib、pdfium-render c_char patch、移动端 UI 适配 |

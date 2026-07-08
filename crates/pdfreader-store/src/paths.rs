@@ -13,13 +13,26 @@ impl StorePaths {
     }
 
     pub fn default_root() -> PathBuf {
-        env::var("PDFREADER_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                env::var("HOME")
-                    .map(|home| PathBuf::from(home).join(".pdfreader"))
-                    .expect("HOME environment variable not set")
-            })
+        // Explicit override always wins (used by tests / CLI).
+        if let Ok(home) = env::var("PDFREADER_HOME") {
+            return PathBuf::from(home);
+        }
+        // Desktop convention: ~/.pdfreader/
+        if let Ok(home) = env::var("HOME") {
+            return PathBuf::from(home).join(".pdfreader");
+        }
+        // Android: the process has no HOME env var. Fall back to the app's
+        // private files directory (/data/data/<pkg>/files), which is the
+        // conventional, always-writable per-app storage location. The package
+        // name matches the identifier in tauri.conf.json.
+        #[cfg(target_os = "android")]
+        {
+            return PathBuf::from("/data/data/com.pdfreader/files");
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            panic!("HOME environment variable not set")
+        }
     }
 
     pub fn root(&self) -> &Path {

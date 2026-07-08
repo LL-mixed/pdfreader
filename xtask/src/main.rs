@@ -27,6 +27,14 @@ struct Cli {
 enum Commands {
     /// Download and extract the locked PDFium binary for the host platform.
     FetchPdfium,
+    /// Download and extract the locked PDFium binary for an explicit cross
+    /// target (e.g. `android-arm64`). Used to stage `libpdfium.so` into the
+    /// Android `jniLibs` before `cargo tauri android build`.
+    FetchPdfiumTarget {
+        /// A pdfium-lock platform key, e.g. `android-arm64`, `linux-x64`.
+        #[arg(long)]
+        target: String,
+    },
     Build {
         #[arg(long, value_enum)]
         target: Target,
@@ -75,6 +83,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let install_dir = fetch_pdfium::fetch_host(&mut lock, &workspace_root)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             println!("PDFIUM_DYNAMIC_LIB_PATH={}", install_dir.display());
+            Ok(())
+        }
+        Commands::FetchPdfiumTarget { target } => {
+            let mut lock = PdfiumLock::read(&workspace_root)?;
+            let install_dir = fetch_pdfium::fetch_for_target(&mut lock, &workspace_root, &target)
+                .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
+            println!("{}", install_dir.display());
             Ok(())
         }
         Commands::Build { target, out } => build(&workspace_root, target, &out),
@@ -293,22 +308,144 @@ fn median(values: &mut [u128]) -> Option<u128> {
     Some(values[mid])
 }
 
-/// `cargo xtask build` (`design.md:509-523`). Linux/Android must be built on
-/// the target platform or CI runner (`design.md:546`); on the host we only
-/// build the macOS bundle. The flow is: ensure PDFium is fetched, build the
-/// frontend, run `cargo tauri build`, copy `libpdfium.dylib` into the `.app`'s
-/// Frameworks, then tar+gzip into the output directory.
+/// `cargo xtask build` (`design.md:509-523`). Linux must be built on the target
+/// platform or CI runner (`design.md:546`). macOS and Android are built on the
+/// host. The flow is: ensure PDFium is fetched, build the frontend, run the
+/// Tauri bundler, copy the native library into the bundle, then place the
+/// artifact into the output directory.
 fn build(root: &Path, target: Target, out: &str) -> Result<(), Box<dyn std::error::Error>> {
     match target {
         Target::Macos => build_macos(root, out),
         Target::Linux => {
             Err("linux build must run on a linux host/CI runner (design.md:546)".into())
         }
-        Target::Android => Err(
-            "android build requires NDK/JRE not present on this host (design.md:651, deferred)"
-                .into(),
-        ),
+        Target::Android => build_android(root, out),
     }
+}
+
+/// Build a debug APK for `aarch64-v8a` (`design.md:651`).
+///
+/// Flow: ensure the Android `libpdfium.so` is fetched and staged into the
+/// generated project's `jniLibs/arm64-v8a/`, build the frontend, run
+/// `cargo tauri android build --debug --target aarch64`, then copy the
+/// produced APK into the output directory. Requires `ANDROID_HOME`, `NDK_HOME`
+/// and `JAVA_HOME` to be set (see `env.md`).
+fn build_android(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>> {
+    for (var, label) in [
+        ("ANDROID_HOME", "Android SDK"),
+        ("NDK_HOME", "Android NDK"),
+        ("JAVA_HOME", "JDK 17"),
+    ] {
+        if std::env::var_os(var).is_none() {
+            return Err(format!(
+                "{var} is not set; {label} is required for the Android build (see env.md)"
+            )
+            .into());
+        }
+    }
+
+    let out_dir = PathBuf::from(out);
+    std::fs::create_dir_all(&out_dir)?;
+
+    // 1. Ensure the Android PDFium .so is fetched and staged into jniLibs so it
+    //    is packaged inside the APK and available to System.loadLibrary.
+    let mut lock = PdfiumLock::read(root)?;
+    let pdfium_install = fetch_pdfium::fetch_for_target(&mut lock, root, "android-arm64")?;
+    stage_android_pdfium(root, &pdfium_install)?;
+
+    // 2. Build the frontend (pnpm build). The Tauri beforeBuildCommand also
+    //    does this, but running it explicitly surfaces frontend errors early.
+    let pnpm_status = std::process::Command::new("pnpm")
+        .args(["--dir", "src-ui", "run", "build"])
+        .env("COREPACK_INTEGRITY_KEYS", "0")
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("failed to run pnpm build: {e}"))?;
+    if !pnpm_status.success() {
+        return Err("frontend build (pnpm --dir src-ui run build) failed".into());
+    }
+
+    // 3. Build the Android APK (debug, arm64 only to keep it lean).
+    //    PDFIUM_DYNAMIC_LIB_PATH is irrelevant at runtime on Android (the .so
+    //    is dlopen'd from the APK), but pdfium-render's build still needs to
+    //    link a host pdfium for some cfg paths; the host fetch satisfies that.
+    let host_pdfium = fetch_pdfium::fetch_host(&mut lock, root)?;
+    let tauri_status = std::process::Command::new("cargo")
+        .args([
+            "tauri", "android", "build", "--debug", "--target", "aarch64",
+        ])
+        .env("PDFIUM_DYNAMIC_LIB_PATH", host_pdfium.display().to_string())
+        .current_dir(root.join("src-tauri"))
+        .status()
+        .map_err(|e| format!("failed to run cargo tauri android build: {e}"))?;
+    if !tauri_status.success() {
+        return Err("cargo tauri android build failed".into());
+    }
+
+    // 4. Locate the produced APK and copy it into the output directory.
+    let apk = locate_android_apk(root)?;
+    let dest = out_dir.join("pdfreader-arm64-v8a-debug.apk");
+    std::fs::copy(&apk, &dest)?;
+    println!("build: wrote {}", dest.display());
+    Ok(())
+}
+
+/// Stage `libpdfium.so` into the generated Android project's `jniLibs` so it is
+/// bundled in the APK under `arm64-v8a/` and loadable via
+/// `System.loadLibrary("pdfium")`. Idempotent: overwrites on each run so a
+/// pdfium update is picked up.
+fn stage_android_pdfium(
+    root: &Path,
+    pdfium_install: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let src = pdfium_install.join("libpdfium.so");
+    if !src.exists() {
+        return Err(format!(
+            "libpdfium.so not found under {} (fetch_android_pdfium produced the wrong layout)",
+            pdfium_install.display()
+        )
+        .into());
+    }
+    let jni_libs = root.join("src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a");
+    std::fs::create_dir_all(&jni_libs)?;
+    std::fs::copy(&src, jni_libs.join("libpdfium.so"))?;
+    println!("build: staged {} -> jniLibs/arm64-v8a/", src.display());
+    Ok(())
+}
+
+/// Find the debug APK produced by `cargo tauri android build`.
+fn locate_android_apk(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let search = root.join("src-tauri/gen/android/app/build/outputs/apk");
+    let apk = walk(&search).into_iter().find(|p| {
+        p.extension().and_then(|e| e.to_str()) == Some("apk")
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.contains("arm64") || n == "app-debug.apk")
+                .unwrap_or(false)
+    });
+    apk.ok_or_else(|| {
+        format!(
+            "no arm64 debug APK found under {} (did cargo tauri android build succeed?)",
+            search.display()
+        )
+        .into()
+    })
+}
+
+/// Recursively collect all files under `dir`.
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                out.extend(walk(&path));
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    out
 }
 
 fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>> {

@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::Mutex;
 use thiserror::Error;
 
@@ -59,10 +60,18 @@ impl Clipboard for StubClipboard {
 /// Construction can fail on headless systems (no display server); callers
 /// should handle the error and fall back to [`StubClipboard`] or surface an
 /// actionable message.
+///
+/// Only compiled on desktop: `arboard` has no Android/iOS backend. On mobile,
+/// [`OsClipboard`] is an alias for [`MobileStubClipboard`], which reports the
+/// copy as unsupported — the real mobile path goes through a Tauri plugin (see
+/// the Android build notes). Callers go through the [`Clipboard`] trait, so the
+/// target switch is transparent.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub struct OsClipboard {
     inner: Mutex<arboard::Clipboard>,
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl OsClipboard {
     /// Connect to the system clipboard.
     pub fn new() -> Result<Self, PlatformError> {
@@ -74,6 +83,7 @@ impl OsClipboard {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl Clipboard for OsClipboard {
     fn set_text(&self, text: &str) -> Result<(), PlatformError> {
         let mut guard = self
@@ -83,6 +93,33 @@ impl Clipboard for OsClipboard {
         guard
             .set_text(text.to_string())
             .map_err(|err| PlatformError::Clipboard(err.to_string()))
+    }
+}
+
+/// Clipboard backend for mobile targets, where `arboard` is unavailable.
+///
+/// `set_text` returns an error so the UI can surface "copy unsupported on this
+/// platform" rather than silently dropping the text. The eventual production
+/// path is `tauri-plugin-clipboard-manager` (which has Android/iOS support);
+/// until that is wired in, this stub keeps the workspace cross-compiling and
+/// the desktop behaviour unchanged.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub struct OsClipboard;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl OsClipboard {
+    pub fn new() -> Result<Self, PlatformError> {
+        Ok(Self)
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl Clipboard for OsClipboard {
+    fn set_text(&self, _text: &str) -> Result<(), PlatformError> {
+        Err(PlatformError::Clipboard(
+            "clipboard not supported on mobile (tauri-plugin-clipboard-manager not yet wired)"
+                .to_string(),
+        ))
     }
 }
 

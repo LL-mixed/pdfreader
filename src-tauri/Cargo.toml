@@ -7,6 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# Mobile (Android/iOS) needs the library compiled as a `cdylib` so the Tauri
+# build can produce `libpdfreader_desktop.so` for the APK. The unconditional
+# crate-type list matches the standard Tauri template: desktop also builds the
+# extra lib artifact, but it is unused (main.rs is the desktop binary) and
+# harmless.
+[lib]
+name = "pdfreader_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "=2.6.3", features = [] }
 

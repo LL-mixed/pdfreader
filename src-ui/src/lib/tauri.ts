@@ -88,6 +88,18 @@ export const listFonts = () =>
   invoke<string[]>("list_fonts");
 
 /**
+ * Whether the UI is running inside the Android Tauri shell. Used to hide
+ * desktop-only chrome (the draggable title bar, drag-drop file opening) and
+ * adapt affordances that have no mobile equivalent. Detected from the webview
+ * user agent rather than a plugin so it adds no dependency; it is only
+ * meaningful inside the Tauri shell (in browsers/tests it stays false).
+ */
+export const isAndroid = (): boolean => {
+  if (typeof navigator === "undefined") return false;
+  return /android/i.test(navigator.userAgent);
+};
+
+/**
  * Show the native file-open dialog filtered to PDFs (`design.md:183`).
  * Returns the chosen path or null if the user cancelled. Outside the Tauri
  * shell (tests) this throws; callers should catch and fall back to the path
