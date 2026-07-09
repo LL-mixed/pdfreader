@@ -341,6 +341,7 @@ export function useTabs() {
           zoom: patch.zoom ?? zoomRefs.current[id],
           theme: patch.theme,
           background: patch.background,
+          foreground: patch.foreground,
           font_family: patch.fontFamily,
           pdf_font_family: patch.pdfFontFamily,
           ui_font_scale: patch.uiFontScale,
