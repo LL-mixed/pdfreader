@@ -227,10 +227,9 @@ function App() {
     // sidebar/window resize (Bug: resize 后 fit-width 不自动生效). ContinuousView
     // already skips the resize re-fit once the user has manually zoomed.
     // `readerWidthPx` is the reader's clientWidth, which already EXCLUDES the
-    // 24px CSS padding — so use nearly all of it (only a tiny aesthetic margin
-    // so the page edge isn't flush against the scrollbar). Subtracting the full
-    // 48px again here caused a large gap on both sides.
-    const target = Math.max(0, readerWidthPx - 8);
+    // CSS horizontal padding — so use nearly all of it. Only a 2px margin so
+    // the page edge isn't flush against the scrollbar.
+    const target = Math.max(0, readerWidthPx - 2);
     let z = target / pageWidthPt;
     if (!Number.isFinite(z) || z <= 0) return;
     z = Math.max(0.25, Math.min(5, z));
@@ -249,9 +248,9 @@ function App() {
     const { width: rw, height: rh } = readerSizeRef.current;
     if (rw <= 0 || rh <= 0) return;
     // rw/rh are clientWidth/clientHeight, which already exclude the CSS
-    // padding — only a small aesthetic margin is needed.
-    const zW = (rw - 8) / pageWidthPt;
-    const zH = (rh - 8) / pageHeightPt;
+    // padding — only a tiny aesthetic margin is needed.
+    const zW = (rw - 2) / pageWidthPt;
+    const zH = (rh - 2) / pageHeightPt;
     let z = Math.min(zW, zH);
     if (!Number.isFinite(z) || z <= 0) return;
     z = Math.max(0.25, Math.min(5, z));

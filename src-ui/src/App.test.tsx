@@ -356,7 +356,7 @@ describe("App", () => {
 
       // Fit-width zoom = (clientWidth - 8) / pageWidthPt. clientWidth already
       // excludes the CSS padding; only a small aesthetic margin is subtracted.
-      const expected = (1000 - 8) / 595;
+      const expected = (1000 - 2) / 595;
       await waitFor(() => {
         const scales = invokeMock.mock.calls
           .filter((c) => c[0] === "render_page")
@@ -443,7 +443,7 @@ describe("App", () => {
       });
       fireEvent.click(screen.getByRole("button", { name: "Open" }));
 
-      const fit = (1000 - 8) / 595;
+      const fit = (1000 - 2) / 595;
 
       // Pages 2 and 3 must both commit at the fit scale.
       await waitFor(() => {
