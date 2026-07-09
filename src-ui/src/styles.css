@@ -590,7 +590,9 @@ select {
   position: relative;
   flex-shrink: 0;
   box-shadow: 0 1px 4px var(--shadow), 0 0 0 1px rgba(0, 0, 0, 0.04);
-  background: #ffffff;
+  /* The page's own background is set inline by PageView (per-document reading
+   * background, baked into the bitmap by tint_paper) — do NOT hardcode white
+   * here, or it bleeds through at the rounded corners / bitmap edges. */
   border-radius: 2px;
 }
 
