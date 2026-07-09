@@ -38,6 +38,16 @@ vi.mock("@tauri-apps/api/webview", () => ({
   }),
 }));
 
+const { windowState } = vi.hoisted(() => ({
+  // startDragging() returns a Promise (it is an async IPC invoke), so the
+  // handler can chain .catch(); the mock must too.
+  windowState: { startDragging: vi.fn(() => Promise.resolve()) },
+}));
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ startDragging: windowState.startDragging }),
+}));
+
 describe("App", () => {
   beforeEach(() => {
     invokeMock.mockReset();
@@ -48,6 +58,7 @@ describe("App", () => {
     });
     dropState.handler = null;
     dropState.registerCount = 0;
+    windowState.startDragging.mockClear();
   });
 
   /** Open-file controls now live behind the application Menu (Bug 9). */
@@ -70,19 +81,33 @@ describe("App", () => {
     expect(titleBar?.querySelector('button[aria-label="Menu"]')).not.toBeNull();
   });
 
-  it("uses the native drag region and opts the Menu button out (Bug 5)", () => {
-    // The previous fix called startDragging() via IPC, but that command is
-    // denied by the Tauri ACL (core:window:default lacks
-    // allow-start-dragging), so it failed silently. The reliable path is the
-    // native data-tauri-drag-region attribute; the Menu button opts out so it
-    // stays clickable. There is no JS drag handler to call.
+  it("drags the window from the title bar via startDragging (Bug 5)", async () => {
+    // dragDropEnabled:true (kept for drag-and-drop PDF opening) defeats the
+    // native data-tauri-drag-region listener, so the header also calls
+    // startDragging() explicitly on mousedown. That command needs the
+    // core:window:allow-start-dragging permission (added to capabilities); the
+    // previous "fix" relied on the native attribute alone and was defeated by
+    // dragDropEnabled, which is why the bug came back.
     const { container } = render(<App />);
     const titleBar = container.querySelector(".top-bar") as HTMLElement;
     expect(titleBar.hasAttribute("data-tauri-drag-region")).toBe(true);
+    // Mousedown on the bare title bar starts a window drag.
+    fireEvent.mouseDown(titleBar, { button: 0 });
+    await waitFor(() =>
+      expect(windowState.startDragging).toHaveBeenCalledTimes(1),
+    );
+    // Right-click does not drag.
+    windowState.startDragging.mockClear();
+    fireEvent.mouseDown(titleBar, { button: 2 });
+    await Promise.resolve();
+    expect(windowState.startDragging).not.toHaveBeenCalled();
+    // Mousedown on the Menu button does not drag (it toggles the menu).
     const menuButton = titleBar.querySelector(
       'button[aria-label="Menu"]',
     ) as HTMLElement;
-    expect(menuButton.getAttribute("data-tauri-drag-region")).toBe("false");
+    fireEvent.mouseDown(menuButton, { button: 0 });
+    await Promise.resolve();
+    expect(windowState.startDragging).not.toHaveBeenCalled();
   });
 
   it("toggles the outline sidebar open and closed (Bug 6)", async () => {

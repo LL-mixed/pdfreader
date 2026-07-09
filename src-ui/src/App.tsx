@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ContinuousView } from "./components/ContinuousView";
 import { Menu } from "./components/Menu";
 import { OutlineTree } from "./components/OutlineTree";
@@ -268,15 +269,35 @@ function App() {
     window.addEventListener("mouseup", onUp);
   };
 
-  /** Title-bar window dragging relies solely on Tauri 2's native
-   *  `data-tauri-drag-region` attribute (Bug 5). The runtime installs a global
-   *  delegated mousedown listener (not bound to the DOM node, so it survives
-   *  React re-renders) and starts the OS drag synchronously inside the event.
-   *  The previous explicit `startDragging()` IPC call was dead in production —
-   *  `core:window:default` does not grant `allow-start-dragging`, so the ACL
-   *  rejected it and `.catch()` swallowed the error, which is why the bug
-   *  "came back". Interactive children opt out via
-   *  `data-tauri-drag-region="false"` (set in Menu.tsx). */
+  /** Start an OS window drag from the custom title bar (Bug 5).
+   *
+   *  Two mechanisms run together because neither alone is reliable here:
+   *  - `data-tauri-drag-region` (set on the header) is Tauri's native delegated
+   *    listener, BUT it is defeated by `dragDropEnabled: true`, which we keep
+   *    so drag-and-dropping a PDF onto the window still opens it. The OS
+   *    intercepts the drag as a potential file-drop gesture.
+   *  - The explicit `startDragging()` IPC call is the workaround: it is a
+   *    direct command unaffected by dragDropEnabled. It previously failed
+   *    silently because `core:window:default` did not grant
+   *    `allow-start-dragging`; that permission is now in
+   *    `capabilities/default.json`, so the call reaches the OS. A static
+   *    import (no dynamic `import()`) keeps it as fast as possible since the
+   *    drag must begin within the mousedown gesture.
+   *  Interactive children (Menu button/inputs) opt out via `closest`, and the
+   *  Menu also carries `data-tauri-drag-region="false"`. */
+  const handleTitleBarMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("button, input, [role='separator'], .menu-panel")) {
+      return;
+    }
+    getCurrentWindow()
+      .startDragging()
+      .catch(() => {
+        // Outside the Tauri shell (tests); nothing to drag.
+      });
+  };
+
   const mobile = api.isAndroid();
 
   return (
@@ -293,7 +314,12 @@ function App() {
       {!fullscreen && (
         <header
           className="top-bar"
-          {...(mobile ? {} : { "data-tauri-drag-region": true })}
+          {...(mobile
+            ? {}
+            : {
+                "data-tauri-drag-region": true,
+                onMouseDown: handleTitleBarMouseDown,
+              })}
         >
           <Menu
             path={path}
