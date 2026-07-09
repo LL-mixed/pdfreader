@@ -412,24 +412,32 @@ fn rgb_from_hex(value: &str) -> Option<[u8; 3]> {
 /// Recolour the "paper" of a rendered page to `target`, mimicking printing on
 /// coloured paper.
 ///
-/// PDFium renders text anti-aliased against an opaque white background: a grey
-/// edge pixel is `white*(1-α) + text*α`. To move that text onto coloured paper
-/// the white component must become the target colour, i.e. `target*(1-α) +
-/// text*α`. For black text this is exactly `target * (edge/255)` — the same
-/// luminance-weighted blend applied to the pure-white paper. So **every**
-/// achromatic (low-saturation) pixel is rescaled toward `target` by its own
-/// brightness:
-/// - white paper (255,255,255) → target colour,
-/// - light anti-aliasing edges → smoothly blend from target toward black,
-/// - black text (0,0,0) → `target*0` = stays black,
-/// - coloured / saturated content → kept verbatim (so photos & colour graphics
-///   are not tinted like a mask).
+/// PDFium renders text anti-aliased against an opaque white background. A pixel
+/// is recoloured when it is "paper-like" — i.e. it is mostly background, not
+/// solid ink — in one of two cases:
 ///
-/// This avoids both failure modes of earlier attempts: tinting *only*
-/// near-white pixels left grey text edges as a white halo; tinting *all*
-/// pixels including saturated ones coloured the whole page like a mask.
+/// 1. **Achromatic** (low saturation, e.g. greys, white, black): the whole
+///    black-text-on-white range, including anti-aliasing edges, blends toward
+///    `target` by luminance. Black stays black (`target*0`), white becomes the
+///    target, edges transition smoothly — no white halo.
+/// 2. **Light-tinted** (saturated but every channel is bright, `min >= LIGHTEST`):
+///    these are the anti-aliasing edges of *coloured* content (blue hyperlinks,
+///    colour graphics) where the text colour has faded almost back to the white
+///    paper. Left untouched they keep a near-white fringe on coloured paper.
+///    Treating them as paper (full target colour at `min≈255`, scaled down as
+///    the tint darkens) removes the fringe without touching the saturated ink
+///    core (whose `min` is low).
+///
+/// Deep saturated content — a hyperlink's blue core, photos, colour fills —
+/// has a low minimum channel and is kept verbatim, so it is not tinted like a
+/// mask. The earlier "skip all saturated pixels" rule produced a white edge
+/// around coloured hyperlinks; this closes that gap.
 fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
     const SAT_THRESHOLD: u8 = 10;
+    /// A pixel whose *minimum* channel reaches this is light enough to be
+    /// treated as paper even if it carries a faint colour tint (coloured-text
+    /// anti-aliasing edge).
+    const LIGHTEST: u8 = 224;
     let rgba = img.as_mut_rgba8();
     let Some(buf) = rgba else {
         return;
@@ -445,13 +453,17 @@ fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
         }
         let mx = r.max(g).max(b);
         let mn = r.min(g).min(b);
-        // Skip chromatic (saturated) pixels — they are colour content, not
-        // paper/text-on-white. Achromatic pixels (greys, white, black) get the
-        // luminance-weighted blend toward the target.
-        if mx.saturating_sub(mn) >= SAT_THRESHOLD {
+        let saturated = mx.saturating_sub(mn) >= SAT_THRESHOLD;
+        // Paper-like: achromatic, OR a light tint (coloured-text edge fading to
+        // white). Deep saturated content (low min) is real ink/graphics — skip.
+        let is_paper = !saturated || mn >= LIGHTEST;
+        if !is_paper {
             continue;
         }
-        let scale = mx as f32 / 255.0;
+        // For light tints use the minimum channel as the brightness weight so a
+        // near-white edge (min≈255) fully adopts the target and a darker tint
+        // blends partway; for achromatic pixels min==max so this is unchanged.
+        let scale = mn as f32 / 255.0;
         let nr = (tr_f * scale).round().clamp(0.0, 255.0) as u8;
         let ng = (tg_f * scale).round().clamp(0.0, 255.0) as u8;
         let nb = (tb_f * scale).round().clamp(0.0, 255.0) as u8;
@@ -732,6 +744,39 @@ mod tests {
         assert!(
             stale_white == 0,
             "{stale_white} near-white pixels survived the tint — text halo"
+        );
+    }
+
+    #[test]
+    fn tint_recolors_light_coloured_text_edges_without_white_halo() {
+        // Blue hyperlinks anti-alias against the white paper: the faint edge
+        // (e.g. (230,230,255)) is saturated but bright. The old rule skipped
+        // ALL saturated pixels, so these edges stayed near-white on coloured
+        // paper — a white fringe around links. The fix treats a light-tinted
+        // pixel (every channel bright) as paper and recolours it, while the
+        // saturated ink core (low min channel) is preserved.
+        let mut img = image::RgbaImage::new(3, 1);
+        // (0,0,255) blue link core, (230,230,255) light blue edge, (255,255,255) paper
+        img.put_pixel(0, 0, image::Rgba([0, 0, 255, 255]));
+        img.put_pixel(1, 0, image::Rgba([230, 230, 255, 255]));
+        img.put_pixel(2, 0, image::Rgba([255, 255, 255, 255]));
+        let mut dyn_img = image::DynamicImage::ImageRgba8(img);
+        tint_paper(&mut dyn_img, [139, 69, 19]); // brown target
+        let out = dyn_img.to_rgb8();
+        let [r0, g0, b0] = out.get_pixel(0, 0).0; // blue core preserved
+        assert!(
+            b0 > 200 && r0 < 40,
+            "blue link core must stay blue, got rgb({r0},{g0},{b0})"
+        );
+        let [r1, g1, b1] = out.get_pixel(1, 0).0; // light edge -> brown-ish, not white
+        assert!(
+            r1 < 200 && g1 < 180 && b1 < 180,
+            "light coloured edge must be tinted brown, not left white rgb({r1},{g1},{b1})"
+        );
+        let [r2, g2, b2] = out.get_pixel(2, 0).0; // paper -> target
+        assert!(
+            r2 == 139 && g2 == 69 && b2 == 19,
+            "white paper must become the target rgb({r2},{g2},{b2})"
         );
     }
 
