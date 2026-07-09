@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ContinuousView } from "./components/ContinuousView";
 import { Menu } from "./components/Menu";
 import { OutlineTree } from "./components/OutlineTree";
@@ -269,35 +268,20 @@ function App() {
     window.addEventListener("mouseup", onUp);
   };
 
-  /** Start an OS window drag from the custom title bar (Bug 5).
+  /** Title-bar window dragging uses Tauri's native `data-tauri-drag-region`
+   *  attribute (Bug 5). The runtime injects a document-level mousedown listener
+   *  (drag.js) that, for clicks on drag-region elements, invokes the
+   *  `plugin:window|start_dragging` IPC — the SAME path an explicit JS call
+   *  would take, but the native handler also covers double-click-to-maximize
+   *  and auto-skips BUTTON/INPUT/A elements. It is delegated on `document`, so
+   *  it survives React re-renders.
    *
-   *  Two mechanisms run together because neither alone is reliable here:
-   *  - `data-tauri-drag-region` (set on the header) is Tauri's native delegated
-   *    listener, BUT it is defeated by `dragDropEnabled: true`, which we keep
-   *    so drag-and-dropping a PDF onto the window still opens it. The OS
-   *    intercepts the drag as a potential file-drop gesture.
-   *  - The explicit `startDragging()` IPC call is the workaround: it is a
-   *    direct command unaffected by dragDropEnabled. It previously failed
-   *    silently because `core:window:default` did not grant
-   *    `allow-start-dragging`; that permission is now in
-   *    `capabilities/default.json`, so the call reaches the OS. A static
-   *    import (no dynamic `import()`) keeps it as fast as possible since the
-   *    drag must begin within the mousedown gesture.
-   *  Interactive children (Menu button/inputs) opt out via `closest`, and the
-   *  Menu also carries `data-tauri-drag-region="false"`. */
-  const handleTitleBarMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (target.closest("button, input, [role='separator'], .menu-panel")) {
-      return;
-    }
-    getCurrentWindow()
-      .startDragging()
-      .catch(() => {
-        // Outside the Tauri shell (tests); nothing to drag.
-      });
-  };
-
+   *  The one real requirement is the `core:window:allow-start-dragging` ACL
+   *  permission (in capabilities/default.json); without it the IPC is denied
+   *  and the window never moves. `dragDropEnabled` (kept for drag-and-drop PDF
+   *  opening) is a separate NSDraggingDestination code path and does not
+   *  interfere. Interactive children opt out via `data-tauri-drag-region=
+   *  "false"` (Menu.tsx). */
   const mobile = api.isAndroid();
 
   return (
@@ -314,12 +298,7 @@ function App() {
       {!fullscreen && (
         <header
           className="top-bar"
-          {...(mobile
-            ? {}
-            : {
-                "data-tauri-drag-region": true,
-                onMouseDown: handleTitleBarMouseDown,
-              })}
+          {...(mobile ? {} : { "data-tauri-drag-region": true })}
         >
           <Menu
             path={path}

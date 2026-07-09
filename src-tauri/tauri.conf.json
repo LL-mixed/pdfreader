@@ -18,8 +18,7 @@
         "resizable": true,
         "dragDropEnabled": true,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true,
-        "acceptFirstMouse": true
+        "hiddenTitle": true
       }
     ],
     "security": {
