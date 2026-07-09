@@ -152,7 +152,10 @@ select {
 .menu-panel {
   position: absolute;
   top: calc(100% + 4px);
-  left: 0;
+  /* The Menu button is docked to the right edge of the title bar, so the panel
+     must anchor to the right (grow leftward) — anchoring at left:0 would push
+     it past the window's right edge and get clipped to ~half visible. */
+  right: 0;
   z-index: 30;
   min-width: 260px;
   display: flex;
