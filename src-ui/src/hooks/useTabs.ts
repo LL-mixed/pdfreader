@@ -424,8 +424,12 @@ export function useTabs() {
       if (!tab) return;
       const next = clampZoom(zoom);
       zoomRefs.current[id] = next;
-      // Clear rendered pages — they're at the old zoom and must be re-rendered.
-      updateTab(id, { zoom: next, renders: {}, render: null, loading: true });
+      // Do NOT clear renders — keep old bitmaps visible until the new ones
+      // arrive (the stale-scale guard in renderPageInto drops renders at the
+      // wrong scale). Clearing renders causes a placeholder flash (卡顿) and
+      // because placeholders differ in size from bitmaps, the scroll position
+      // jumps (偏移).
+      updateTab(id, { zoom: next, loading: true });
       try {
         // Lazy: only re-render the visible range, not all pages.
         const { first, last } = tab.visibleRange;
@@ -463,7 +467,9 @@ export function useTabs() {
       // will re-render on scroll with the new bg from the cache.
       bgRefs.current[id] = background;
       fgRefs.current[id] = tab.foreground;
-      updateTab(id, { background, renders: {}, render: null, loading: true });
+      // Don't clear renders — keep old bitmaps visible (stale-bg guard drops
+      // re-renders at the wrong bg). Avoids placeholder flash.
+      updateTab(id, { background, loading: true });
       try {
         const { first, last } = tab.visibleRange;
         const zoom = zoomRefs.current[id] ?? tab.zoom;
@@ -490,7 +496,9 @@ export function useTabs() {
       // The ink colour is baked into the bitmap at render time, so a change
       // must re-render. Only re-render the visible range (lazy).
       fgRefs.current[id] = foreground;
-      updateTab(id, { foreground, renders: {}, render: null, loading: true });
+      // Don't clear renders — keep old bitmaps visible (stale-fg guard drops
+      // re-renders at the wrong fg). Avoids placeholder flash.
+      updateTab(id, { foreground, loading: true });
       try {
         const { first, last } = tab.visibleRange;
         const zoom = zoomRefs.current[id] ?? tab.zoom;

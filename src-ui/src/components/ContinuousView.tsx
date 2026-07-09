@@ -135,6 +135,7 @@ export function ContinuousView({
    *  setZoom → re-render every page, which is the tab-switch stutter. */
   const fittedRef = useRef<Set<string>>(new Set());
   const zoomRef = useRef(zoom);
+  const prevZoomRef = useRef(zoom);
   zoomRef.current = zoom;
   /** Once the user manually zooms a document (wheel/pinch or the +/- buttons),
    *  automatic fit-width stops overriding their choice — even when the sidebar
@@ -158,6 +159,23 @@ export function ContinuousView({
     },
     [onVisibleRangeChange, pageCount],
   );
+
+  // Preserve the reading position when the zoom changes: scale scrollTop by the
+  // zoom ratio so the same content stays in view. Without this the page slots
+  // resize (their height = pageHeightPt * zoom) but scrollTop stays at the old
+  // value, jumping the user to a completely different page (偏移).
+  useLayoutEffect(() => {
+    const prev = prevZoomRef.current;
+    if (prev === zoom || prev <= 0) {
+      prevZoomRef.current = zoom;
+      return;
+    }
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollTop * (zoom / prev);
+    }
+    prevZoomRef.current = zoom;
+  }, [zoom]);
 
   // Reset the per-document "user has zoomed" flag when the document changes.
   useEffect(() => {
