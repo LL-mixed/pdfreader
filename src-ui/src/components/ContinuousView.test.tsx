@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContinuousView } from "./ContinuousView";
 import type { RenderResult } from "../lib/types";
 
@@ -104,6 +104,57 @@ describe("ContinuousView zoom & pan gestures (Bug 2)", () => {
       );
     });
     expect(captured).toBe(-40);
+  });
+});
+
+describe("ContinuousView re-fit width on resize (Bug: resize 后 fit-width 不自动生效)", () => {
+  // jsdom has no ResizeObserver; provide a controllable stub whose callback
+  // can be fired manually.
+  let roCallback:
+    | ((entries: { contentRect: { width: number } }[]) => void)
+    | null = null;
+  beforeEach(() => {
+    roCallback = null;
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      constructor(cb: (e: { contentRect: { width: number } }[]) => void) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  });
+  afterEach(() => {
+    delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
+  });
+
+  it("re-fits the page width when the reader width changes", () => {
+    const onFitWidth = vi.fn();
+    renderDoc({ onFitWidth });
+    // The open-fit fired once via the layout effect; clear it so we only
+    // observe the resize-driven call below.
+    onFitWidth.mockClear();
+    expect(roCallback).not.toBeNull();
+    act(() => {
+      roCallback?.([{ contentRect: { width: 800 } }]);
+    });
+    expect(onFitWidth).toHaveBeenCalledWith(800, 595);
+  });
+
+  it("does not re-fit after the user has manually zoomed", () => {
+    const userZoomedRef = { current: false };
+    const onFitWidth = vi.fn();
+    const onWheelZoom = vi.fn();
+    renderDoc({ onFitWidth, onWheelZoom, userZoomedRef });
+    onFitWidth.mockClear();
+    // Simulate a manual wheel-zoom, which sets the ref.
+    const reader = document.querySelector(".reader") as HTMLElement;
+    fireEvent.wheel(reader, { ctrlKey: true, deltaY: -100 });
+    expect(userZoomedRef.current).toBe(true);
+    act(() => {
+      roCallback?.([{ contentRect: { width: 900 } }]);
+    });
+    expect(onFitWidth).not.toHaveBeenCalled();
   });
 });
 

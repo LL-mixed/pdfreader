@@ -58,13 +58,16 @@ export function Menu({
   };
 
   return (
-    <div className="menu" ref={wrapRef}>
+    <div className="menu" ref={wrapRef} data-tauri-drag-region="false">
       <button
         type="button"
         className="menu-button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Menu"
+        // Inside the draggable title bar: opt out so clicks toggle the menu
+        // rather than starting a window drag (Bug 5).
+        data-tauri-drag-region="false"
         onClick={() => setOpen((o) => !o)}
       >
         Menu

@@ -298,6 +298,104 @@ describe("PageView", () => {
     expect(onSelect).toHaveBeenCalled();
   });
 
+  it("stops the post-drag synthetic click from reaching the reader (Bug: 拖动选字被清掉)", () => {
+    const render0: RenderResult = {
+      cache_url: "file:///cache/page.png",
+      page: 1,
+      scale: 1,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    };
+    const onSelect = vi.fn();
+    const { container } = render(
+      <PageView
+        render={render0}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error={null}
+        onSelect={onSelect}
+      />,
+    );
+    const view = container.querySelector(".page-view");
+    if (!view) throw new Error("page-view not found");
+    vi.spyOn(view, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 595,
+      height: 842,
+      right: 595,
+      bottom: 842,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+
+    // Perform a drag-select (beyond the threshold).
+    const down = new MouseEvent("pointerdown", { clientX: 20, clientY: 30, bubbles: true });
+    Object.defineProperty(down, "pointerId", { value: 1 });
+    fireEvent(view, down);
+    const up = new MouseEvent("pointerup", { clientX: 90, clientY: 80, bubbles: true });
+    Object.defineProperty(up, "pointerId", { value: 1 });
+    fireEvent(view, up);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    // The synthetic click that the browser fires after pointerup must be
+    // stopped so it does not bubble to the reader's clear-selection handler.
+    const click = new MouseEvent("click", { clientX: 90, clientY: 80, bubbles: true });
+    Object.defineProperty(click, "stopPropagation", { value: vi.fn() });
+    fireEvent(view, click);
+    expect((click.stopPropagation as unknown as { mock: { calls: unknown[] } }).mock.calls)
+      .toHaveLength(1);
+  });
+
+  it("selects the word at the cursor on double-click (Bug: 双击选词)", () => {
+    const render0: RenderResult = {
+      cache_url: "file:///cache/page.png",
+      page: 1,
+      scale: 1,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    };
+    const onSelect = vi.fn();
+    const { container } = render(
+      <PageView
+        render={render0}
+        selection={null}
+        links={[]}
+        geometry={null}
+        loading={false}
+        error={null}
+        onSelect={onSelect}
+      />,
+    );
+    const view = container.querySelector(".page-view");
+    if (!view) throw new Error("page-view not found");
+    vi.spyOn(view, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 595,
+      height: 842,
+      right: 595,
+      bottom: 842,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+
+    fireEvent.dblClick(view, { clientX: 100, clientY: 200 });
+    // Double-click sends a zero-area selection at the cursor so the backend
+    // resolves it to the word covering that point.
+    expect(onSelect).toHaveBeenCalledWith(
+      { x: 100, y: 200 },
+      { x: 100, y: 200 },
+      { width: 595, height: 842 },
+    );
+  });
+
   it("shows an error when the page image fails to load", () => {
     const render0: RenderResult = {
       cache_url: "file:///cache/missing.png",

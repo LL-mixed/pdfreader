@@ -49,9 +49,11 @@ function App() {
   const [recent, setRecent] = useState<RecentDocument[]>([]);
   const [fonts, setFonts] = useState<string[]>([]);
   const [recentFonts, setRecentFonts] = useState<string[]>([]);
-  /** Documents already fit-to-width on open (Bug 8); re-fitting the same doc
-   *  on every tab switch would discard the user's manual zoom. */
-  const fittedRef = useRef<Set<string>>(new Set());
+  /** True once the user manually zooms (wheel/pinch or the +/− buttons).
+   *  While false, ContinuousView re-fits the page width when the reader is
+   *  resized (sidebar drag / window resize); once true it respects the chosen
+   *  zoom. Reset when a document opens (Bug: resize 后 fit-width 不自动生效). */
+  const userZoomedRef = useRef(false);
 
   const id = activeTab?.id;
   const snapshot = activeTab?.snapshot;
@@ -215,8 +217,10 @@ function App() {
 
   const handleFitWidth = (readerWidthPx: number, pageWidthPt: number) => {
     if (!id || !activeTab || pageWidthPt <= 0) return;
-    if (fittedRef.current.has(id)) return;
-    fittedRef.current.add(id);
+    // The fit-once-per-open guard lives in ContinuousView (fitKeyRef); this
+    // handler must stay re-callable so the ResizeObserver can re-fit on
+    // sidebar/window resize (Bug: resize 后 fit-width 不自动生效). ContinuousView
+    // already skips the resize re-fit once the user has manually zoomed.
     // Reserve the reader's 24px side padding so the page does not touch the
     // edges.
     const target = Math.max(0, readerWidthPx - 48);
@@ -225,6 +229,15 @@ function App() {
     z = Math.max(0.25, Math.min(5, z));
     if (Math.abs(z - activeTab.zoom) < 0.01) return;
     void setZoom(id, z);
+  };
+
+  /** Apply a manual zoom (buttons, wheel/pinch) and record that the user has
+   *  chosen one, so auto fit-width-on-resize stops overriding it (Bug: resize
+   *  后 fit-width 不自动生效). */
+  const userZoom = (next: number) => {
+    if (!id) return;
+    userZoomedRef.current = true;
+    void setZoom(id, next);
   };
 
   /** Begin dragging the sidebar resizer (Bug 3). The sidebar is docked to the
@@ -255,27 +268,15 @@ function App() {
     window.addEventListener("mouseup", onUp);
   };
 
-  /** Start dragging the OS window from the custom title bar (Bug 5).
-   *
-   *  Tauri 2 normally wires `data-tauri-drag-region` automatically, but that
-   *  handler is attached to the DOM element and can be lost when React re-
-   *  renders the header (which happens on every zoom / tab / settings change).
-   *  Calling `startDragging()` explicitly on mousedown is the reliable path
-   *  and survives re-renders. Interactive children (Menu button, inputs) opt
-   *  out via the `closest` check so they keep working. */
-  const handleTitleBarMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    if (target.closest("button, input, [role='separator'], .menu-panel")) {
-      return;
-    }
-    void import("@tauri-apps/api/window")
-      .then(({ getCurrentWindow }) => getCurrentWindow().startDragging())
-      .catch(() => {
-        // Not in the Tauri shell (tests); nothing to drag.
-      });
-  };
-
+  /** Title-bar window dragging relies solely on Tauri 2's native
+   *  `data-tauri-drag-region` attribute (Bug 5). The runtime installs a global
+   *  delegated mousedown listener (not bound to the DOM node, so it survives
+   *  React re-renders) and starts the OS drag synchronously inside the event.
+   *  The previous explicit `startDragging()` IPC call was dead in production —
+   *  `core:window:default` does not grant `allow-start-dragging`, so the ACL
+   *  rejected it and `.catch()` swallowed the error, which is why the bug
+   *  "came back". Interactive children opt out via
+   *  `data-tauri-drag-region="false"` (set in Menu.tsx). */
   const mobile = api.isAndroid();
 
   return (
@@ -292,15 +293,7 @@ function App() {
       {!fullscreen && (
         <header
           className="top-bar"
-          // On desktop this is the draggable OS title bar (data-tauri-drag-region
-          // + startDragging). Android has no draggable window, so it becomes a
-          // plain slim bar holding only the Menu button.
-          {...(mobile
-            ? {}
-            : {
-                "data-tauri-drag-region": true,
-                onMouseDown: handleTitleBarMouseDown,
-              })}
+          {...(mobile ? {} : { "data-tauri-drag-region": true })}
         >
           <Menu
             path={path}
@@ -342,8 +335,8 @@ function App() {
       {fullscreen && (
         <FullscreenControls
           onExit={exitFullscreen}
-          onZoomIn={() => id && void setZoom(id, (activeTab?.zoom ?? 1) + 0.25)}
-          onZoomOut={() => id && void setZoom(id, (activeTab?.zoom ?? 1) - 0.25)}
+          onZoomIn={() => userZoom((activeTab?.zoom ?? 1) + 0.25)}
+          onZoomOut={() => userZoom((activeTab?.zoom ?? 1) - 0.25)}
           onBack={() => id && void back(id)}
           canGoBack={snapshot?.can_go_back ?? false}
         />
@@ -409,8 +402,8 @@ function App() {
                 pageCount={snapshot?.page_count ?? 0}
                 canGoBack={snapshot?.can_go_back ?? false}
                 zoom={activeTab.zoom}
-                onZoomIn={() => id && void setZoom(id, activeTab.zoom + 0.25)}
-                onZoomOut={() => id && void setZoom(id, activeTab.zoom - 0.25)}
+                onZoomIn={() => userZoom(activeTab.zoom + 0.25)}
+                onZoomOut={() => userZoom(activeTab.zoom - 0.25)}
                 onBack={() => id && void back(id)}
                 onPrevPage={() => jumpPage(-1)}
                 onNextPage={() => jumpPage(1)}
@@ -429,6 +422,7 @@ function App() {
           onFitWidth={handleFitWidth}
           onWheelZoom={(z) => id && void setZoom(id, z)}
           copyFeedback={activeTab?.copyFeedback ?? null}
+          userZoomedRef={userZoomedRef}
         />
       </div>
     </div>

@@ -56,6 +56,12 @@ export function PageView({
   onOpenExternalLink,
 }: PageViewProps) {
   const dragRef = useRef<DragState | null>(null);
+  /** Wall-clock timestamp of the last committed drag/double-click
+   *  selection. The synthetic `click` that the browser fires right after a
+   *  pointerup would otherwise bubble to the reader's `onClick={onClearSelection}`
+   *  and wipe the selection the user just made (Bug: 拖动鼠标没有正确选择文字).
+   *  While this is fresh, the click handler stops propagation. */
+  const justSelectedAtRef = useRef(0);
   const [liveRect, setLiveRect] = useState<LiveRect | null>(null);
   const [imgError, setImgError] = useState(false);
 
@@ -111,7 +117,35 @@ export function PageView({
       // commit a text selection.
       return;
     }
+    justSelectedAtRef.current = Date.now();
     onSelect?.(drag.anchor, focus, { width: rect.width, height: rect.height });
+  };
+
+  /** Swallow the synthetic click that follows a pointerup so it does not
+   *  bubble to the reader's clear-on-click handler (Bug: 拖动选字被清掉). Only
+   *  active briefly after a real selection; genuine clicks pass through. */
+  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (Date.now() - justSelectedAtRef.current < 400) {
+      e.stopPropagation();
+    }
+  };
+
+  /** Double-click selects the word at the cursor (Bug: 双击选词). We send a
+   *  tiny anchor/focus pair centred on the click to the same backend
+   *  `hit_test_selection` path used by drag-select; the backend resolves it to
+   *  the word run(s) covering that point. */
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onSelect) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    justSelectedAtRef.current = Date.now();
+    onSelect(
+      { x: cx, y: cy },
+      { x: cx, y: cy },
+      { width: rect.width, height: rect.height },
+    );
+    e.stopPropagation();
   };
 
   if (loading) {
@@ -134,6 +168,8 @@ export function PageView({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onClick={handleClick}
+      onDoubleClick={handleDoubleClick}
       role="img"
       aria-label={`page ${render.page}`}
       style={background ? { background } : undefined}

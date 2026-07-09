@@ -124,7 +124,7 @@ commit：见本次 `feat(settings): add PDF document font setting (pdf_font_fami
 需要加入通过 control/cmd+鼠标滚轮，或者 mac 触控板手势（双指结合、分开等）进行缩放
 当页面放大过大时也需要能通过鼠标中键按住后拖动，以及触控板手势（双指滑动）拖动进行页面显示区域的上下左右滚动
 
-status：fixed
+status：fixed & manually verified
 
 commit：见本次 `fix(reader): add wheel/pinch zoom and middle-drag panning` — `ContinuousView` 新增原生（`passive:false`）wheel 监听：检测到 `ctrlKey`/`metaKey`（macOS 双指捏合手势浏览器也会带 `ctrlKey`）即 `preventDefault` 阻止浏览器整页缩放，并按 `deltaY` 方向以 ×1.15 步进计算新缩放、节流到 ~80ms 调 `onWheelZoom`（App 接 `setZoom`）；普通滚轮/双指滑动交给原生 `overflow:auto` 滚动。中键按下进入拖动平移：window 级 mousemove/mouseup 跟踪，按位移调整 `scrollLeft/scrollTop`，并在 `.reader.panning` 上切到 `grabbing` 光标。新增 `ContinuousView.test.tsx`（7 例：ctrl/cmd+wheel 缩放、普通滚轮不缩放、中键按下/松开切换 panning、左键不平移、拖动位移写回 scrollLeft）+ 空态渲染。67 单测全绿。
 
@@ -132,7 +132,7 @@ commit：见本次 `fix(reader): add wheel/pinch zoom and middle-drag panning` �
 
 需要修改为可以调整宽度
 
-status：fixed
+status：fixed & manually verified
 
 commit：见本次 `fix(ui): make the outline sidebar resizable` — 在 `.main` 的 sidebar 与 reader 之间新增 `.sidebar-resizer`（6px 宽、`col-resize` 光标、`role="separator"`），仅在侧栏可见且非全屏时出现。`App` 持有 `sidebarWidth` 状态（初始从 `localStorage` 读 `pdfreader:sidebarWidth`，缺省 280，限制 180–600），mousedown 后挂 window mousemove/mouseup：clientX 直接映射宽度并 clamp，mouseup 时把最终宽度写回 localStorage；`.sidebar` 改用内联 `style.width` 覆盖默认 280px。新增 App 用例验证拖动 420→宽 420、越界→夹到 600。68 单测全绿。
 
@@ -140,16 +140,31 @@ commit：见本次 `fix(ui): make the outline sidebar resizable` — 在 `.main`
 
 看起来像是一直在递归打开很多个拖进来的 pdf 然后 crash 了
 
-status：fixed
+status：fixed & manually verified
 
 commit：见本次 `fix(reader): stop drag-drop listener leak that cascaded into crashes` — 根因：拖放的 `useEffect` 依赖 `[open]`，而 `open` 的 `useCallback` 依赖 `state.tabs`，于是「drop → open → 新增 pending tab → state.tabs 变 → open 重建 → effect 重跑」。effect 的 cleanup 同步执行时 `unlisten` 还停在 async 注册阶段、仍是 undefined，旧监听器永远不被注销，泄漏累积；下一次 drop 触发全部已累积的监听器 → N 次 open → N 次 state 变更 → 指数级重注册 → crash。修复：改用 `openRef`（每次渲染同步刷新最新 `open`），effect 改为 mount-once（`[]` 依赖），全程只注册一个监听器，并加 `cancelled` 标志保证即便组件在 async 注册完成前卸载也能正确收尾。另加同路径并发打开去重（`openingPathsRef` Set）防止首个 open 尚未 resolve 时重复 drop 堆积 pending tab。新增 Bug 4 用例：断言注册次数始终为 1，且同路径连发两次 drop 只产生一次 `open_document`。69 单测全绿。
 
 # 无法通过标题栏拖动窗口
 
 主窗口当前失去了通过拖动标题栏拖动窗口的能力，需要修复这个 bug
+这个 bug 之前报告修复了，其实还在，没修好。此外还需要把‘Menu’按钮放最右侧去而不是当前位置。
 
 status：fixed
 
-commit：见本次 `fix(ui): drag the window from the title bar via startDragging` — 根因：Tauri 2 的 `data-tauri-drag-region` 自动处理是把 mousedown 监听挂到具体 DOM 元素上的，而 React 在每次 zoom/tab/settings 变更时都会重渲染 `.top-bar` 头部，导致自动监听与实际 DOM 脱钩、拖动失效。改为在 header 上加显式 `onMouseDown`：左键且 `target` 不属于 `button/input/[role=separator]/.menu-panel` 时，动态 `import("@tauri-apps/api/window")` 调 `getCurrentWindow().startDragging()`（这套调用始终读最新 React 状态、不受重渲染影响，并在 Tauri 壳外/tests 里静默 no-op）。保留 `data-tauri-drag-region` 作为原生兼容。新增 Bug 5 用例：mock `startDragging`，断言空白标题栏 mousedown 触发一次、右键不触发、点 Menu 按钮不触发。70 单测全绿。
+commit：见本次 `fix(ui): rely on native drag-region, right-align Menu` — 根因(查实):之前的"修复"用 `handleTitleBarMouseDown` 动态 `import("@tauri-apps/api/window")` 调 `getCurrentWindow().startDragging()`,但该 IPC 命令 `plugin:window|start_dragging` 被 Tauri 2 ACL 拒绝——`core:window:default` **不包含** `allow-start-dragging`,`capabilities/default.json` 只申请了 `core:default`+`dialog:default`,所以命令被拒,而 `.catch(()=>{})` 把错误吞了,导致"看起来没修好"。真正在动窗口的是原生 `data-tauri-drag-region` 属性(Tauri runtime 注入的全局委托 mousedown 监听,不绑定具体 DOM 节点,**不会**因 React 重渲染失效——之前注释里"会丢失"的假设是错的)。修复:删掉整个 `handleTitleBarMouseDown` 函数与 `<header>` 上的 `onMouseDown`,只保留 `data-tauri-drag-region`;Menu 按钮与 `.menu` 容器加 `data-tauri-drag-region="false"` 显式排除(保持可点击);CSS 给 `.menu` 加 `margin-left:auto` 把 Menu 推到标题栏最右侧。单测改为断言标题栏带 `data-tauri-drag-region` 且 Menu 按钮带 `="false"`(不再 mock startDragging——那个 mock 之前掩盖了 ACL 拒绝)。74 单测 + 10 e2e 全绿。
 
+# 无法通过鼠标拖动选择页面上的文字、元素
 
+当前拖动鼠标没有正确选择页面上的文字等，并且双击鼠标左键应该能选择光标所谓位置的词、图表等元素
+
+status：fixed
+
+commit：见本次 `fix(reader): keep drag/double-click selection, stop clear-on-click race` — 根因:`ContinuousView` 的 `<main onClick={onClearSelection}>`。拖拽选择完成后,浏览器在 pointerup 之后会合成一个 `click` 事件冒泡到 `<main>`,触发 `onClearSelection` 把刚选中的文字**立刻清掉**(而 `selectText` 是异步 hit-test,更晚 commit,常被这次清除盖掉)——这就是"拖动鼠标没有正确选择文字"。修复:`PageView` 在发生拖拽选择(超过阈值)时记 `justSelectedAtRef` 时间戳,新增 `.page-view` 的 `onClick` 在 ~400ms 窗口内对合成 click 调 `stopPropagation`,阻止它冒泡到 reader 的清除处理。双击选词:新增 `onDoubleClick`——在光标位置取零面积 anchor/focus 调 `onSelect`,复用现有后端 `hit_test_selection` 路径(后端解析该点所在词的 run),前端用现有 selection 高亮显示。新增 PageView 用例:拖拽后合成 click 被阻断、双击触发零面积 onSelect。74 单测 + 10 e2e 全绿(e2e 5 的拖拽选字+Copy 用例继续通过)。
+
+# fit-width 在拖动窗口宽度后没自动生效
+
+当拖动侧边栏宽度以及拖动调整窗口宽度后，页面没有自动 fit-width
+
+status：fixed
+
+commit：见本次 `fix(reader): re-fit page width on sidebar/window resize` — 根因:`ContinuousView` 的 fit-width `useLayoutEffect` 用 `fitKeyRef===docId` 保证**每个文档只 fit 一次**,且没有任何 ResizeObserver / window resize 监听,所以 reader 宽度(侧边栏拖动、窗口缩放)变化后页面不重算 fit-width。修复:`ContinuousView` 新增 `ResizeObserver` 监视 `.reader` 元素,宽度变化时调 `onFitWidth(newWidth, pageWidthPt)`;`App.handleFitWidth` 去掉 `fittedRef` 一次性守卫(fit-once 改由 ContinuousView 的 fitKeyRef 在 open 时保证,resize 路径必须可重复调用)。尊重用户手动缩放:新增 `userZoomedRef`(App 与 ContinuousView 共享),滚轮/pinch 与 +/− 按钮缩放时置 true,打开新文档时重置;一旦 true,ResizeObserver 不再自动 fit(用户已选定缩放就不被覆盖)。新增 ContinuousView 用例:宽度变化触发 onFitWidth、手动缩放后宽度变化不再触发。74 单测 + 10 e2e 全绿。

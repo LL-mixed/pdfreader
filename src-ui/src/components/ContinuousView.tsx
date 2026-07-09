@@ -54,6 +54,12 @@ export interface ContinuousViewProps {
    *  (page/zoom toolbar, Bug 9). */
   dock?: ReactNode;
   copyFeedback?: string | null;
+  /** Shared with the parent so both the wheel zoom (here) and the toolbar +/−
+   *  buttons (in App) can mark that the user has chosen a zoom, after which
+   *  auto fit-width-on-resize must not override their choice (Bug: resize 后
+   *  fit-width 不自动生效). Reset to false by the parent when a new document
+   *  opens. */
+  userZoomedRef?: React.MutableRefObject<boolean>;
 }
 
 /** Vertical gap (CSS px) between consecutive page slots. */
@@ -101,14 +107,26 @@ export function ContinuousView({
   onWheelZoom,
   dock,
   copyFeedback,
+  userZoomedRef: userZoomedRefProp,
 }: ContinuousViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
   const fitKeyRef = useRef<string | null>(null);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  /** Once the user manually zooms a document (wheel/pinch or the +/- buttons),
+   *  automatic fit-width stops overriding their choice — even when the sidebar
+   *  or window is later resized (Bug: resize 后 fit-width 不自动生效 applies only
+   *  while the user has not chosen a zoom themselves). Reset per document. */
+  const localUserZoomedRef = useRef(false);
+  const userZoomedRef = userZoomedRefProp ?? localUserZoomedRef;
   const panRef = useRef({ active: false, x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
+
+  // Reset the per-document "user has zoomed" flag when the document changes.
+  useEffect(() => {
+    userZoomedRef.current = false;
+  }, [docId, userZoomedRef]);
 
   // Fit the first page width to the reader on open (Bug 8). Runs once per
   // document id. Skipped in jsdom (clientWidth 0) so tests stay deterministic.
@@ -122,6 +140,26 @@ export function ContinuousView({
     fitKeyRef.current = docId;
     onFitWidth?.(readerWidth, pageWidthPt);
   }, [docId, pageWidthPt, onFitWidth]);
+
+  // Re-fit the page width when the reader's width changes (sidebar drag,
+  // window resize) — but only while the user has not manually zoomed (Bug:
+  // resize 后 fit-width 不自动生效). A ResizeObserver tracks the reader element.
+  useEffect(() => {
+    if (!pageWidthPt || !onFitWidth) return;
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let prevWidth = el.clientWidth;
+    const ro = new ResizeObserver((entries) => {
+      if (userZoomedRef.current) return;
+      const entry = entries[0];
+      const width = entry ? entry.contentRect.width : el.clientWidth;
+      if (width <= 0 || width === prevWidth) return;
+      prevWidth = width;
+      onFitWidth(width, pageWidthPt);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [pageWidthPt, onFitWidth, userZoomedRef]);
 
   // Ctrl/Cmd+wheel and trackpad pinch zoom (Bug 2). macOS delivers pinch as a
   // wheel event with ctrlKey set, so the ctrlKey check covers both. Attached
@@ -143,11 +181,13 @@ export function ContinuousView({
       const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
       const next = Math.max(0.25, Math.min(5, zoomRef.current * factor));
       if (Math.abs(next - zoomRef.current) < 0.001) return;
+      // The user is choosing a zoom, so auto-fit-on-resize must stop.
+      userZoomedRef.current = true;
       onWheelZoom(next);
     };
     el.addEventListener("wheel", handle, { passive: false });
     return () => el.removeEventListener("wheel", handle);
-  }, [onWheelZoom]);
+  }, [onWheelZoom, userZoomedRef]);
 
   // Middle-mouse-drag panning (Bug 2). Hold the middle button and move to pan
   // the viewport when the page is zoomed past the window. Trackpad two-finger

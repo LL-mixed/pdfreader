@@ -124,6 +124,11 @@ select {
 
 .menu {
   position: relative;
+  /* Dock the Menu to the right edge of the title bar (Bug 5). The title bar
+     is a flex row; pushing the menu to the far right keeps the drag region
+     (the rest of the bar) maximal while the Menu button sits where users
+     expect it. */
+  margin-left: auto;
 }
 
 .menu-button {
