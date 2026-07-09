@@ -24,6 +24,7 @@ function App() {
     setTheme,
     setBackground,
     setForeground,
+    setVisibleRange,
     setFontFamily,
     setPdfFontFamily,
     setUiFontScale,
@@ -268,6 +269,18 @@ function App() {
     void setZoom(id, z);
   };
 
+  /** Stable callback for ContinuousView to report the visible page range.
+   *  Must be useCallback (not inline) so ContinuousView's layout effect doesn't
+   *  re-fire on every render. */
+  const handleVisibleRangeChange = useCallback(
+    (first: number, last: number) => {
+      if (id) setVisibleRange(id, first, last);
+    },
+    // setVisibleRange is stable from useTabs; `id` changes per tab switch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [id, setVisibleRange],
+  );
+
   /** Fit the whole page (width AND height) inside the reader, choosing the
    *  smaller of the width/height scales so nothing overflows. Reads the latest
    *  reader size from `readerSizeRef` (kept current by ContinuousView). */
@@ -492,6 +505,7 @@ function App() {
           copyFeedback={activeTab?.copyFeedback ?? null}
           userZoomedRef={userZoomedRef}
           onReaderSize={handleReaderSize}
+          onVisibleRangeChange={handleVisibleRangeChange}
         />
         {!showSidebar && !fullscreen && (
           <button

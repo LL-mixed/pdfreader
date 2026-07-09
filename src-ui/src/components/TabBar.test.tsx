@@ -35,6 +35,7 @@ const tab = (id: string, path: string): TabState => ({
   fontFamily: null,
   pdfFontFamily: null,
   foreground: null,
+  visibleRange: { first: 1, last: 1 },
   uiFontScale: 1,
   loading: false,
   error: null,

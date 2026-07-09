@@ -41,20 +41,36 @@ export const getLinks = (documentId: string, page: number) =>
 export const getPageGeometry = (documentId: string, page: number) =>
   invoke<PageGeometry>("get_page_geometry", { documentId, page });
 
+/**
+ * The device pixel ratio the renderer should target. Rendered page bitmaps are
+ * produced at `pagePt × zoom × dpr` pixels and then displayed at the CSS size
+ * `pagePt × zoom`, so on a high-DPR phone each physical pixel maps to a real
+ * bitmap pixel instead of being stretched (otherwise text looks blurry next to
+ * the crisp DOM-rendered outline). Clamped to a sane ceiling so a 5x-retina
+ * device doesn't request a 5×-oversized bitmap.
+ */
+export const renderDevicePixelRatio = (): number =>
+  Math.max(1, Math.min(3, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1));
+
 export const renderPage = (
   documentId: string,
   page: number,
   scale: number,
   background?: string,
   foreground?: string,
-) =>
-  invoke<RenderResult>("render_page", {
+) => {
+  // Multiply the CSS-pixel zoom by the device pixel ratio so pdfium renders at
+  // full physical-pixel resolution; the frontend then divides back to CSS px
+  // for display (see PageView / ContinuousView).
+  const dpr = renderDevicePixelRatio();
+  return invoke<RenderResult>("render_page", {
     documentId,
     page,
-    scale,
+    scale: scale * dpr,
     background: background ?? null,
     foreground: foreground ?? null,
   });
+};
 
 export const getTextLayer = (documentId: string, page: number) =>
   invoke<TextRun[]>("get_text_layer", { documentId, page });

@@ -168,8 +168,8 @@ test.describe("reading key paths", () => {
     await openMenu(page);
     // Click the "dark" radio (label wraps the input + text).
     await page.getByRole("button", { name: "Settings" }).click();
-    // Click the "dark" radio (label wraps the input + text).
-    await page.locator("label.settings-row", { hasText: /^dark$/ }).click();
+    // Click the "dark" theme option (now a pill button, not a settings-row).
+    await page.locator(".settings-theme-option", { hasText: /^dark$/ }).click();
     await expect(page.locator(".reader")).toHaveAttribute("data-theme", "dark");
     // settings_set is debounced ~500 ms.
     await expect

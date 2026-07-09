@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { PageView } from "./PageView";
 import type {
   LinkAnnotation,
@@ -64,10 +71,16 @@ export interface ContinuousViewProps {
    *  drive fit-width / fit-page from the toolbar buttons. Fired on open and on
    *  every resize. */
   onReaderSize?: (width: number, height: number) => void;
+  /** Reports the range of pages currently in (or near) the viewport so the
+   *  parent can render only those pages (lazy/on-demand rendering for large
+   *  PDFs). Fired on scroll, open, and resize. */
+  onVisibleRangeChange?: (first: number, last: number) => void;
 }
 
 /** Vertical gap (CSS px) between consecutive page slots. */
 const PAGE_GAP_PX = 16;
+/** Pages rendered above/below the viewport for smooth scrolling. */
+const VISIBLE_MARGIN = 3;
 
 /**
  * Continuous, scrollable page stack (design.md:321 — "虚拟化页面列表或单页
@@ -113,6 +126,7 @@ export function ContinuousView({
   copyFeedback,
   userZoomedRef: userZoomedRefProp,
   onReaderSize,
+  onVisibleRangeChange,
 }: ContinuousViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -130,6 +144,20 @@ export function ContinuousView({
   const userZoomedRef = userZoomedRefProp ?? localUserZoomedRef;
   const panRef = useRef({ active: false, x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
+
+  /** Compute which pages are in/near the viewport and notify the parent so it
+   *  can render only those (lazy rendering for large PDFs). */
+  const reportVisibleRange = useCallback(
+    (el: HTMLDivElement, slotHeight: number) => {
+      if (!onVisibleRangeChange || slotHeight <= 0 || pageCount === 0) return;
+      const firstInView = Math.floor(el.scrollTop / slotHeight) + 1;
+      const visibleCount = Math.ceil(el.clientHeight / slotHeight);
+      const first = Math.max(1, firstInView - VISIBLE_MARGIN);
+      const last = Math.min(pageCount, firstInView + visibleCount + VISIBLE_MARGIN);
+      onVisibleRangeChange(first, last);
+    },
+    [onVisibleRangeChange, pageCount],
+  );
 
   // Reset the per-document "user has zoomed" flag when the document changes.
   useEffect(() => {
@@ -150,7 +178,9 @@ export function ContinuousView({
     fittedRef.current.add(docId);
     onReaderSize?.(readerWidth, el.clientHeight);
     onFitWidth?.(readerWidth, pageWidthPt);
-  }, [docId, pageWidthPt, onFitWidth, onReaderSize]);
+    // Report the initial visible range so the parent renders the first pages.
+    reportVisibleRange(el, pageHeightPt * zoom + PAGE_GAP_PX);
+  }, [docId, pageWidthPt, pageHeightPt, zoom, onFitWidth, onReaderSize, reportVisibleRange]);
 
   // Re-fit the page width when the reader's width changes (sidebar drag,
   // window resize) — but only while the user has not manually zoomed (Bug:
@@ -256,13 +286,14 @@ export function ContinuousView({
   // jsdom there is no layout so this is a no-op and the current page is
   // advanced by explicit navigation only — which is what tests assert.
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (!onCurrentPageChange || pageCount === 0) return;
+    if (pageCount === 0) return;
     const el = e.currentTarget;
     const slotHeight = pageHeightPt * zoom + PAGE_GAP_PX;
     if (slotHeight <= 0) return;
     const idx = Math.round(el.scrollTop / slotHeight) + 1;
     const clamped = Math.max(1, Math.min(pageCount, idx));
-    if (clamped !== currentPage) onCurrentPageChange(clamped);
+    if (onCurrentPageChange && clamped !== currentPage) onCurrentPageChange(clamped);
+    reportVisibleRange(el, slotHeight);
   };
 
   // Scroll a target page into view (outline / link / keyboard jump).

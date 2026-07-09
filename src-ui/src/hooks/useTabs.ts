@@ -42,6 +42,9 @@ export interface TabState {
   pdfFontFamily: string | null;
   foreground: string | null;
   uiFontScale: number;
+  /** Range of pages to render (visible viewport ± margin). Only these pages
+   *  are rendered; the rest show sized placeholders until scrolled into view. */
+  visibleRange: { first: number; last: number };
   loading: boolean;
   error: string | null;
   pending?: boolean;
@@ -76,6 +79,7 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
     fontFamily: snapshot.font_family,
     pdfFontFamily: snapshot.pdf_font_family,
     foreground: snapshot.foreground,
+    visibleRange: { first: snapshot.current_page, last: snapshot.current_page },
     uiFontScale: snapshot.ui_font_scale,
     loading: false,
     error: null,
@@ -200,6 +204,7 @@ export function useTabs() {
     fontFamily: null,
     pdfFontFamily: null,
     foreground: null,
+    visibleRange: { first: page ?? 1, last: page ?? 1 },
     uiFontScale: 1,
     loading: true,
     error: null,
@@ -269,38 +274,10 @@ export function useTabs() {
             loading: false,
           });
 
-          // Continuous pages: render the remaining pages in the background so
-          // the user can scroll through the whole document (design.md:321).
-          // Render with bounded concurrency (not all at once) — a large PDF
-          // with hundreds of pages would otherwise fire hundreds of concurrent
-          // render_page IPC calls, each re-loading the PDF from disk under the
-          // pdfium mutex, causing memory spikes and crashes.
-          const total = tab.snapshot.page_count;
-          const pages: number[] = [];
-          for (let p = 1; p <= total; p++) {
-            if (p === tab.snapshot.current_page) continue;
-            pages.push(p);
-          }
-          const CONCURRENCY = 3;
-          let nextIdx = 0;
-          const renderNext = (): void => {
-            const idx = nextIdx++;
-            if (idx >= pages.length) return;
-            void renderPageInto(
-              tab.id,
-              pages[idx],
-              tab.zoom,
-              tab.background,
-              tab.foreground,
-            )
-              .catch(() => {
-                /* leave placeholder for this page */
-              })
-              .finally(renderNext);
-          };
-          for (let i = 0; i < CONCURRENCY && i < pages.length; i++) {
-            renderNext();
-          }
+          // Lazy rendering: only render pages near the viewport. The rest will
+          // be rendered on demand as the user scrolls (via setVisibleRange →
+          // renderVisiblePages). This avoids rendering hundreds of pages
+          // upfront on large PDFs.
         } catch (err) {
           updateTab(tab.id, { loading: false, error: formatError(err) });
         }
@@ -379,20 +356,86 @@ export function useTabs() {
     [updateTab],
   );
 
+  /** Render pages in [first, last] that are not yet rendered, with bounded
+   *  concurrency. Used by setVisibleRange for lazy on-demand rendering. */
+  const renderRange = useCallback(
+    (id: string, first: number, last: number, tab: TabState) => {
+      const pages: number[] = [];
+      for (let p = first; p <= last; p++) {
+        if (p < 1 || p > tab.snapshot.page_count) continue;
+        if (tab.renders[p]) continue; // already rendered
+        pages.push(p);
+      }
+      if (pages.length === 0) return;
+      const CONCURRENCY = 3;
+      let nextIdx = 0;
+      const renderNext = (): void => {
+        const idx = nextIdx++;
+        if (idx >= pages.length) return;
+        void renderPageInto(
+          id,
+          pages[idx],
+          tab.zoom,
+          tab.background,
+          tab.foreground,
+        )
+          .catch(() => {
+            /* leave placeholder */
+          })
+          .finally(renderNext);
+      };
+      for (let i = 0; i < CONCURRENCY && i < pages.length; i++) {
+        renderNext();
+      }
+    },
+    // renderPageInto is used inside; the linter may flag it as unnecessary
+    // because it's a stable useCallback, but we keep it for correctness.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [renderPageInto],
+  );
+
+  /** Called when the viewport scrolls to a new set of visible pages. Updates
+   *  the visible range and triggers rendering of any unrendered pages in it. */
+  const setVisibleRange = useCallback(
+    (id: string, first: number, last: number) => {
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((t) => {
+          if (t.id !== id) return t;
+          if (
+            t.visibleRange.first === first &&
+            t.visibleRange.last === last
+          )
+            return t;
+          return { ...t, visibleRange: { first, last } };
+        }),
+      }));
+      // Render pages in the new range (reads tab from state for current
+      // zoom/bg/fg — use a microtask to get the updated state).
+      const tab = state.tabs.find((t) => t.id === id);
+      if (tab) renderRange(id, first, last, tab);
+    },
+    [state.tabs, renderRange],
+  );
+
   const setZoom = useCallback(
     async (id: string, zoom: number) => {
       const tab = state.tabs.find((t) => t.id === id);
       if (!tab) return;
       const next = clampZoom(zoom);
       zoomRefs.current[id] = next;
-      updateTab(id, { zoom: next, loading: true });
+      // Clear rendered pages — they're at the old zoom and must be re-rendered.
+      updateTab(id, { zoom: next, renders: {}, render: null, loading: true });
       try {
-        // Continuous pages: re-render every page at the new zoom so the whole
-        // stack stays sharp (design.md:321).
-        const total = tab.snapshot.page_count;
+        // Lazy: only re-render the visible range, not all pages.
+        const { first, last } = tab.visibleRange;
+        const pages: number[] = [];
+        for (let p = first; p <= last; p++) {
+          if (p >= 1 && p <= tab.snapshot.page_count) pages.push(p);
+        }
         await Promise.all(
-          Array.from({ length: total }, (_, i) =>
-            renderPageInto(id, i + 1, next, tab.background, tab.foreground),
+          pages.map((p) =>
+            renderPageInto(id, p, next, tab.background, tab.foreground),
           ),
         );
         updateTab(id, { loading: false });
@@ -416,19 +459,20 @@ export function useTabs() {
       const tab = state.tabs.find((t) => t.id === id);
       if (!tab) return;
       // The paper colour is baked into the bitmap at render time, so a change
-      // must re-render every page (not just restyle). Track the desired
-      // background in a ref so stale in-flight renders are dropped before they
-      // clobber the fresh ones.
+      // must re-render. Only re-render the visible range (lazy); other pages
+      // will re-render on scroll with the new bg from the cache.
       bgRefs.current[id] = background;
       fgRefs.current[id] = tab.foreground;
-      updateTab(id, { background, loading: true });
+      updateTab(id, { background, renders: {}, render: null, loading: true });
       try {
-        const total = tab.snapshot.page_count;
+        const { first, last } = tab.visibleRange;
         const zoom = zoomRefs.current[id] ?? tab.zoom;
+        const pages: number[] = [];
+        for (let p = first; p <= last; p++) {
+          if (p >= 1 && p <= tab.snapshot.page_count) pages.push(p);
+        }
         await Promise.all(
-          Array.from({ length: total }, (_, i) =>
-            renderPageInto(id, i + 1, zoom, background, tab.foreground),
-          ),
+          pages.map((p) => renderPageInto(id, p, zoom, background, tab.foreground)),
         );
         updateTab(id, { loading: false });
         persistPatch(id, { background });
@@ -444,17 +488,18 @@ export function useTabs() {
       const tab = state.tabs.find((t) => t.id === id);
       if (!tab) return;
       // The ink colour is baked into the bitmap at render time, so a change
-      // must re-render every page (same as background). Track the desired
-      // foreground in a ref so stale in-flight renders are dropped.
+      // must re-render. Only re-render the visible range (lazy).
       fgRefs.current[id] = foreground;
-      updateTab(id, { foreground, loading: true });
+      updateTab(id, { foreground, renders: {}, render: null, loading: true });
       try {
-        const total = tab.snapshot.page_count;
+        const { first, last } = tab.visibleRange;
         const zoom = zoomRefs.current[id] ?? tab.zoom;
+        const pages: number[] = [];
+        for (let p = first; p <= last; p++) {
+          if (p >= 1 && p <= tab.snapshot.page_count) pages.push(p);
+        }
         await Promise.all(
-          Array.from({ length: total }, (_, i) =>
-            renderPageInto(id, i + 1, zoom, tab.background, foreground),
-          ),
+          pages.map((p) => renderPageInto(id, p, zoom, tab.background, foreground)),
         );
         updateTab(id, { loading: false });
         persistPatch(id, { foreground });
@@ -795,6 +840,7 @@ export function useTabs() {
     setTheme,
     setBackground,
     setForeground,
+    setVisibleRange,
     setFontFamily,
     setPdfFontFamily,
     setUiFontScale,

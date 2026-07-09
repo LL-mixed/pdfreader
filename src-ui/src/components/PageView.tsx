@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { LinkOverlay } from "./LinkOverlay";
+import { renderDevicePixelRatio } from "../lib/tauri";
 import type { LinkAnnotation, RenderResult, SelectionResult } from "../lib/types";
 
 interface PageViewProps {
@@ -174,12 +175,16 @@ export function PageView({
       aria-label={`page ${render.page}`}
       style={background ? { background } : undefined}
     >
+      {/* render.width/height are full physical-pixel bitmap dimensions (the
+          backend renders at scale × dpr); display at the CSS size by dividing
+          back by the device pixel ratio, so the high-res bitmap is downscaled
+          crisply instead of being stretched on high-DPR screens. */}
       <img
         className="page-bitmap"
         src={render.cache_url}
         alt={`page ${render.page}`}
-        width={render.width}
-        height={render.height}
+        width={render.width / renderDevicePixelRatio()}
+        height={render.height / renderDevicePixelRatio()}
         data-testid="page-bitmap"
         draggable={false}
         onError={() => setImgError(true)}
@@ -189,8 +194,8 @@ export function PageView({
           links={links}
           widthPt={geometry.width_pt}
           heightPt={geometry.height_pt}
-          widthPx={render.width}
-          heightPx={render.height}
+          widthPx={render.width / renderDevicePixelRatio()}
+          heightPx={render.height / renderDevicePixelRatio()}
           onNavigate={onNavigateLink}
           onOpenExternal={onOpenExternalLink}
         />
@@ -220,7 +225,7 @@ export function PageView({
             const [left, bottom, right, top] = rect;
             const z =
               geometry && geometry.width_pt > 0
-                ? render.width / geometry.width_pt
+                ? render.width / renderDevicePixelRatio() / geometry.width_pt
                 : 1;
             return (
               <div

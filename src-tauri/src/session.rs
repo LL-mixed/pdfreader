@@ -512,13 +512,9 @@ impl SessionRegistry {
             },
             updated_at: Utc::now(),
         };
-        let cache_dir = self.paths.cache_dir().join(live_id.to_string());
+        // Keep the render cache on close so re-opening the document is fast
+        // (cached page PNGs are served directly from disk without re-rendering).
         self.sessions.remove(&live_id);
-        std::thread::spawn(move || {
-            if cache_dir.exists() {
-                let _ = std::fs::remove_dir_all(&cache_dir);
-            }
-        });
 
         match pdfreader_store::save(&self.paths, &settings) {
             Ok(()) => Ok(CloseDocumentResult {
@@ -691,15 +687,6 @@ impl SessionRegistry {
             pdfreader_core::types::Color::is_valid(hex)
                 .then(|| pdfreader_core::types::Color::new(hex.to_string()))
         });
-        let RenderedPage {
-            width,
-            height,
-            bytes,
-            ..
-        } = open
-            .document
-            .render_page(page, scale, bg_color.as_ref(), fg_color.as_ref())?;
-        open.render_revision = open.render_revision.saturating_add(1);
 
         let dir = self.paths.cache_dir().join(live_id.to_string());
         std::fs::create_dir_all(&dir)?;
@@ -713,10 +700,47 @@ impl SessionRegistry {
             page.get()
         );
         let file = dir.join(&name);
+
+        // Cache hit: if the rendered PNG already exists on disk (from a
+        // previous render of this exact page/scale/bg/fg), skip the expensive
+        // pdfium render entirely. The filename is a collision-free key, so an
+        // existing file is always the correct bitmap. Read its pixel dimensions
+        // from the PNG header so the frontend gets the right <img> size.
+        if file.exists() {
+            let (width, height) = read_png_dimensions(&file).unwrap_or((0, 0));
+            #[cfg(target_os = "android")]
+            let cache_url = format!("http://cache.localhost/{}/{}", live_id, name);
+            #[cfg(not(target_os = "android"))]
+            let cache_url = format!("cache://localhost/{}/{}", live_id, name);
+            return Ok(RenderResult {
+                cache_url,
+                page: page.get(),
+                scale,
+                width,
+                height,
+                content_revision: open.render_revision,
+            });
+        }
+
+        let RenderedPage {
+            width,
+            height,
+            bytes,
+            ..
+        } = open
+            .document
+            .render_page(page, scale, bg_color.as_ref(), fg_color.as_ref())?;
+        open.render_revision = open.render_revision.saturating_add(1);
         std::fs::write(&file, &bytes)?;
-        // Tauri custom protocols on macOS/Linux are loaded as
-        // `<scheme>://localhost/<path>`, so keep the URL in that shape while
-        // still hiding the absolute cache path from the frontend.
+        // Tauri custom protocols are served as `<scheme>://localhost/<path>` on
+        // macOS/Linux, but on Android the WebView can only resolve them as
+        // `http://<scheme>.localhost/<path>` (the `<scheme>://` form is not a
+        // scheme the Android WebViewClient intercepts). Using the wrong form
+        // makes every rendered page `<img>` fail to load ("Failed to load page
+        // image."), so pick the host shape per target.
+        #[cfg(target_os = "android")]
+        let cache_url = format!("http://cache.localhost/{}/{}", live_id, name);
+        #[cfg(not(target_os = "android"))]
         let cache_url = format!("cache://localhost/{}/{}", live_id, name);
         Ok(RenderResult {
             cache_url,
@@ -940,11 +964,7 @@ impl SessionRegistry {
             // single word-run containing the point, NOT every run that overlaps
             // it vertically (which would select the entire line).
             if anchor_pdf.x == focus_pdf.x && anchor_pdf.y == focus_pdf.y {
-                return Ok(select_word_at_point(
-                    &runs,
-                    anchor_pdf.x,
-                    anchor_pdf.y,
-                ));
+                return Ok(select_word_at_point(&runs, anchor_pdf.x, anchor_pdf.y));
             }
 
             let (left, right) = if anchor_pdf.x <= focus_pdf.x {
@@ -1050,6 +1070,20 @@ impl SessionRegistry {
     pub fn recent(&self) -> Vec<pdfreader_store::RecentDocument> {
         store::load_config(&self.paths).unwrap_or_default().recent
     }
+}
+
+/// Read the pixel dimensions from a PNG file's IHDR chunk (bytes 16-24).
+/// Returns (width, height). Used by the render cache hit path to avoid a full
+/// image decode just to get the <img> size.
+fn read_png_dimensions(path: &std::path::Path) -> Option<(u32, u32)> {
+    let data = std::fs::read(path).ok()?;
+    // PNG signature is 8 bytes, then IHDR chunk: 4 length + 4 type + 4 width + 4 height.
+    if data.len() < 24 {
+        return None;
+    }
+    let width = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
+    let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
+    Some((width, height))
 }
 
 fn push_outcome(
@@ -1233,7 +1267,10 @@ mod tests {
     }
 
     #[test]
-    fn close_cleans_up_render_cache_in_background() {
+    fn close_preserves_render_cache_for_reopen() {
+        // The render cache is intentionally NOT deleted on close, so that
+        // re-opening the document serves cached page PNGs from disk without
+        // re-rendering.
         if !pdfium_ready() {
             eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
             return;
@@ -1255,16 +1292,10 @@ mod tests {
         let closed = reg.close_document(&id).unwrap();
         assert!(closed.settings_flushed);
 
-        // Give the background cleanup thread a moment to finish.
-        for _ in 0..50 {
-            if !cache_dir.exists() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        // Cache must survive close.
         assert!(
-            !cache_dir.exists(),
-            "cache dir should be removed after close"
+            cache_dir.exists(),
+            "cache dir should be preserved after close"
         );
 
         let _ = std::fs::remove_dir_all(&home);

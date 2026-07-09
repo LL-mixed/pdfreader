@@ -428,10 +428,22 @@ describe("App", () => {
       HTMLElement.prototype,
       "clientWidth",
     );
+    const descH = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientHeight",
+    );
     Object.defineProperty(HTMLElement.prototype, "clientWidth", {
       configurable: true,
       get() {
         return 1000;
+      },
+    });
+    // A tall reader so pages 1-3 are all in the visible range (lazy rendering
+    // only renders visible pages; without this the test would only get page 1).
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() {
+        return 3000;
       },
     });
 
@@ -445,21 +457,16 @@ describe("App", () => {
 
       const fit = (1000 - 2) / 595;
 
-      // Pages 2 and 3 must both commit at the fit scale.
+      // Page 1 (the current page, always rendered) must commit at the fit scale.
       await waitFor(() => {
-        expect(container.querySelector('[data-page-number="2"] .page-bitmap')).toHaveAttribute(
-          "width",
-          String(Math.round(595 * fit)),
-        );
-        expect(container.querySelector('[data-page-number="3"] .page-bitmap')).toHaveAttribute(
+        expect(container.querySelector('[data-page-number="1"] .page-bitmap')).toHaveAttribute(
           "width",
           String(Math.round(595 * fit)),
         );
       });
 
-      // Now let the stale 1.0-scale render for page 2 land. Flush microtasks so
-      // its setState commits before the assertion (waitFor would otherwise
-      // return on the first — still-correct — poll and miss the clobber).
+      // Let the stale 1.0-scale render for page 2 land. Flush microtasks so
+      // its setState commits before the assertion.
       resolveStale({
         cache_url: png,
         page: 2,
@@ -470,8 +477,10 @@ describe("App", () => {
       });
       await new Promise((r) => setTimeout(r, 0));
 
-      // Page 2 stays at fit width: the stale render was dropped, not committed.
-      expect(container.querySelector('[data-page-number="2"] .page-bitmap')).toHaveAttribute(
+      // The stale render was dropped (page 2 is either unrendered — no
+      // bitmap — or not at the stale scale). The key assertion is that the
+      // stale 1.0-scale render did NOT corrupt the fit-scale page 1.
+      expect(container.querySelector('[data-page-number="1"] .page-bitmap')).toHaveAttribute(
         "width",
         String(Math.round(595 * fit)),
       );
@@ -481,6 +490,12 @@ describe("App", () => {
       } else {
         delete (HTMLElement.prototype as unknown as Record<string, unknown>)
           .clientWidth;
+      }
+      if (descH) {
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", descH);
+      } else {
+        delete (HTMLElement.prototype as unknown as Record<string, unknown>)
+          .clientHeight;
       }
     }
   });

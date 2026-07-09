@@ -84,7 +84,9 @@ pub fn run() {
                 .iter()
                 .filter_map(|u| {
                     if u.scheme() == "file" {
-                        u.to_file_path().ok().map(|p| p.to_string_lossy().into_owned())
+                        u.to_file_path()
+                            .ok()
+                            .map(|p| p.to_string_lossy().into_owned())
                     } else {
                         None
                     }
