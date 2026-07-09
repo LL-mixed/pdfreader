@@ -116,7 +116,10 @@ export function ContinuousView({
 }: ContinuousViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const fitKeyRef = useRef<string | null>(null);
+  /** Documents that have already been fit-to-width once. Stored as a Set (not
+   *  a single value) so switching tabs does NOT re-fit — re-fitting triggers
+   *  setZoom → re-render every page, which is the tab-switch stutter. */
+  const fittedRef = useRef<Set<string>>(new Set());
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
   /** Once the user manually zooms a document (wheel/pinch or the +/- buttons),
@@ -134,15 +137,17 @@ export function ContinuousView({
   }, [docId, userZoomedRef]);
 
   // Fit the first page width to the reader on open (Bug 8). Runs once per
-  // document id. Skipped in jsdom (clientWidth 0) so tests stay deterministic.
+  // document id — once a document has been fit it is NOT re-fit on tab switch
+  // (that would trigger setZoom → re-render every page = the tab-switch
+  // stutter). Skipped in jsdom (clientWidth 0) so tests stay deterministic.
   useLayoutEffect(() => {
     if (!docId || !pageWidthPt) return;
-    if (fitKeyRef.current === docId) return;
+    if (fittedRef.current.has(docId)) return;
     const el = scrollRef.current;
     if (!el) return;
     const readerWidth = el.clientWidth;
     if (readerWidth <= 0) return; // no layout (jsdom) — leave zoom as-is
-    fitKeyRef.current = docId;
+    fittedRef.current.add(docId);
     onReaderSize?.(readerWidth, el.clientHeight);
     onFitWidth?.(readerWidth, pageWidthPt);
   }, [docId, pageWidthPt, onFitWidth, onReaderSize]);
