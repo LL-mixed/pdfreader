@@ -51,133 +51,143 @@ export function SettingsPanel({
 
   return (
     <form className="settings-panel" onSubmit={(e) => e.preventDefault()}>
-      <fieldset>
-        <legend>Theme</legend>
-        {(["light", "dark", "system"] as const).map((t) => (
-          <label key={t} className="settings-row">
-            <input
-              type="radio"
-              name="theme"
-              value={t}
-              checked={theme === t}
-              onChange={() => onThemeChange(t)}
-            />
-            {t}
-          </label>
-        ))}
-      </fieldset>
+      <div className="settings-group">
+        <p className="settings-group-label">Appearance</p>
+        <div className="settings-theme-row">
+          {(["light", "dark", "system"] as const).map((t) => (
+            <label key={t} className="settings-theme-option">
+              <input
+                type="radio"
+                name="theme"
+                value={t}
+                checked={theme === t}
+                onChange={() => onThemeChange(t)}
+              />
+              <span>{t}</span>
+            </label>
+          ))}
+        </div>
+      </div>
 
-      <label className="settings-row">
-        Background
-        <input
-          type="color"
-          value={isValidColor(background) ? background : "#FFFFFF"}
-          onChange={(e) => {
-            const value = e.target.value;
-            if (isValidColor(value)) onBackgroundChange(value);
-          }}
-          aria-label="page background"
-        />
-      </label>
-
-      <label className="settings-row">
-        Text color
-        <span className="settings-inline">
+      <div className="settings-group">
+        <label className="settings-row">
+          <span className="settings-label">Background</span>
           <input
             type="color"
-            value={foreground && isValidColor(foreground) ? foreground : "#000000"}
+            value={isValidColor(background) ? background : "#FFFFFF"}
             onChange={(e) => {
               const value = e.target.value;
-              if (isValidColor(value)) onForegroundChange(value);
+              if (isValidColor(value)) onBackgroundChange(value);
             }}
-            aria-label="page text color"
+            aria-label="page background"
           />
-          <button
-            type="button"
-            className="settings-link"
-            onClick={() => onForegroundChange(null)}
-            title="Reset to default (black)"
-          >
-            reset
-          </button>
-        </span>
-      </label>
+        </label>
 
-      <label className="settings-row">
-        UI font
-        <select
-          value={current ?? ""}
-          onChange={(e) => {
-            const v = e.target.value;
-            if (v === OTHER_SENTINEL) {
-              setOtherMode(true);
-            } else if (v === "") {
-              setOtherMode(false);
-              onFontFamilyChange(null);
-            } else {
-              setOtherMode(false);
-              onFontFamilyChange(v);
-            }
-          }}
-          aria-label="ui font family"
-        >
-          <option value="">System default</option>
-          {recentFonts.length > 0 && (
-            <optgroup label="Recent">
-              {recentFonts.map((f) => (
+        <label className="settings-row">
+          <span className="settings-label">Text color</span>
+          <span className="settings-inline">
+            <input
+              type="color"
+              value={foreground && isValidColor(foreground) ? foreground : "#000000"}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (isValidColor(value)) onForegroundChange(value);
+              }}
+              aria-label="page text color"
+            />
+            <button
+              type="button"
+              className="settings-link"
+              onClick={() => onForegroundChange(null)}
+              title="Reset to default (black)"
+            >
+              reset
+            </button>
+          </span>
+        </label>
+      </div>
+
+      <div className="settings-group">
+        <label className="settings-row">
+          <span className="settings-label">UI font</span>
+          <select
+            value={current ?? ""}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === OTHER_SENTINEL) {
+                setOtherMode(true);
+              } else if (v === "") {
+                setOtherMode(false);
+                onFontFamilyChange(null);
+              } else {
+                setOtherMode(false);
+                onFontFamilyChange(v);
+              }
+            }}
+            aria-label="ui font family"
+          >
+            <option value="">System default</option>
+            {recentFonts.length > 0 && (
+              <optgroup label="Recent">
+                {recentFonts.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="System fonts">
+              {fonts.map((f) => (
                 <option key={f} value={f}>
                   {f}
                 </option>
               ))}
             </optgroup>
-          )}
-          <optgroup label="System fonts">
-            {fonts.map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-          </optgroup>
-          <option value={OTHER_SENTINEL}>Other…</option>
-        </select>
-      </label>
-      {otherMode && (
-        <input
-          type="text"
-          className="settings-row"
-          value={fontFamily ?? ""}
-          placeholder="Custom font family"
-          onChange={(e) => onFontFamilyChange(e.target.value || null)}
-          aria-label="custom ui font"
-        />
-      )}
+            <option value={OTHER_SENTINEL}>Other…</option>
+          </select>
+        </label>
+        {otherMode && (
+          <input
+            type="text"
+            className="settings-text-input"
+            value={fontFamily ?? ""}
+            placeholder="Custom font family"
+            onChange={(e) => onFontFamilyChange(e.target.value || null)}
+            aria-label="custom ui font"
+          />
+        )}
 
-      <FontPicker
-        label="PDF document font"
-        ariaLabel="pdf document font family"
-        customAriaLabel="custom pdf document font"
-        value={pdfFontFamily}
-        fonts={fonts}
-        recentFonts={recentFonts}
-        onChange={onPdfFontFamilyChange}
-      />
-      <p className="settings-hint">
-        Used as a fallback for PDFs without embedded fonts.
-      </p>
-
-      <label className="settings-row">
-        UI font scale
-        <input
-          type="range"
-          min={0.85}
-          max={1.3}
-          step={0.05}
-          value={uiFontScale}
-          onChange={(e) => onUiFontScaleChange(parseFloat(e.target.value))}
-          aria-label="ui font scale"
+        <FontPicker
+          label="PDF document font"
+          ariaLabel="pdf document font family"
+          customAriaLabel="custom pdf document font"
+          value={pdfFontFamily}
+          fonts={fonts}
+          recentFonts={recentFonts}
+          onChange={onPdfFontFamilyChange}
         />
-        <span>{Math.round(uiFontScale * 100)}%</span>
-      </label>
+        <p className="settings-hint">
+          Used as a fallback for PDFs without embedded fonts.
+        </p>
+      </div>
+
+      <div className="settings-group">
+        <label className="settings-row">
+          <span className="settings-label">UI font scale</span>
+          <span className="settings-inline">
+            <input
+              type="range"
+              min={0.85}
+              max={1.3}
+              step={0.05}
+              value={uiFontScale}
+              onChange={(e) => onUiFontScaleChange(parseFloat(e.target.value))}
+              aria-label="ui font scale"
+            />
+            <span className="settings-scale-value">{Math.round(uiFontScale * 100)}%</span>
+          </span>
+        </label>
+      </div>
     </form>
   );
 }
