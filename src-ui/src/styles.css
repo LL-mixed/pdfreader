@@ -448,9 +448,12 @@ select {
 }
 
 .sidebar-close {
-  position: absolute;
-  top: 8px;
-  right: 8px;
+  position: sticky;
+  top: 0;
+  margin-left: auto;
+  margin-bottom: -8px;
+  width: fit-content;
+  display: block;
   background: transparent;
   border: none;
   font-size: 1rem;
