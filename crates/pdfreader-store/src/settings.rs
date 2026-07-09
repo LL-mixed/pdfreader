@@ -152,6 +152,7 @@ mod tests {
                 background: Color::new("#101010".to_string()),
                 font_family: Some("Inter".to_string()),
                 pdf_font_family: None,
+                foreground: None,
                 ui_font_scale: FontScale::new(1.1),
             },
             updated_at: Utc::now(),

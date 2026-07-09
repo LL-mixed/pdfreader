@@ -40,6 +40,7 @@ export interface TabState {
   background: string;
   fontFamily: string | null;
   pdfFontFamily: string | null;
+  foreground: string | null;
   uiFontScale: number;
   loading: boolean;
   error: string | null;
@@ -74,6 +75,7 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
     background: snapshot.background,
     fontFamily: snapshot.font_family,
     pdfFontFamily: snapshot.pdf_font_family,
+    foreground: snapshot.foreground,
     uiFontScale: snapshot.ui_font_scale,
     loading: false,
     error: null,
@@ -94,12 +96,14 @@ function makePendingSnapshot(path: string): DocumentSessionSnapshot {
     background: "#FFFFFF",
     font_family: null,
     pdf_font_family: null,
+    foreground: null,
     ui_font_scale: 1,
   };
 }
 
   type ZoomMap = { [id: string]: number };
   type BgMap = { [id: string]: string };
+  type FgMap = { [id: string]: string | null };
   type DebounceMap = { [id: string]: ReturnType<typeof setTimeout> };
 
 export function useTabs() {
@@ -110,6 +114,7 @@ export function useTabs() {
   });
   const zoomRefs = useRef<ZoomMap>({});
   const bgRefs = useRef<BgMap>({});
+  const fgRefs = useRef<FgMap>({});
   const debounceRefs = useRef<DebounceMap>({});
   const pendingIdRef = useRef(0);
 
@@ -139,17 +144,25 @@ export function useTabs() {
    *  wrong scale. We drop any render whose requested scale no longer matches
    *  the tab's current desired zoom (`zoomRefs`). */
   const renderPageInto = useCallback(
-    async (id: string, page: number, scale: number, background: string) => {
-      const render = await api.renderPage(id, page, scale, background);
+    async (
+      id: string,
+      page: number,
+      scale: number,
+      background: string,
+      foreground?: string | null,
+    ) => {
+      const render = await api.renderPage(id, page, scale, background, foreground ?? undefined);
       const links = await api
         .getLinks(id, page)
         .catch(() => [] as LinkAnnotation[]);
-      // Drop renders requested at a zoom/background the user has since moved
-      // away from (Bug 12 zoom race + background re-render race).
+      // Drop renders requested at a zoom/background/foreground the user has
+      // since moved away from (zoom race + bg/fg re-render races).
       const desired = zoomRefs.current[id];
       const desiredBg = bgRefs.current[id];
+      const desiredFg = fgRefs.current[id];
       if (desired !== undefined && Math.abs(desired - scale) > 1e-6) return;
       if (desiredBg !== undefined && desiredBg !== background) return;
+      if (desiredFg !== undefined && desiredFg !== (foreground ?? null)) return;
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {
@@ -186,6 +199,7 @@ export function useTabs() {
     background: "#FFFFFF",
     fontFamily: null,
     pdfFontFamily: null,
+    foreground: null,
     uiFontScale: 1,
     loading: true,
     error: null,
@@ -217,6 +231,7 @@ export function useTabs() {
         }));
         zoomRefs.current[tab.id] = tab.zoom;
         bgRefs.current[tab.id] = tab.background;
+        fgRefs.current[tab.id] = tab.foreground;
         try {
           const outlinePromise = api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
           const renderPromise = api.renderPage(
@@ -254,7 +269,7 @@ export function useTabs() {
           const total = tab.snapshot.page_count;
           for (let p = 1; p <= total; p++) {
             if (p === tab.snapshot.current_page) continue;
-            void renderPageInto(tab.id, p, tab.zoom, tab.background).catch(() => {
+            void renderPageInto(tab.id, p, tab.zoom, tab.background, tab.foreground).catch(() => {
               /* leave placeholder for this page */
             });
           }
@@ -310,6 +325,7 @@ export function useTabs() {
       });
       delete zoomRefs.current[id];
       delete bgRefs.current[id];
+      delete fgRefs.current[id];
       if (debounceRefs.current[id]) clearTimeout(debounceRefs.current[id]);
       delete debounceRefs.current[id];
     },
@@ -347,7 +363,7 @@ export function useTabs() {
         const total = tab.snapshot.page_count;
         await Promise.all(
           Array.from({ length: total }, (_, i) =>
-            renderPageInto(id, i + 1, next, tab.background),
+            renderPageInto(id, i + 1, next, tab.background, tab.foreground),
           ),
         );
         updateTab(id, { loading: false });
@@ -375,17 +391,44 @@ export function useTabs() {
       // background in a ref so stale in-flight renders are dropped before they
       // clobber the fresh ones.
       bgRefs.current[id] = background;
+      fgRefs.current[id] = tab.foreground;
       updateTab(id, { background, loading: true });
       try {
         const total = tab.snapshot.page_count;
         const zoom = zoomRefs.current[id] ?? tab.zoom;
         await Promise.all(
           Array.from({ length: total }, (_, i) =>
-            renderPageInto(id, i + 1, zoom, background),
+            renderPageInto(id, i + 1, zoom, background, tab.foreground),
           ),
         );
         updateTab(id, { loading: false });
         persistPatch(id, { background });
+      } catch (err) {
+        updateTab(id, { loading: false, error: formatError(err) });
+      }
+    },
+    [state.tabs, renderPageInto, updateTab, persistPatch],
+  );
+
+  const setForeground = useCallback(
+    async (id: string, foreground: string | null) => {
+      const tab = state.tabs.find((t) => t.id === id);
+      if (!tab) return;
+      // The ink colour is baked into the bitmap at render time, so a change
+      // must re-render every page (same as background). Track the desired
+      // foreground in a ref so stale in-flight renders are dropped.
+      fgRefs.current[id] = foreground;
+      updateTab(id, { foreground, loading: true });
+      try {
+        const total = tab.snapshot.page_count;
+        const zoom = zoomRefs.current[id] ?? tab.zoom;
+        await Promise.all(
+          Array.from({ length: total }, (_, i) =>
+            renderPageInto(id, i + 1, zoom, tab.background, foreground),
+          ),
+        );
+        updateTab(id, { loading: false });
+        persistPatch(id, { foreground });
       } catch (err) {
         updateTab(id, { loading: false, error: formatError(err) });
       }
@@ -435,6 +478,7 @@ export function useTabs() {
             snapshot.current_page,
             zoomRefs.current[id] ?? tab.zoom,
             tab.background,
+            tab.foreground,
           );
         }
       } catch (err) {
@@ -463,6 +507,7 @@ export function useTabs() {
             snapshot.current_page,
             zoomRefs.current[id] ?? tab.zoom,
             tab.background,
+            tab.foreground,
           );
         }
       } catch (err) {
@@ -708,6 +753,7 @@ export function useTabs() {
     setZoom,
     setTheme,
     setBackground,
+    setForeground,
     setFontFamily,
     setPdfFontFamily,
     setUiFontScale,

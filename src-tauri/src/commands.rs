@@ -146,6 +146,7 @@ pub fn render_page(
     page: usize,
     scale: f64,
     background: Option<String>,
+    foreground: Option<String>,
 ) -> CommandResult<RenderResult> {
     let mut reg = lock(&state)?;
     let result = reg.render_page(
@@ -153,6 +154,7 @@ pub fn render_page(
         PageNumber::new(page),
         scale,
         background.as_deref(),
+        foreground.as_deref(),
     );
     poll_and_emit(&app, &mut reg);
     match result {

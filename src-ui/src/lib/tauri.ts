@@ -46,12 +46,14 @@ export const renderPage = (
   page: number,
   scale: number,
   background?: string,
+  foreground?: string,
 ) =>
   invoke<RenderResult>("render_page", {
     documentId,
     page,
     scale,
     background: background ?? null,
+    foreground: foreground ?? null,
   });
 
 export const getTextLayer = (documentId: string, page: number) =>

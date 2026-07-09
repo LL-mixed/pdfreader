@@ -59,6 +59,7 @@ export interface DocumentSessionSnapshot {
   background: string;
   font_family: string | null;
   pdf_font_family: string | null;
+  foreground: string | null;
   ui_font_scale: number;
 }
 
@@ -95,6 +96,7 @@ export interface ReadingSettings {
   background: string;
   font_family: string | null;
   pdf_font_family: string | null;
+  foreground: string | null;
   ui_font_scale: number;
 }
 

@@ -23,6 +23,7 @@ function App() {
     setZoom,
     setTheme,
     setBackground,
+    setForeground,
     setFontFamily,
     setPdfFontFamily,
     setUiFontScale,
@@ -355,6 +356,7 @@ function App() {
                 <SettingsPanel
                   theme={activeTab.theme}
                   background={activeTab.background}
+                  foreground={activeTab.foreground}
                   fontFamily={activeTab.fontFamily}
                   pdfFontFamily={activeTab.pdfFontFamily}
                   uiFontScale={activeTab.uiFontScale}
@@ -362,6 +364,7 @@ function App() {
                   recentFonts={recentFonts}
                   onThemeChange={(theme) => setTheme(id, theme)}
                   onBackgroundChange={(bg) => setBackground(id, bg)}
+                  onForegroundChange={(fg) => setForeground(id, fg)}
                   onFontFamilyChange={(font) => setFontFamily(id, font)}
                   onPdfFontFamilyChange={(font) => setPdfFontFamily(id, font)}
                   onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}

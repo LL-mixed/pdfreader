@@ -8,6 +8,7 @@ function baseProps(overrides: Partial<React.ComponentProps<typeof SettingsPanel>
   return {
     theme: "light" as const,
     background: "#FFFFFF",
+    foreground: null,
     fontFamily: null,
     pdfFontFamily: null,
     uiFontScale: 1,
@@ -15,6 +16,7 @@ function baseProps(overrides: Partial<React.ComponentProps<typeof SettingsPanel>
     recentFonts: [],
     onThemeChange: vi.fn(),
     onBackgroundChange: vi.fn(),
+    onForegroundChange: vi.fn(),
     onFontFamilyChange: vi.fn(),
     onPdfFontFamilyChange: vi.fn(),
     onUiFontScaleChange: vi.fn(),

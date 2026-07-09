@@ -22,6 +22,7 @@ const snapshot: DocumentSessionSnapshot = {
   background: "#FFFFFF",
     font_family: null,
     pdf_font_family: null,
+    foreground: null,
     ui_font_scale: 1,
 };
 
@@ -65,6 +66,7 @@ describe("useDocument", () => {
       page: 1,
       scale: 1,
       background: null,
+      foreground: null,
     });
   });
 
@@ -103,6 +105,7 @@ describe("useDocument", () => {
       page: 1,
       scale: 1.25,
       background: null,
+      foreground: null,
     });
 
     act(() => {

@@ -5,6 +5,7 @@ import { isValidColor } from "../lib/color";
 export interface SettingsPanelProps {
   theme: Theme;
   background: string;
+  foreground: string | null;
   fontFamily: string | null;
   pdfFontFamily: string | null;
   uiFontScale: number;
@@ -14,6 +15,7 @@ export interface SettingsPanelProps {
   recentFonts: string[];
   onThemeChange: (theme: Theme) => void;
   onBackgroundChange: (background: string) => void;
+  onForegroundChange: (foreground: string | null) => void;
   onFontFamilyChange: (fontFamily: string | null) => void;
   onPdfFontFamilyChange: (pdfFontFamily: string | null) => void;
   onUiFontScaleChange: (scale: number) => void;
@@ -24,6 +26,7 @@ const OTHER_SENTINEL = "__other__";
 export function SettingsPanel({
   theme,
   background,
+  foreground,
   fontFamily,
   pdfFontFamily,
   uiFontScale,
@@ -31,6 +34,7 @@ export function SettingsPanel({
   recentFonts,
   onThemeChange,
   onBackgroundChange,
+  onForegroundChange,
   onFontFamilyChange,
   onPdfFontFamilyChange,
   onUiFontScaleChange,
@@ -74,6 +78,29 @@ export function SettingsPanel({
           }}
           aria-label="page background"
         />
+      </label>
+
+      <label className="settings-row">
+        Text color
+        <span className="settings-inline">
+          <input
+            type="color"
+            value={foreground && isValidColor(foreground) ? foreground : "#000000"}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (isValidColor(value)) onForegroundChange(value);
+            }}
+            aria-label="page text color"
+          />
+          <button
+            type="button"
+            className="settings-link"
+            onClick={() => onForegroundChange(null)}
+            title="Reset to default (black)"
+          >
+            reset
+          </button>
+        </span>
       </label>
 
       <label className="settings-row">

@@ -27,6 +27,8 @@ pub struct DocumentSession {
     pub background: Color,
     pub font_family: Option<String>,
     pub pdf_font_family: Option<String>,
+    /// Foreground (ink) colour for the rendered page; `None` keeps native black.
+    pub foreground: Option<Color>,
     pub ui_font_scale: FontScale,
     pub navigation: NavigationStack,
 }
@@ -45,6 +47,7 @@ impl DocumentSession {
             background: Color::new(DEFAULT_BACKGROUND.to_string()),
             font_family: None,
             pdf_font_family: None,
+            foreground: None,
             ui_font_scale: FontScale::new(DEFAULT_UI_FONT_SCALE),
             navigation: NavigationStack::new(origin),
         }
@@ -88,6 +91,10 @@ impl DocumentSession {
 
     pub fn set_pdf_font_family(&mut self, pdf_font_family: Option<String>) {
         self.pdf_font_family = pdf_font_family;
+    }
+
+    pub fn set_foreground(&mut self, foreground: Option<Color>) {
+        self.foreground = foreground;
     }
 
     pub fn set_ui_font_scale(&mut self, scale: FontScale) {

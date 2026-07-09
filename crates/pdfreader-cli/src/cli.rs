@@ -59,6 +59,8 @@ pub enum Commands {
         #[arg(long)]
         background: Option<String>,
         #[arg(long)]
+        foreground: Option<String>,
+        #[arg(long)]
         out: Option<PathBuf>,
     },
     /// List recently opened documents from the global config.
@@ -121,8 +123,9 @@ pub fn run(cli: Cli) -> Result<()> {
             page,
             scale,
             background,
+            foreground,
             out,
-        }) => render(file, page, scale, background, out),
+        }) => render(file, page, scale, background, foreground, out),
         Some(Commands::Recent {}) => list_recent(),
         Some(Commands::Fonts {}) => list_fonts(),
         None => bail!("no subcommand provided"),
@@ -360,6 +363,7 @@ fn load_or_default(paths: &StorePaths, id: &DocumentId, file: &Path) -> Document
             background: Color::new("#FFFFFF".to_string()),
             font_family: None,
             pdf_font_family: None,
+            foreground: None,
             ui_font_scale: FontScale::new(1.0),
         },
         updated_at: chrono::Utc::now(),
@@ -385,6 +389,7 @@ fn render(
     page: Option<usize>,
     scale: Option<f64>,
     background: Option<String>,
+    foreground: Option<String>,
     out: Option<PathBuf>,
 ) -> Result<()> {
     let page = PageNumber::new(page.unwrap_or(1));
@@ -401,9 +406,18 @@ fn render(
         }
         None => None,
     };
+    let fg = match foreground.as_deref() {
+        Some(hex) => {
+            if !pdfreader_core::types::Color::is_valid(hex) {
+                bail!("invalid foreground color '{hex}' (expected #RRGGBB)");
+            }
+            Some(pdfreader_core::types::Color::new(hex.to_string()))
+        }
+        None => None,
+    };
     let doc = Document::open(&file).map_err(|err| anyhow::anyhow!("{err}"))?;
     let rendered = doc
-        .render_page(page, scale, bg.as_ref())
+        .render_page(page, scale, bg.as_ref(), fg.as_ref())
         .map_err(|err| anyhow::anyhow!("{err}"))
         .with_context(|| format!("render page {} of '{}'", page.get(), file.display()))?;
     match out {

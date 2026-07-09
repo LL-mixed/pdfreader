@@ -69,6 +69,7 @@ pub struct DocumentSessionSnapshot {
     pub background: String,
     pub font_family: Option<String>,
     pub pdf_font_family: Option<String>,
+    pub foreground: Option<String>,
     pub ui_font_scale: f64,
 }
 
@@ -127,6 +128,7 @@ pub struct SettingsPatch {
     pub background: Option<Color>,
     pub font_family: Option<Option<String>>,
     pub pdf_font_family: Option<Option<String>>,
+    pub foreground: Option<Option<Color>>,
     pub ui_font_scale: Option<f64>,
 }
 
@@ -309,6 +311,7 @@ impl SessionRegistry {
             session.set_background(saved.reading.background);
             session.set_font_family(saved.reading.font_family);
             session.set_pdf_font_family(saved.reading.pdf_font_family);
+            session.set_foreground(saved.reading.foreground);
             session.set_ui_font_scale(saved.reading.ui_font_scale);
             session.scroll_to(Location::new(saved.reading.page, 0.0, 0.0));
         } else {
@@ -459,6 +462,11 @@ impl SessionRegistry {
             background: open.session.background.as_str().to_string(),
             font_family: open.session.font_family.clone(),
             pdf_font_family: open.session.pdf_font_family.clone(),
+            foreground: open
+                .session
+                .foreground
+                .as_ref()
+                .map(|c| c.as_str().to_string()),
             ui_font_scale: open.session.ui_font_scale.get(),
         })
     }
@@ -498,6 +506,7 @@ impl SessionRegistry {
                 background: open.session.background.clone(),
                 font_family: open.session.font_family.clone(),
                 pdf_font_family: open.session.pdf_font_family.clone(),
+                foreground: open.session.foreground.clone(),
                 ui_font_scale: open.session.ui_font_scale,
             },
             updated_at: Utc::now(),
@@ -657,14 +666,16 @@ impl SessionRegistry {
     /// `render_page` (`design.md:148`): render into the cache root and return
     /// a URL + pixel size. The cache root is `StorePaths::cache_dir()`.
     ///
-    /// `background` (`#RRGGBB`) is applied as the page's true paper colour by
-    /// PDFium's clear step; pass `None` for the default white.
+    /// `background` (`#RRGGBB`) is applied as the page's paper colour and
+    /// `foreground` as the ink colour at render time; pass `None` for the
+    /// native white/black.
     pub fn render_page(
         &mut self,
         id: &DocumentId,
         page: PageNumber,
         scale: f64,
         background: Option<&str>,
+        foreground: Option<&str>,
     ) -> CommandResult<RenderResult> {
         let live_id = self.resolve_live_id(id);
         let open = self
@@ -675,21 +686,31 @@ impl SessionRegistry {
             pdfreader_core::types::Color::is_valid(hex)
                 .then(|| pdfreader_core::types::Color::new(hex.to_string()))
         });
+        let fg_color = foreground.and_then(|hex| {
+            pdfreader_core::types::Color::is_valid(hex)
+                .then(|| pdfreader_core::types::Color::new(hex.to_string()))
+        });
         let RenderedPage {
             width,
             height,
             bytes,
             ..
-        } = open.document.render_page(page, scale, bg_color.as_ref())?;
+        } = open
+            .document
+            .render_page(page, scale, bg_color.as_ref(), fg_color.as_ref())?;
         open.render_revision = open.render_revision.saturating_add(1);
 
         let dir = self.paths.cache_dir().join(live_id.to_string());
         std::fs::create_dir_all(&dir)?;
-        // Fold the background colour into the cache key so a changed paper
-        // colour produces a new URL and the <img> actually reloads, instead of
-        // the browser serving the stale same-URL bitmap.
+        // Fold background + foreground into the cache key so a changed paper or
+        // ink colour produces a new URL and the <img> actually reloads, instead
+        // of the browser serving the stale same-URL bitmap.
         let bg_tag = background.unwrap_or("FFFFFF").trim_start_matches('#');
-        let name = format!("page-{}-scale-{scale}-bg-{bg_tag}.png", page.get());
+        let fg_tag = foreground.unwrap_or("000000").trim_start_matches('#');
+        let name = format!(
+            "page-{}-scale-{scale}-bg-{bg_tag}-fg-{fg_tag}.png",
+            page.get()
+        );
         let file = dir.join(&name);
         std::fs::write(&file, &bytes)?;
         // Tauri custom protocols on macOS/Linux are loaded as
@@ -764,6 +785,7 @@ impl SessionRegistry {
                     background: open.session.background.clone(),
                     font_family: open.session.font_family.clone(),
                     pdf_font_family: open.session.pdf_font_family.clone(),
+                    foreground: open.session.foreground.clone(),
                     ui_font_scale: open.session.ui_font_scale,
                 },
                 updated_at: Utc::now(),
@@ -798,6 +820,9 @@ impl SessionRegistry {
         }
         if let Some(f) = patch.pdf_font_family {
             open.session.set_pdf_font_family(f);
+        }
+        if let Some(fg) = patch.foreground {
+            open.session.set_foreground(fg);
         }
         if let Some(s) = patch.ui_font_scale {
             open.session.set_ui_font_scale(FontScale::new(s));
@@ -1148,7 +1173,8 @@ mod tests {
         let mut reg = SessionRegistry::with_home(home.clone());
         let snap = reg.open(&pdf, None).unwrap();
         let id = DocumentId::new(snap.document_id.clone());
-        reg.render_page(&id, PageNumber::new(1), 1.0, None).unwrap();
+        reg.render_page(&id, PageNumber::new(1), 1.0, None, None)
+            .unwrap();
 
         let cache_dir = home.join("cache").join(id.to_string());
         assert!(cache_dir.exists(), "cache dir should exist after render");
@@ -1291,7 +1317,9 @@ mod tests {
         let mut reg = SessionRegistry::with_home(home.clone());
         let snap = reg.open(&pdf, None).unwrap();
         let id = DocumentId::new(snap.document_id.clone());
-        let result = reg.render_page(&id, PageNumber::new(1), 1.0, None).unwrap();
+        let result = reg
+            .render_page(&id, PageNumber::new(1), 1.0, None, None)
+            .unwrap();
         assert!(
             result.cache_url.starts_with("cache://localhost/"),
             "cache_url must use Tauri's scoped custom protocol shape, got: {}",
@@ -1304,7 +1332,7 @@ mod tests {
         let expected_file = home
             .join("cache")
             .join(id.to_string())
-            .join("page-1-scale-1-bg-FFFFFF.png");
+            .join("page-1-scale-1-bg-FFFFFF-fg-000000.png");
         assert!(
             expected_file.exists(),
             "expected cached PNG at {expected_file:?}"
@@ -1326,14 +1354,14 @@ mod tests {
         let snap = reg.open(&pdf, None).unwrap();
         let id = DocumentId::new(snap.document_id.clone());
         let white = reg
-            .render_page(&id, PageNumber::new(1), 1.0, Some("#FFFFFF"))
+            .render_page(&id, PageNumber::new(1), 1.0, Some("#FFFFFF"), None)
             .unwrap();
         let red = reg
-            .render_page(&id, PageNumber::new(1), 1.0, Some("#FF0000"))
+            .render_page(&id, PageNumber::new(1), 1.0, Some("#FF0000"), None)
             .unwrap();
         assert_ne!(white.cache_url, red.cache_url, "background must change URL");
         assert!(
-            red.cache_url.ends_with("bg-FF0000.png"),
+            red.cache_url.ends_with("bg-FF0000-fg-000000.png"),
             "got {}",
             red.cache_url
         );
@@ -1342,13 +1370,13 @@ mod tests {
         let white_bytes = std::fs::read(
             home.join("cache")
                 .join(id.to_string())
-                .join("page-1-scale-1-bg-FFFFFF.png"),
+                .join("page-1-scale-1-bg-FFFFFF-fg-000000.png"),
         )
         .unwrap();
         let red_bytes = std::fs::read(
             home.join("cache")
                 .join(id.to_string())
-                .join("page-1-scale-1-bg-FF0000.png"),
+                .join("page-1-scale-1-bg-FF0000-fg-000000.png"),
         )
         .unwrap();
         assert_ne!(white_bytes, red_bytes, "background must alter the bitmap");
@@ -1409,6 +1437,7 @@ mod tests {
                     background: Some(Color::new("#101010".to_string())),
                     font_family: Some(Some("Inter".to_string())),
                     pdf_font_family: None,
+                    foreground: None,
                     ui_font_scale: Some(1.1),
                 },
             )
@@ -1762,7 +1791,7 @@ mod tests {
         }
 
         let rendered = reg
-            .render_page(&transient, PageNumber::new(1), 1.0, None)
+            .render_page(&transient, PageNumber::new(1), 1.0, None, None)
             .expect("old transient id must resolve to the live stable session");
         assert!(rendered.cache_url.starts_with("cache://localhost/"));
         assert!(rendered.width > 0);
@@ -2078,6 +2107,7 @@ mod tests {
                 background: Some(Color::new("#101010".to_string())),
                 font_family: Some(Some("Inter".to_string())),
                 pdf_font_family: None,
+                foreground: None,
                 ui_font_scale: Some(1.1),
             },
         )

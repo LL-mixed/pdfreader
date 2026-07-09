@@ -287,18 +287,19 @@ impl Document {
     /// The page is rendered at its native size multiplied by `scale` and
     /// written to a PNG-encoded byte buffer.
     ///
-    /// When `background` is `Some(color)`, the rendered bitmap is
-    /// post-processed so the near-white "paper" pixels adopt that colour while
-    /// text and coloured content keep their original pixels (unlike a CSS
-    /// multiply tint which would darken the whole page like a coloured mask).
-    /// This works for PDFs that draw their own opaque white substrate — a case
-    /// PDFium's clear-colour step cannot handle, since the white rectangle is
-    /// painted on top of the clear colour. `None` keeps the native white.
+    /// PDFium renders onto an opaque white substrate. After rendering, the
+    /// bitmap is post-processed by [`recolour_page`] to remap the paper and
+    /// (optionally) the ink to the caller's chosen background/foreground
+    /// colours — this works even for PDFs that draw their own opaque white
+    /// rectangle, which defeats PDFium's clear-colour step. `background` /
+    /// `foreground` of `None` (or white) leave that channel at the native
+    /// value.
     pub fn render_page(
         &self,
         page: PageNumber,
         scale: f64,
         background: Option<&pdfreader_core::types::Color>,
+        foreground: Option<&pdfreader_core::types::Color>,
     ) -> Result<RenderedPage, PdfError> {
         self.with_pdfium(|doc| {
             let page_index = Self::page_index(doc, page)?;
@@ -311,9 +312,9 @@ impl Document {
                     })?;
 
             // Always render with PDFium's default white clear, then optionally
-            // recolour the paper pixels in post (see `tint_paper`). Using
-            // `set_clear_color` here would be defeated by PDFs that draw their
-            // own opaque white background rectangle.
+            // recolour in post (see `recolour_page`). Using `set_clear_color`
+            // here would be defeated by PDFs that draw their own opaque white
+            // background rectangle.
             let config = PdfRenderConfig::new()
                 .set_target_width((pdf_page.width().value as f64 * scale) as i32)
                 .set_maximum_height((pdf_page.height().value as f64 * scale) as i32);
@@ -331,14 +332,13 @@ impl Document {
                 reason: err.to_string(),
             })?;
 
-            if let Some(color) = background {
-                if let Some([r, g, b]) = rgb_from_hex(color.as_str()) {
-                    // White target is a no-op (the paper is already white), so
-                    // skip the pixel walk for the common default.
-                    if !(r == 255 && g == 255 && b == 255) {
-                        tint_paper(&mut image, [r, g, b]);
-                    }
-                }
+            let bg = background.and_then(|c| rgb_from_hex(c.as_str()));
+            let fg = foreground.and_then(|c| rgb_from_hex(c.as_str()));
+            // Skip the pixel walk when both targets are no-ops (white paper,
+            // no ink recolour) — the common default.
+            let bg_nontrivial = bg.is_some_and(|[r, g, b]| !(r == 255 && g == 255 && b == 255));
+            if bg_nontrivial || fg.is_some() {
+                recolour_page(&mut image, bg, fg);
             }
 
             let (width, height) = (image.width(), image.height());
@@ -409,43 +409,54 @@ fn rgb_from_hex(value: &str) -> Option<[u8; 3]> {
     Some([r, g, b])
 }
 
-/// Recolour the "paper" of a rendered page to `target`, mimicking printing on
-/// coloured paper.
+/// Remap the paper and (optionally) the ink of a rendered page.
 ///
-/// PDFium renders text anti-aliased against an opaque white background. A pixel
-/// is recoloured when it is "paper-like" — i.e. it is mostly background, not
-/// solid ink — in one of two cases:
+/// PDFium renders anti-aliased onto an opaque white substrate, so each pixel is
+/// `white * (1-α) + ink * α` for some coverage `α`. This function moves that
+/// page onto a chosen `background` (paper) and `foreground` (ink) colour:
 ///
-/// 1. **Achromatic** (low saturation, e.g. greys, white, black): the whole
-///    black-text-on-white range, including anti-aliasing edges, blends toward
-///    `target` by luminance. Black stays black (`target*0`), white becomes the
-///    target, edges transition smoothly — no white halo.
-/// 2. **Light-tinted** (saturated but every channel is bright, `min >= LIGHTEST`):
-///    these are the anti-aliasing edges of *coloured* content (blue hyperlinks,
-///    colour graphics) where the text colour has faded almost back to the white
-///    paper. Left untouched they keep a near-white fringe on coloured paper.
-///    Treating them as paper (full target colour at `min≈255`, scaled down as
-///    the tint darkens) removes the fringe without touching the saturated ink
-///    core (whose `min` is low).
+/// - **Achromatic pixels** (greys, white, black — black-body text and its
+///   anti-aliasing): the pixel value IS the paper contribution (`p = max/255`),
+///   so the ink contribution is `1-p`. The new colour is
+///   `background * p + foreground * (1-p)`. White → background, black →
+///   foreground, edges blend smoothly with no white halo. When `foreground` is
+///   `None` the ink keeps its native black, so this reduces to the paper tint.
 ///
-/// Deep saturated content — a hyperlink's blue core, photos, colour fills —
-/// has a low minimum channel and is kept verbatim, so it is not tinted like a
-/// mask. The earlier "skip all saturated pixels" rule produced a white edge
-/// around coloured hyperlinks; this closes that gap.
-fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
+/// - **Chromatic pixels** (saturated content: blue hyperlinks, photos): the ink
+///   is coloured so α and the ink colour cannot be separated from one pixel.
+///   But the white-halo problem only appears on the *bright* anti-aliasing
+///   fringe where the coloured ink has faded toward the paper. We treat the
+///   minimum channel as the paper contribution (`p = min/255`): a bright fringe
+///   (`min` high) blends toward the `background`, removing the halo, while the
+///   saturated ink core (`min` low) keeps its original colour. The foreground
+///   is NOT applied to chromatic pixels, so links stay blue / photos stay
+///   true-colour.
+///
+/// `background` of `None` leaves the paper white; `foreground` of `None` leaves
+///   black-body ink black.
+fn recolour_page(
+    img: &mut image::DynamicImage,
+    background: Option<[u8; 3]>,
+    foreground: Option<[u8; 3]>,
+) {
     const SAT_THRESHOLD: u8 = 10;
-    /// A pixel whose *minimum* channel reaches this is light enough to be
-    /// treated as paper even if it carries a faint colour tint (coloured-text
-    /// anti-aliasing edge).
-    const LIGHTEST: u8 = 224;
+    let Some(bg) = background else {
+        // No paper recolour: only remap achromatic ink toward the foreground,
+        // if one was given.
+        if let Some(fg) = foreground {
+            tint_ink(img, fg);
+        }
+        return;
+    };
+    let [br, bgc, bb] = bg;
+    let br_f = br as f32;
+    let bgc_f = bgc as f32;
+    let bb_f = bb as f32;
+    let fg = foreground.map(|[r, g, b]| (r as f32, g as f32, b as f32));
     let rgba = img.as_mut_rgba8();
     let Some(buf) = rgba else {
         return;
     };
-    let [tr, tg, tb] = target;
-    let tr_f = tr as f32;
-    let tg_f = tg as f32;
-    let tb_f = tb as f32;
     for pixel in buf.pixels_mut() {
         let image::Rgba([r, g, b, a]) = *pixel;
         if a == 0 {
@@ -454,19 +465,61 @@ fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
         let mx = r.max(g).max(b);
         let mn = r.min(g).min(b);
         let saturated = mx.saturating_sub(mn) >= SAT_THRESHOLD;
-        // Paper-like: achromatic, OR a light tint (coloured-text edge fading to
-        // white). Deep saturated content (low min) is real ink/graphics — skip.
-        let is_paper = !saturated || mn >= LIGHTEST;
-        if !is_paper {
+        // Paper contribution: max channel for achromatic (paper == pixel
+        // value), min channel for chromatic (the faded fringe). Ink
+        // contribution is 1 - paper.
+        let p = (if saturated { mn } else { mx }) as f32 / 255.0;
+        let ink = 1.0 - p;
+        let (nr, ng, nb);
+        if saturated {
+            // Coloured content: blend original → background by paper fraction.
+            // Foreground is not applied (keep link/photo colour).
+            nr = (r as f32 * ink + br_f * p).round().clamp(0.0, 255.0) as u8;
+            ng = (g as f32 * ink + bgc_f * p).round().clamp(0.0, 255.0) as u8;
+            nb = (b as f32 * ink + bb_f * p).round().clamp(0.0, 255.0) as u8;
+        } else if let Some((fr, fgc, fb)) = fg {
+            // Achromatic with a foreground: paper → bg, ink → fg.
+            nr = (br_f * p + fr * ink).round().clamp(0.0, 255.0) as u8;
+            ng = (bgc_f * p + fgc * ink).round().clamp(0.0, 255.0) as u8;
+            nb = (bb_f * p + fb * ink).round().clamp(0.0, 255.0) as u8;
+        } else {
+            // Achromatic, no foreground: paper → bg, ink stays native.
+            nr = (br_f * p).round().clamp(0.0, 255.0) as u8;
+            ng = (bgc_f * p).round().clamp(0.0, 255.0) as u8;
+            nb = (bb_f * p).round().clamp(0.0, 255.0) as u8;
+        }
+        *pixel = image::Rgba([nr, ng, nb, a]);
+    }
+}
+
+/// Remap achromatic (black-body) ink toward `foreground`, used when only a
+/// foreground is set and the paper stays white. White paper (`max==255`) keeps
+/// white; black ink (`max==0`) becomes the foreground; edges blend.
+fn tint_ink(img: &mut image::DynamicImage, foreground: [u8; 3]) {
+    const SAT_THRESHOLD: u8 = 10;
+    let [fr, fg, fb] = foreground;
+    let fr_f = fr as f32;
+    let fg_f = fg as f32;
+    let fb_f = fb as f32;
+    let rgba = img.as_mut_rgba8();
+    let Some(buf) = rgba else {
+        return;
+    };
+    for pixel in buf.pixels_mut() {
+        let image::Rgba([r, g, b, a]) = *pixel;
+        if a == 0 {
             continue;
         }
-        // For light tints use the minimum channel as the brightness weight so a
-        // near-white edge (min≈255) fully adopts the target and a darker tint
-        // blends partway; for achromatic pixels min==max so this is unchanged.
-        let scale = mn as f32 / 255.0;
-        let nr = (tr_f * scale).round().clamp(0.0, 255.0) as u8;
-        let ng = (tg_f * scale).round().clamp(0.0, 255.0) as u8;
-        let nb = (tb_f * scale).round().clamp(0.0, 255.0) as u8;
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        if mx.saturating_sub(mn) >= SAT_THRESHOLD {
+            continue; // coloured content unchanged
+        }
+        let ink = 1.0 - mx as f32 / 255.0;
+        let paper = 1.0 - ink;
+        let nr = (255.0 * paper + fr_f * ink).round().clamp(0.0, 255.0) as u8;
+        let ng = (255.0 * paper + fg_f * ink).round().clamp(0.0, 255.0) as u8;
+        let nb = (255.0 * paper + fb_f * ink).round().clamp(0.0, 255.0) as u8;
         *pixel = image::Rgba([nr, ng, nb, a]);
     }
 }
@@ -601,7 +654,7 @@ mod tests {
         pdfreader_testkit::single_page_text(&path, "Hello PDF").unwrap();
 
         let doc = Document::open(&path).unwrap();
-        match doc.render_page(PageNumber::new(99), 1.0, None) {
+        match doc.render_page(PageNumber::new(99), 1.0, None, None) {
             Err(PdfError::InvalidPage { .. }) => {}
             other => panic!("expected InvalidPage, got {other:?}"),
         }
@@ -620,7 +673,9 @@ mod tests {
         let doc = Document::open(&path).unwrap();
         assert_eq!(doc.page_count().unwrap(), 1);
 
-        let rendered = doc.render_page(PageNumber::new(1), 1.0, None).unwrap();
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, None, None)
+            .unwrap();
         assert!(rendered.bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         assert!(rendered.width > 0);
         assert!(rendered.height > 0);
@@ -639,7 +694,7 @@ mod tests {
         let doc = Document::open(&path).unwrap();
         let red = pdfreader_core::types::Color::new("#FF0000".to_string());
         let rendered = doc
-            .render_page(PageNumber::new(1), 1.0, Some(&red))
+            .render_page(PageNumber::new(1), 1.0, Some(&red), None)
             .unwrap();
         // Decode and sample a corner pixel — a blank page cleared to red must
         // be dominantly red, not white.
@@ -668,7 +723,7 @@ mod tests {
         let doc = Document::open(&path).unwrap();
         let red = pdfreader_core::types::Color::new("#FF0000".to_string());
         let rendered = doc
-            .render_page(PageNumber::new(1), 1.0, Some(&red))
+            .render_page(PageNumber::new(1), 1.0, Some(&red), None)
             .unwrap();
         let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
             .unwrap()
@@ -700,7 +755,7 @@ mod tests {
         let doc = Document::open(&path).unwrap();
         let red = pdfreader_core::types::Color::new("#FF0000".to_string());
         let rendered = doc
-            .render_page(PageNumber::new(1), 1.0, Some(&red))
+            .render_page(PageNumber::new(1), 1.0, Some(&red), None)
             .unwrap();
         let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
             .unwrap()
@@ -761,7 +816,7 @@ mod tests {
         img.put_pixel(1, 0, image::Rgba([230, 230, 255, 255]));
         img.put_pixel(2, 0, image::Rgba([255, 255, 255, 255]));
         let mut dyn_img = image::DynamicImage::ImageRgba8(img);
-        tint_paper(&mut dyn_img, [139, 69, 19]); // brown target
+        recolour_page(&mut dyn_img, Some([139, 69, 19]), None); // brown target
         let out = dyn_img.to_rgb8();
         let [r0, g0, b0] = out.get_pixel(0, 0).0; // blue core preserved
         assert!(
@@ -781,6 +836,41 @@ mod tests {
     }
 
     #[test]
+    fn recolour_foreground_maps_black_text_to_white_on_dark_paper() {
+        // The "dark reading mode" use case: dark background + white text.
+        // Black-body ink must become the foreground (white), paper must become
+        // the background (dark), and coloured content stays coloured.
+        let mut img = image::RgbaImage::new(3, 1);
+        // (0,0,0) black text, (128,128,128) grey edge, (255,255,255) white paper
+        img.put_pixel(0, 0, image::Rgba([0, 0, 0, 255]));
+        img.put_pixel(1, 0, image::Rgba([128, 128, 128, 255]));
+        img.put_pixel(2, 0, image::Rgba([255, 255, 255, 255]));
+        let mut dyn_img = image::DynamicImage::ImageRgba8(img);
+        // Dark blue background, white foreground.
+        recolour_page(&mut dyn_img, Some([26, 26, 46]), Some([255, 255, 255]));
+        let out = dyn_img.to_rgb8();
+        // Black text (p=0) → foreground white.
+        let [r0, g0, b0] = out.get_pixel(0, 0).0;
+        assert!(
+            r0 == 255 && g0 == 255 && b0 == 255,
+            "black text must become white, got rgb({r0},{g0},{b0})"
+        );
+        // White paper (p=1) → background.
+        let [r2, g2, b2] = out.get_pixel(2, 0).0;
+        assert!(
+            r2 == 26 && g2 == 26 && b2 == 46,
+            "white paper must become bg, got rgb({r2},{g2},{b2})"
+        );
+        // Grey edge (p=0.5) → midpoint between bg and fg.
+        let [r1, g1, b1] = out.get_pixel(1, 0).0;
+        let mid = (26 + 255) / 2;
+        assert!(
+            (r1 as i32 - mid).abs() <= 1 && (g1 as i32 - mid).abs() <= 1,
+            "grey edge must be midpoint, got rgb({r1},{g1},{b1}) (expected ~{mid})"
+        );
+    }
+
+    #[test]
     fn render_with_white_background_matches_no_background() {
         if !pdfium_available() {
             eprintln!("skipping: no PDFium library available");
@@ -792,9 +882,11 @@ mod tests {
 
         let doc = Document::open(&path).unwrap();
         let white = pdfreader_core::types::Color::new("#FFFFFF".to_string());
-        let a = doc.render_page(PageNumber::new(1), 1.0, None).unwrap();
+        let a = doc
+            .render_page(PageNumber::new(1), 1.0, None, None)
+            .unwrap();
         let b = doc
-            .render_page(PageNumber::new(1), 1.0, Some(&white))
+            .render_page(PageNumber::new(1), 1.0, Some(&white), None)
             .unwrap();
         assert_eq!(a.bytes, b.bytes);
     }
@@ -815,7 +907,7 @@ mod tests {
         let doc = Document::open(&path).unwrap();
         let red = pdfreader_core::types::Color::new("#FF0000".to_string());
         let rendered = doc
-            .render_page(PageNumber::new(1), 1.0, Some(&red))
+            .render_page(PageNumber::new(1), 1.0, Some(&red), None)
             .unwrap();
         let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
             .unwrap()

@@ -12,6 +12,12 @@ pub struct ReadingSettings {
     pub font_family: Option<String>,
     #[serde(default)]
     pub pdf_font_family: Option<String>,
+    /// Foreground (ink) colour for the rendered page — when set, black-body
+    /// text is remapped to this colour at render time (e.g. white text on a
+    /// dark background). `None` keeps the native black ink. `#[serde(default)]`
+    /// so legacy settings files missing the field parse to `None`.
+    #[serde(default)]
+    pub foreground: Option<Color>,
     pub ui_font_scale: FontScale,
 }
 
@@ -46,6 +52,7 @@ mod tests {
             background: Color::new("#111111".to_string()),
             font_family: Some("Inter".to_string()),
             pdf_font_family: None,
+            foreground: Some(Color::new("#EEEEEE".to_string())),
             ui_font_scale: FontScale::new(1.0),
         };
         let json = serde_json::to_string(&settings).unwrap();
@@ -62,6 +69,7 @@ mod tests {
             background: Color::new("#FFFFFF".to_string()),
             font_family: None,
             pdf_font_family: Some("Noto Sans".to_string()),
+            foreground: None,
             ui_font_scale: FontScale::new(1.0),
         };
         let json = serde_json::to_string(&settings).unwrap();
@@ -83,5 +91,22 @@ mod tests {
         }"##;
         let parsed: ReadingSettings = serde_json::from_str(json).unwrap();
         assert!(parsed.pdf_font_family.is_none());
+    }
+
+    #[test]
+    fn reading_settings_defaults_foreground_when_missing() {
+        // Legacy JSON written before foreground existed must still parse,
+        // yielding None (serde `default`).
+        let json = r##"{
+            "page": 1,
+            "zoom": 1.0,
+            "theme": "dark",
+            "background": "#111111",
+            "font_family": null,
+            "pdf_font_family": null,
+            "ui_font_scale": 1.0
+        }"##;
+        let parsed: ReadingSettings = serde_json::from_str(json).unwrap();
+        assert!(parsed.foreground.is_none());
     }
 }
