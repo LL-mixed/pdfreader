@@ -23,6 +23,8 @@ pub struct DefaultSettings {
     pub zoom: f64,
     pub theme: Theme,
     pub background: Color,
+    #[serde(default)]
+    pub foreground: Option<Color>,
     pub ui_font_scale: f64,
 }
 
@@ -32,6 +34,7 @@ impl Default for DefaultSettings {
             zoom: 1.0,
             theme: Theme::System,
             background: Color::new("#FFFFFF".to_string()),
+            foreground: None,
             ui_font_scale: 1.0,
         }
     }

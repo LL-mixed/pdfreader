@@ -318,6 +318,7 @@ impl SessionRegistry {
             session.set_zoom(ZoomLevel::new(config.defaults.zoom));
             session.set_theme(config.defaults.theme);
             session.set_background(config.defaults.background.clone());
+            session.set_foreground(config.defaults.foreground.clone());
             session.set_ui_font_scale(FontScale::new(config.defaults.ui_font_scale));
         }
         config.touch_recent(path.to_path_buf(), Utc::now());
@@ -812,8 +813,8 @@ impl SessionRegistry {
         if let Some(t) = patch.theme {
             open.session.set_theme(t);
         }
-        if let Some(bg) = patch.background {
-            open.session.set_background(bg);
+        if let Some(bg) = &patch.background {
+            open.session.set_background(bg.clone());
         }
         if let Some(f) = patch.font_family {
             open.session.set_font_family(f);
@@ -821,8 +822,8 @@ impl SessionRegistry {
         if let Some(f) = patch.pdf_font_family {
             open.session.set_pdf_font_family(f);
         }
-        if let Some(fg) = patch.foreground {
-            open.session.set_foreground(fg);
+        if let Some(fg) = &patch.foreground {
+            open.session.set_foreground(fg.clone());
         }
         if let Some(s) = patch.ui_font_scale {
             open.session.set_ui_font_scale(FontScale::new(s));
@@ -832,6 +833,33 @@ impl SessionRegistry {
                 .scroll_to(Location::new(PageNumber::new(p), 0.0, 0.0));
         }
         open.interacted = true;
+        // Persist appearance choices (theme/background/foreground/ui_font_scale)
+        // as global app defaults so they survive an app restart and apply to
+        // newly opened documents. Page-level settings (page number, pdf font)
+        // stay per-document. This is the "app-level settings persistence" so a
+        // user who picks dark theme / sepia background / white text once does
+        // not have to redo it next launch.
+        if patch.theme.is_some()
+            || patch.background.is_some()
+            || patch.foreground.is_some()
+            || patch.ui_font_scale.is_some()
+        {
+            if let Ok(mut config) = store::load_config(&self.paths) {
+                if let Some(t) = patch.theme {
+                    config.defaults.theme = t;
+                }
+                if let Some(bg) = patch.background.as_ref() {
+                    config.defaults.background = bg.clone();
+                }
+                if let Some(fg) = patch.foreground.as_ref() {
+                    config.defaults.foreground = fg.clone();
+                }
+                if let Some(s) = patch.ui_font_scale {
+                    config.defaults.ui_font_scale = s;
+                }
+                let _ = store::save_config(&self.paths, &config);
+            }
+        }
         let updated = self.settings_get(&live_id)?;
         store::save(&self.paths, &updated)?;
         Ok(updated)
@@ -1450,6 +1478,58 @@ mod tests {
         let loaded = store::load(&reg.paths, &id).unwrap();
         assert_eq!(loaded.reading.zoom, ZoomLevel::new(2.0));
         assert_eq!(loaded.reading.theme, Theme::Dark);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn settings_set_persists_appearance_as_global_defaults() {
+        // App-level settings: theme/background/foreground/ui_font_scale chosen
+        // via settings_set must also land in config.json's `defaults`, so they
+        // survive an app restart and apply to newly opened documents.
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("g.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "global").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+        reg.settings_set(
+            &id,
+            SettingsPatch {
+                page: None,
+                zoom: None,
+                theme: Some(Theme::Dark),
+                background: Some(Color::new("#1a1a2e".to_string())),
+                font_family: None,
+                pdf_font_family: None,
+                foreground: Some(Some(Color::new("#EEEEEE".to_string()))),
+                ui_font_scale: Some(1.2),
+            },
+        )
+        .unwrap();
+
+        // config.json defaults must reflect the appearance choices.
+        let config = store::load_config(&reg.paths).unwrap();
+        assert_eq!(config.defaults.theme, Theme::Dark);
+        assert_eq!(config.defaults.background.as_str(), "#1a1a2e");
+        assert_eq!(
+            config.defaults.foreground.as_ref().map(|c| c.as_str()),
+            Some("#EEEEEE")
+        );
+        assert!((config.defaults.ui_font_scale - 1.2).abs() < 1e-9);
+
+        // A NEW document opened afterwards must inherit these defaults.
+        let pdf2 = dir.path().join("g2.pdf");
+        pdfreader_testkit::single_page_text(&pdf2, "global2").unwrap();
+        let snap2 = reg.open(&pdf2, None).unwrap();
+        assert_eq!(snap2.theme, Theme::Dark);
+        assert_eq!(snap2.background, "#1a1a2e");
+        assert_eq!(snap2.foreground.as_deref(), Some("#EEEEEE"));
         let _ = std::fs::remove_dir_all(&home);
     }
 
