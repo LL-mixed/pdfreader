@@ -69,6 +69,28 @@ function App() {
     api.listFonts().then(setFonts).catch(() => setFonts([]));
   }, []);
 
+  // macOS "Open With" / double-click: the OS sends the PDF path as a
+  // `open-files` event (forwarded by the Rust RunEvent::Opened handler).
+  // Open each PDF in its own tab.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlisten = await listen<string[]>("open-files", (event) => {
+          for (const p of event.payload) {
+            if (p.toLowerCase().endsWith(".pdf")) void open(p);
+          }
+        });
+      } catch {
+        // Not in the Tauri shell (tests); no-op.
+      }
+    })();
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   // Track recently-used font families per session for the picker's Recent
   // optgroup. Surfaces the active tab's family plus any previously chosen.
   useEffect(() => {

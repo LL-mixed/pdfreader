@@ -225,6 +225,12 @@ select {
  * (the desktop right-docked layout does not apply here). */
 .app.mobile .top-bar {
   justify-content: center;
+  /* The webview starts at screen y=0, so the top bar renders UNDER the
+   * Android status bar (~99 physical px here ≈ 33 CSS px at 3x scale).
+   * Without reserving that inset the centered Menu button sits in the
+   * status-bar band and is untouchable. Use env() where the WebView reports
+   * safe-area insets, with a 33px measured fallback. */
+  padding-top: max(33px, env(safe-area-inset-top));
   padding-left: 12px;
 }
 
