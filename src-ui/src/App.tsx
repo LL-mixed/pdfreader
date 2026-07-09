@@ -389,6 +389,15 @@ function App() {
         {showSidebar && !fullscreen && (
           <>
             <aside className="sidebar" style={{ width: sidebarWidth }}>
+              <button
+                type="button"
+                className="sidebar-close"
+                aria-label="Close sidebar"
+                title="Close sidebar"
+                onClick={() => setShowSidebar(false)}
+              >
+                ✕
+              </button>
               <OutlineTree
                 nodes={activeTab?.outline ?? []}
                 onNavigate={(page) => id && void goTo(id, page)}
@@ -453,6 +462,17 @@ function App() {
           userZoomedRef={userZoomedRef}
           onReaderSize={handleReaderSize}
         />
+        {!showSidebar && !fullscreen && (
+          <button
+            type="button"
+            className="sidebar-fab"
+            aria-label="Open sidebar"
+            title="Open sidebar"
+            onClick={() => setShowSidebar(true)}
+          >
+            ☰
+          </button>
+        )}
       </div>
 
       {showSettings && id && (

@@ -219,6 +219,28 @@ select {
   margin: 4px 0;
 }
 
+/* ---------- Mobile (Android) top bar -------------------------------- */
+/* On Android there are no macOS traffic lights, so drop the 84px left
+ * reservation and dock the Menu button in the center of the top bar
+ * (the desktop right-docked layout does not apply here). */
+.app.mobile .top-bar {
+  justify-content: center;
+  padding-left: 12px;
+}
+
+.app.mobile .menu {
+  margin-left: 0;
+}
+
+/* Center the dropdown under the centered button instead of anchoring it to
+ * the right edge (the desktop panel grows leftward from a right-docked
+ * button; centered, that would look off and could clip on the left). */
+.app.mobile .menu-panel {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 .top-bar input[type="text"] {
   flex: 1;
   min-width: 0;
@@ -371,6 +393,7 @@ select {
   display: flex;
   flex: 1 1 auto;
   min-height: 0; /* allow the reader to scroll instead of growing */
+  position: relative; /* anchor the sidebar-fab */
 }
 
 /* ---------- Reader wrapper + floating dock ---------------------------- */
@@ -415,6 +438,55 @@ select {
   border-right: 1px solid var(--border);
   color: var(--text);
   padding: 12px;
+  position: relative;
+}
+
+.sidebar-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: transparent;
+  border: none;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--text);
+  opacity: 0.4;
+  padding: 4px 7px;
+  border-radius: 6px;
+  z-index: 5;
+}
+
+.sidebar-close:hover {
+  background: var(--hover);
+  opacity: 1;
+}
+
+/* Floating button to re-open the sidebar when it is hidden. Sits at the
+   bottom-left of the reader area, semi-transparent. */
+.sidebar-fab {
+  position: absolute;
+  bottom: 64px;
+  left: 16px;
+  z-index: 20;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1rem;
+  cursor: pointer;
+  opacity: 0.55;
+  box-shadow: 0 2px 8px var(--shadow);
+  transition: opacity 0.15s ease;
+}
+
+.sidebar-fab:hover {
+  opacity: 1;
 }
 
 /* Resizable sidebar handle (Bug 3). Dragging updates the inline width on the
