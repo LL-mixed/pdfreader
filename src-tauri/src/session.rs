@@ -935,6 +935,18 @@ impl SessionRegistry {
             let runs = open.document.text_runs(anchor_page)?;
             let anchor_pdf = viewport_point_to_pdf(&anchor, &geometry);
             let focus_pdf = viewport_point_to_pdf(&focus, &geometry);
+
+            // Double-click / single-point selection (anchor == focus): pick the
+            // single word-run containing the point, NOT every run that overlaps
+            // it vertically (which would select the entire line).
+            if anchor_pdf.x == focus_pdf.x && anchor_pdf.y == focus_pdf.y {
+                return Ok(select_word_at_point(
+                    &runs,
+                    anchor_pdf.x,
+                    anchor_pdf.y,
+                ));
+            }
+
             let (left, right) = if anchor_pdf.x <= focus_pdf.x {
                 (anchor_pdf.x, focus_pdf.x)
             } else {
@@ -1071,6 +1083,39 @@ struct SelectionBand {
 struct PageFilter {
     page_height: f64,
     threshold: f64,
+}
+
+/// Double-click word selection: find the single text run whose bounding box
+/// contains `(x, y)` in PDF user space. PDFium often emits one run per word,
+/// so this returns exactly the word under the cursor — not the whole line.
+/// If no run contains the point exactly, fall back to the vertically-closest
+/// run on the same line (within a small tolerance) whose horizontal span
+/// contains x.
+fn select_word_at_point(runs: &[TextRun], x: f64, y: f64) -> SelectionResult {
+    // Exact containment: the point is inside the run's box.
+    for run in runs {
+        if x >= run.left && x <= run.right && y >= run.bottom && y <= run.top {
+            return SelectionResult {
+                rects: vec![[run.left, run.bottom, run.right, run.top]],
+                text: run.text.clone(),
+            };
+        }
+    }
+    // Fallback: same vertical line (y within the run's vertical span ± a few
+    // points) and x within the horizontal span.
+    for run in runs {
+        let mid_y = (run.bottom + run.top) / 2.0;
+        if (mid_y - y).abs() < 4.0 && x >= run.left && x <= run.right {
+            return SelectionResult {
+                rects: vec![[run.left, run.bottom, run.right, run.top]],
+                text: run.text.clone(),
+            };
+        }
+    }
+    SelectionResult {
+        rects: vec![],
+        text: String::new(),
+    }
 }
 
 /// Collect the runs on a single page that intersect the PDF-space

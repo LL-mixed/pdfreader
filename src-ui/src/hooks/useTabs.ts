@@ -579,10 +579,22 @@ export function useTabs() {
       page: number,
       anchor: ViewportPoint,
       focus: ViewportPoint,
+      autoCopy = false,
     ) => {
       try {
         const result = await api.hitTestSelection(id, anchor, focus);
         updateTab(id, { selection: result, selectionPage: page });
+        // Double-click word selection: copy the selected word to the clipboard
+        // immediately so the user doesn't have to click Copy.
+        if (autoCopy && result.text.trim()) {
+          try {
+            await api.copyText(id, result.text);
+            updateTab(id, { copyFeedback: "Copied!" });
+            setTimeout(() => updateTab(id, { copyFeedback: null }), 2000);
+          } catch {
+            // Clipboard may be unavailable; selection highlight still shows.
+          }
+        }
       } catch (err) {
         updateTab(id, { error: formatError(err) });
       }

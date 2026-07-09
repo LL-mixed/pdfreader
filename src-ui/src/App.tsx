@@ -161,7 +161,16 @@ function App() {
       viewport_width: viewport.width,
       viewport_height: viewport.height,
     });
-    void selectText(id, page, viewportFor(anchor), viewportFor(focus));
+    // Double-click sends anchor == focus (zero-area). Treat that as a word
+    // selection and auto-copy the word to the clipboard.
+    const isWordSelect = anchor.x === focus.x && anchor.y === focus.y;
+    void selectText(
+      id,
+      page,
+      viewportFor(anchor),
+      viewportFor(focus),
+      isWordSelect,
+    );
   };
 
   const handlePick = async () => {
