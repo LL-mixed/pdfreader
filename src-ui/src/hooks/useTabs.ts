@@ -271,14 +271,35 @@ export function useTabs() {
 
           // Continuous pages: render the remaining pages in the background so
           // the user can scroll through the whole document (design.md:321).
-          // Pages populate `renders` progressively; failures of a non-first
-          // page are non-fatal and just leave a placeholder.
+          // Render with bounded concurrency (not all at once) — a large PDF
+          // with hundreds of pages would otherwise fire hundreds of concurrent
+          // render_page IPC calls, each re-loading the PDF from disk under the
+          // pdfium mutex, causing memory spikes and crashes.
           const total = tab.snapshot.page_count;
+          const pages: number[] = [];
           for (let p = 1; p <= total; p++) {
             if (p === tab.snapshot.current_page) continue;
-            void renderPageInto(tab.id, p, tab.zoom, tab.background, tab.foreground).catch(() => {
-              /* leave placeholder for this page */
-            });
+            pages.push(p);
+          }
+          const CONCURRENCY = 3;
+          let nextIdx = 0;
+          const renderNext = (): void => {
+            const idx = nextIdx++;
+            if (idx >= pages.length) return;
+            void renderPageInto(
+              tab.id,
+              pages[idx],
+              tab.zoom,
+              tab.background,
+              tab.foreground,
+            )
+              .catch(() => {
+                /* leave placeholder for this page */
+              })
+              .finally(renderNext);
+          };
+          for (let i = 0; i < CONCURRENCY && i < pages.length; i++) {
+            renderNext();
           }
         } catch (err) {
           updateTab(tab.id, { loading: false, error: formatError(err) });
