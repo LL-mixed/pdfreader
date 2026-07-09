@@ -210,19 +210,28 @@ export function PageView({
       {selection && (
         <div className="selection-layer" data-testid="selection-layer">
           {selection.rects.map((rect, i) => {
+            // Selection rects come back in PDF user-space coordinates
+            // (points), but the page is displayed at render.width px =
+            // geometry.width_pt × zoom. Without scaling, the highlight box is
+            // misplaced whenever zoom ≠ 1 (the "mouse position / selection is
+            // wrong" re-open bug). PDF origin is bottom-left; CSS `bottom`
+            // relative to this inset:0 layer has the same semantics, so only a
+            // uniform zoom scale is needed for both axes.
             const [left, bottom, right, top] = rect;
-            const width = right - left;
-            const height = top - bottom;
+            const z =
+              geometry && geometry.width_pt > 0
+                ? render.width / geometry.width_pt
+                : 1;
             return (
               <div
                 key={i}
                 className="selection-rect"
                 data-testid="selection-rect"
                 style={{
-                  left: `${left}px`,
-                  bottom: `${bottom}px`,
-                  width: `${width}px`,
-                  height: `${height}px`,
+                  left: `${left * z}px`,
+                  bottom: `${bottom * z}px`,
+                  width: `${(right - left) * z}px`,
+                  height: `${(top - bottom) * z}px`,
                 }}
               />
             );

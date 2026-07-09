@@ -144,21 +144,30 @@ export function ContinuousView({
   // Re-fit the page width when the reader's width changes (sidebar drag,
   // window resize) — but only while the user has not manually zoomed (Bug:
   // resize 后 fit-width 不自动生效). A ResizeObserver tracks the reader element.
+  // The fit is DEBOUNCED: a sidebar drag fires dozens of resize callbacks per
+  // second, and each fit re-renders every page, so firing on every frame makes
+  // the drag visibly jittery (Bug: fit-width 顿挫). Instead we wait until the
+  // width has been stable for ~250ms, then fit once.
   useEffect(() => {
     if (!pageWidthPt || !onFitWidth) return;
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let prevWidth = el.clientWidth;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver((entries) => {
       if (userZoomedRef.current) return;
       const entry = entries[0];
       const width = entry ? entry.contentRect.width : el.clientWidth;
       if (width <= 0 || width === prevWidth) return;
       prevWidth = width;
-      onFitWidth(width, pageWidthPt);
+      clearTimeout(timer);
+      timer = setTimeout(() => onFitWidth(width, pageWidthPt), 250);
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      clearTimeout(timer);
+      ro.disconnect();
+    };
   }, [pageWidthPt, onFitWidth, userZoomedRef]);
 
   // Ctrl/Cmd+wheel and trackpad pinch zoom (Bug 2). macOS delivers pinch as a

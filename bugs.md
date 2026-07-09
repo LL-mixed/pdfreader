@@ -71,7 +71,7 @@ commit：见本次 `fix(ui): fit page width to reader on open` — 之前打开�
 把主界面除了 outline，tab，页面显示区之外的其他元素全部归置到其他入口比如菜单中去，不要摆在主界面上
 页面翻页和缩放放到页面显示区的底部去
 
-status：fixed
+status：fixed & manually verified
 
 commit：见本次 `fix(ui): declutter chrome into a menu and float reading controls` — 新增 `Menu` 下拉组件（Open/Open…/Sidebar/Settings/Fullscreen 全部收进去，外部点击与 Escape 自动关闭），顶部只剩一个 "Menu" 按钮；原来的横向 `Toolbar`（翻页/缩放/返回/页码）改为阅读区底部居中的浮动 `.reader-dock` 胶囊。主界面现在只剩 tab、outline、页面、底部控件。单测/e2e 同步更新打开 Menu 的步骤，54 单测 + 10 e2e 全绿。
 
@@ -79,7 +79,7 @@ commit：见本次 `fix(ui): declutter chrome into a menu and float reading cont
 
 需要支持这个拖拽 pdf 文件到主界面打开的功能
 
-status：fixed
+status：fixed & manually verified
 
 commit：见本次 `fix(ui): enable drag-and-drop PDF opening` — 拖放逻辑此前已写在 `App.tsx`（`getCurrentWebview().onDragDropEvent`，过滤 `.pdf` 后调用 `open`），但 `tauri.conf.json` 没有显式打开 `dragDropEnabled`。本次在窗口配置显式设 `"dragDropEnabled": true` 确保 Tauri 把 OS 拖放转发给 JS 事件；并补一个单测：mock `@tauri-apps/api/webview` 捕获回调，验证只对 `type=drop` 且后缀 `.pdf` 的路径触发 `open_document`，hover 与非 PDF 路径被忽略。
 
@@ -87,7 +87,7 @@ commit：见本次 `fix(ui): enable drag-and-drop PDF opening` — 拖放逻辑�
 
 这个‘Menu’按钮当前单独占一行太傻了，应当放到最顶部窗口标题栏上去，或者 app 的系统菜单栏中去
 
-status：fixed
+status：fixed & manually verified
 
 commit：见本次 `fix(ui): move Menu button into a draggable window title bar` — 启用 Tauri 2 `titleBarStyle: "Overlay"` + `hiddenTitle`，把原本独占一行的 `.top-bar` 改造为窗口标题栏拖拽区（`data-tauri-drag-region`，左侧留 84px 让出 macOS 交通灯），Menu 按钮落在标题栏内、不带 drag 属性故点击照常。新增单测断言标题栏带 `data-tauri-drag-region` 且 Menu 在其内部；e2e 全屏用例继续基于 `.top-bar` 选择器，无需改动。56 单测 + 10 e2e 全绿。
 
@@ -96,7 +96,7 @@ commit：见本次 `fix(ui): move Menu button into a draggable window title bar`
 pdf 中只有第一页是 fit-width 的，从第二页往后又都不是了，什么鬼？
 且页面 scale 的比例看起来并没有 apply 到 pdf 中的所有页面？
 
-status：fixed
+status：fixed & manually verified
 
 commit：见本次 `fix(reader): drop stale-scale page renders` — 根因是竞态：`useTabs.open()` 用原始 zoom(1.0)后台批量渲染第 2 页起的所有页(fire-and-forget)，随后 `ContinuousView` 的 fit-width 触发 `setZoom(fit)` 又对全部页重渲染；两组 `renderPageInto` 并发，晚解析的那次 setState 覆盖最终状态，于是第 2 页起常被旧的 1.0 缩放覆盖。手动快速缩放同理。修复：在 `renderPageInto` 提交前比对请求 scale 与当前期望 zoom(`zoomRefs`)，不一致即丢弃，杜绝过期缩放覆盖新缩放。新增红绿验证过的回归测试（用 deferred 让旧 scale 渲染最晚解析）。57 单测 + 10 e2e 全绿。
 
@@ -105,10 +105,11 @@ commit：见本次 `fix(reader): drop stale-scale page renders` — 根因是竞
 当前设置背景色看起来是个pdf 内容显示区加了一层带颜色的呕吐明蒙版，这是背景色吗？
 所谓的背景色，是只在渲染显示 pdf 文件的时候，每个页面的背景色啊
 
+这个功能可能有点难，修了好多次了，还是没修好。
+
 status：fixed
 
-commit：49ee733 — 根因：上一版用 PDFium `set_clear_color` 着色页面背景，但真实 PDF（Word/浏览器/LaTeX）都画了一层不透明白色矩形作底，clear color 被白底覆盖所以"没效果"。改为在 Rust 渲染路径做**像素级纸张着色**（`tint_paper`）：只将近白的无色（achromatic）像素按亮度比例替换为目标色，文字与彩色内容原样保留。对有无白底的 PDF 都生效。顺手修好 testkit 里编译不过的 `single_page_text_on_white`，并新增白底 PDF 回归测试。Rust 17 + JS 58 测试全绿。
-
+commit：见本次 `fix(render): tint only near-white paper, leave text untouched` — 根因(查实):`tint_paper` 把**所有低饱和(achromatic)像素**按亮度比例染成目标色,而黑色文字的抗锯齿边缘像素(灰度 50~200)也是低饱和的,于是被一起染色 → 文字变彩色、发虚,整个页面看起来像盖了一层有色蒙版,而不是"白纸变彩纸、文字保持黑"。这就是"像蒙版"反复出现的真因。修复:给 tint 加亮度下限——只染"低饱和 **且** 接近白(`mx >= 235`)"的纸张像素,中深灰/纯黑文字(`mx < 235`)原样保留。新增单测 `tint_preserves_dark_text_pixels`:染红底后断言正文文字区域存在未被染红的暗像素(暗像素的红通道不显著高于绿通道);保留原有 4 个 tint 测试(空白页全红、白底=无背景)。pdfreader-pdf 18 测试全绿。
 
 # 当前是 UI font 和 UI font scale，但是为啥不是pdf 文档字体设置？
 
@@ -149,22 +150,30 @@ commit：见本次 `fix(reader): stop drag-drop listener leak that cascaded into
 主窗口当前失去了通过拖动标题栏拖动窗口的能力，需要修复这个 bug
 这个 bug 之前报告修复了，其实还在，没修好。此外还需要把‘Menu’按钮放最右侧去而不是当前位置。
 
-status：fixed
-
-commit：见本次 `fix(ui): enable title-bar drag via native drag-region + ACL permission` — 根因(读 Tauri runtime 源码查实):`data-tauri-drag-region` 不是 native hit-test,而是 Tauri 注入的 JS(`tauri-2.11.5/src/window/scripts/drag.js`),在 `document` 上委托监听 mousedown,对 drag-region 元素调 `plugin:window|start_dragging` IPC。而 `start_dragging` 在 `build.rs` 标记为默认**不**启用,`core:window:default` 不含它——所以无论用原生属性还是显式 JS 调用,IPC 都被 ACL 拒绝,窗口不动。(注:之前一度怀疑 `dragDropEnabled:true` 冲突,经查证为误——文件拖放走 `NSDraggingDestination` 协议,窗口移动走 `performWindowDragWithEvent:`,两条独立代码路径互不干扰。)修复(单一根因,单一改动):`capabilities/default.json` 加 `core:window:allow-start-dragging` 权限,原生 `data-tauri-drag-region` 即恢复工作;App 只保留该属性,去掉此前多余的 `startDragging()` JS handler 与 `acceptFirstMouse`。drag.js 还自带:左键才拖、双击最大化、自动跳过 BUTTON/INPUT/A 等可点击元素,比自写 handler 更完整。验证:二进制 `strings` 确认 `plugin:window|start_dragging` 已入 ACL;74 单测 + typecheck/lint + 10 e2e 全绿。
+status：fixed & verified
 
 # 无法通过鼠标拖动选择页面上的文字、元素
 
 当前拖动鼠标没有正确选择页面上的文字等，并且双击鼠标左键应该能选择光标所谓位置的词、图表等元素
+从现象上看，似乎是对于鼠标位置的判断有 bug，没有正确识别鼠标位置从而框选，双击对应的功能都有问题，所以把状态改为 re-open.
 
 status：fixed
 
-commit：见本次 `fix(reader): keep drag/double-click selection, stop clear-on-click race` — 根因:`ContinuousView` 的 `<main onClick={onClearSelection}>`。拖拽选择完成后,浏览器在 pointerup 之后会合成一个 `click` 事件冒泡到 `<main>`,触发 `onClearSelection` 把刚选中的文字**立刻清掉**(而 `selectText` 是异步 hit-test,更晚 commit,常被这次清除盖掉)——这就是"拖动鼠标没有正确选择文字"。修复:`PageView` 在发生拖拽选择(超过阈值)时记 `justSelectedAtRef` 时间戳,新增 `.page-view` 的 `onClick` 在 ~400ms 窗口内对合成 click 调 `stopPropagation`,阻止它冒泡到 reader 的清除处理。双击选词:新增 `onDoubleClick`——在光标位置取零面积 anchor/focus 调 `onSelect`,复用现有后端 `hit_test_selection` 路径(后端解析该点所在词的 run),前端用现有 selection 高亮显示。新增 PageView 用例:拖拽后合成 click 被阻断、双击触发零面积 onSelect。74 单测 + 10 e2e 全绿(e2e 5 的拖拽选字+Copy 用例继续通过)。
+commit：见本次 `fix(reader): scale selection rects by zoom` — 根因(查实,即用户说的"鼠标位置判断有 bug"):后端 `hit_test_selection` 返回的高亮 rect 是 **PDF 用户空间坐标(point)**(来自 pdfium text runs 的 left/bottom/right/top),但前端 `PageView` 直接把它们当 **CSS 显示像素**用(`left:${left}px`)。页面显示尺寸是 `pt × zoom`(fit-width 时 zoom≈1.6),所以 zoom≠1 时高亮框**位置和大小都偏**(偏左上、比例不对),看起来像"选不准/框选错位"。输入坐标转换(`viewport_point_to_pdf`)是对的,错的是**输出 rect 的渲染**——没乘 zoom。修复:`PageView` 渲染 selection rect 时按 `zoom = render.width / geometry.width_pt` 把 PDF point 换算成显示 px(left/bottom/width/height 全乘 zoom;PDF 原点在左下,CSS `bottom` 相对 inset:0 层语义一致,无需翻转)。zoom=1 行为不变(向后兼容)。新增单测:zoom=2 时断言 rect 的 left=20px(10pt×2)、width=200px。拖拽选字被 onClick 清掉的竞态修复(justSelectedAtRef+stopPropagation)与双击选词保留不变。76 单测 + 10 e2e 全绿。
 
 # fit-width 在拖动窗口宽度后没自动生效
 
 当拖动侧边栏宽度以及拖动调整窗口宽度后，页面没有自动 fit-width
 
-status：fixed
+status：fixed & manually verified
 
 commit：见本次 `fix(reader): re-fit page width on sidebar/window resize` — 根因:`ContinuousView` 的 fit-width `useLayoutEffect` 用 `fitKeyRef===docId` 保证**每个文档只 fit 一次**,且没有任何 ResizeObserver / window resize 监听,所以 reader 宽度(侧边栏拖动、窗口缩放)变化后页面不重算 fit-width。修复:`ContinuousView` 新增 `ResizeObserver` 监视 `.reader` 元素,宽度变化时调 `onFitWidth(newWidth, pageWidthPt)`;`App.handleFitWidth` 去掉 `fittedRef` 一次性守卫(fit-once 改由 ContinuousView 的 fitKeyRef 在 open 时保证,resize 路径必须可重复调用)。尊重用户手动缩放:新增 `userZoomedRef`(App 与 ContinuousView 共享),滚轮/pinch 与 +/− 按钮缩放时置 true,打开新文档时重置;一旦 true,ResizeObserver 不再自动 fit(用户已选定缩放就不被覆盖)。新增 ContinuousView 用例:宽度变化触发 onFitWidth、手动缩放后宽度变化不再触发。74 单测 + 10 e2e 全绿。
+
+# fit-width + 调整窗口宽度、调整 sidebar 宽度时顿挫
+
+由于 fit-width 的存在，当调整显示区域宽度时似乎在实时 fit-width 从而产生了明显的拖动顿挫。需要改平滑。
+
+status：fixed
+
+commit：见本次 `fix(reader): debounce resize-driven fit-width` — 根因(查实):`ContinuousView` 的 `ResizeObserver` 在 reader 宽度**每一帧**变化时都调 `onFitWidth` → `setZoom` → **全部页重渲染**(每页一次 render_page IPC)。拖 sidebar 是连续几十帧的宽度变化,于是每帧都触发"重算 zoom + 重渲染所有页",导致明显卡顿。修复:给 ResizeObserver 的 fit 加 **trailing debounce**(~250ms)——拖动中只 clear/reset timer 不重渲染,宽度停止变化 250ms 后才一次性 fit。`userZoomedRef`(用户已手动缩放就不 fit)逻辑保留。新增单测:连续 6 次 resize 回调(间隔 50ms)只产生 1 次 onFitWidth(最后一次的宽度),且在 settle 前 250ms 内不触发。76 单测全绿。
+

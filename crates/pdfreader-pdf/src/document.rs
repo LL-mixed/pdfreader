@@ -410,19 +410,22 @@ fn rgb_from_hex(value: &str) -> Option<[u8; 3]> {
 }
 
 /// Recolour the near-white "paper" pixels of a rendered page to `target`,
-/// leaving chromatic content (text, images) untouched.
+/// leaving text and chromatic content untouched.
 ///
-/// A pixel is treated as paper when it is nearly achromatic (low saturation:
-/// `max - min < 12`), regardless of brightness. Its new colour is the target
-/// scaled by the pixel's own luminance, so:
+/// A pixel is treated as paper only when it is **both** nearly achromatic
+/// (low saturation: `max - min < 12`) **and** bright (`max >= PAPER_LUMA`),
+/// so that:
 /// - pure white paper (255,255,255) → target colour,
-/// - light anti-aliasing greys → proportionally dimmer target,
-/// - black text (0,0,0) → stays black,
+/// - light anti-aliasing greys near the paper → proportionally dimmer target,
+/// - **black/dark-grey text and its anti-aliasing edges stay verbatim**
+///   (the previous version recoloured *all* achromatic pixels, which tinted
+///   the text edges and made the whole page look like a coloured mask),
 /// - coloured or saturated content → kept verbatim.
 ///
 /// This mimics printing the document on coloured paper and works regardless of
 /// whether the PDF draws its own opaque white substrate.
 fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
+    const PAPER_LUMA: u8 = 235;
     let rgba = img.as_mut_rgba8();
     let Some(buf) = rgba else {
         return;
@@ -438,8 +441,9 @@ fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
         }
         let mx = r.max(g).max(b);
         let mn = r.min(g).min(b);
-        // Saturation in 0..255; < 12 ≈ greyscale paper.
-        if mx.saturating_sub(mn) >= 12 {
+        // Only recolour near-white paper: low saturation AND high brightness.
+        // Darker achromatic pixels are text/graphics and must be left alone.
+        if mx.saturating_sub(mn) >= 12 || mx < PAPER_LUMA {
             continue;
         }
         // Luminance weight (proxy: brightest channel of an achromatic pixel).
@@ -659,6 +663,55 @@ mod tests {
             corner[0], corner[1], corner[2]
         );
         assert!(corner[0] > 200, "expected blank corner to be reddish");
+    }
+
+    #[test]
+    fn tint_preserves_dark_text_pixels() {
+        // The re-open "background looks like a mask" bug: the old tint
+        // recoloured *all* achromatic pixels, including black text and its
+        // anti-aliasing edges, so the text itself turned coloured and the
+        // whole page read as a tinted overlay. With the luminance floor, dark
+        // text pixels must stay dark (and not be pushed toward red).
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("text.pdf");
+        pdfreader_testkit::single_page_text(&path, "Hello PDF").unwrap();
+        let doc = Document::open(&path).unwrap();
+        let red = pdfreader_core::types::Color::new("#FF0000".to_string());
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, Some(&red))
+            .unwrap();
+        let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+        // There must be genuinely dark pixels (the text) that are NOT reddish:
+        // a dark text pixel is one whose max channel is well below the paper
+        // luminance floor. If the tint wrongly coloured text, these pixels
+        // would have a dominant red channel.
+        let mut dark_text_pixels = 0;
+        for pixel in img.pixels() {
+            let mx = pixel[0].max(pixel[1]).max(pixel[2]);
+            if mx < 160 {
+                dark_text_pixels += 1;
+                // A dark pixel that is mostly red (r >> g,b) means the tint
+                // leaked into text. Allow a little red from anti-aliasing at
+                // the floor boundary, but the bulk of text must be neutral-ish.
+                assert!(
+                    (pixel[0] as i32) - (pixel[1] as i32) < 80,
+                    "dark pixel rgb({},{},{}) is too red — tint leaked into text",
+                    pixel[0],
+                    pixel[1],
+                    pixel[2]
+                );
+            }
+        }
+        assert!(
+            dark_text_pixels > 50,
+            "expected dark text pixels to exist in a text page, found {dark_text_pixels}"
+        );
     }
 
     #[test]

@@ -115,6 +115,7 @@ describe("ContinuousView re-fit width on resize (Bug: resize 后 fit-width 不�
     | null = null;
   beforeEach(() => {
     roCallback = null;
+    vi.useFakeTimers();
     (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
       constructor(cb: (e: { contentRect: { width: number } }[]) => void) {
         roCallback = cb;
@@ -125,19 +126,43 @@ describe("ContinuousView re-fit width on resize (Bug: resize 后 fit-width 不�
     };
   });
   afterEach(() => {
+    vi.useRealTimers();
     delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
   });
 
-  it("re-fits the page width when the reader width changes", () => {
+  it("re-fits the page width after the resize settles (debounced)", () => {
     const onFitWidth = vi.fn();
     renderDoc({ onFitWidth });
-    // The open-fit fired once via the layout effect; clear it so we only
-    // observe the resize-driven call below.
     onFitWidth.mockClear();
     expect(roCallback).not.toBeNull();
     act(() => {
       roCallback?.([{ contentRect: { width: 800 } }]);
     });
+    // The fit is debounced (~250ms) so it has NOT fired yet.
+    expect(onFitWidth).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(onFitWidth).toHaveBeenCalledWith(800, 595);
+  });
+
+  it("debounces rapid resize bursts into a single fit (Bug: fit-width 顿挫)", () => {
+    const onFitWidth = vi.fn();
+    renderDoc({ onFitWidth });
+    onFitWidth.mockClear();
+    // A sidebar drag fires many resize callbacks; only the last width should
+    // produce a fit, and only once, after the drag settles.
+    for (const w of [700, 720, 740, 760, 780, 800]) {
+      act(() => {
+        roCallback?.([{ contentRect: { width: w } }]);
+        vi.advanceTimersByTime(50);
+      });
+    }
+    expect(onFitWidth).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(onFitWidth).toHaveBeenCalledTimes(1);
     expect(onFitWidth).toHaveBeenCalledWith(800, 595);
   });
 
@@ -153,6 +178,7 @@ describe("ContinuousView re-fit width on resize (Bug: resize 后 fit-width 不�
     expect(userZoomedRef.current).toBe(true);
     act(() => {
       roCallback?.([{ contentRect: { width: 900 } }]);
+      vi.advanceTimersByTime(250);
     });
     expect(onFitWidth).not.toHaveBeenCalled();
   });

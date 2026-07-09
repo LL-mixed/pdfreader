@@ -107,6 +107,40 @@ describe("PageView", () => {
     expect(screen.getAllByTestId("selection-rect").length).toBe(1);
   });
 
+  it("scales selection rects by the render/geometry zoom (Bug: 选字位置错)", () => {
+    // Selection rects arrive in PDF points; the page displays at pt × zoom.
+    // At zoom 2 (render.width = 2 × width_pt) the highlight must be 2× the
+    // PDF coords, otherwise it is misplaced relative to the text/cursor.
+    const render2: RenderResult = {
+      cache_url: "file:///cache/page.png",
+      page: 1,
+      scale: 2,
+      width: 1190, // 595 pt × 2
+      height: 1684,
+      content_revision: 1,
+    };
+    const selection: SelectionResult = {
+      rects: [[10, 20, 110, 40]],
+      text: "hello",
+    };
+    const { container } = render(
+      <PageView
+        render={render2}
+        selection={selection}
+        links={[]}
+        geometry={{ width_pt: 595, height_pt: 842 }}
+        loading={false}
+        error={null}
+      />,
+    );
+    const rect = container.querySelector('[data-testid="selection-rect"]') as HTMLElement;
+    expect(rect).not.toBeNull();
+    expect(rect.style.left).toBe("20px"); // 10 pt × 2
+    expect(rect.style.bottom).toBe("40px"); // 20 pt × 2
+    expect(rect.style.width).toBe("200px"); // (110-10) pt × 2
+    expect(rect.style.height).toBe("40px"); // (40-20) pt × 2
+  });
+
   it("calls onSelect when the page is dragged beyond the threshold", () => {
     const render0: RenderResult = {
       cache_url: "file:///cache/page.png",
