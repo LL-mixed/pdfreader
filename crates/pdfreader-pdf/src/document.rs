@@ -409,23 +409,27 @@ fn rgb_from_hex(value: &str) -> Option<[u8; 3]> {
     Some([r, g, b])
 }
 
-/// Recolour the near-white "paper" pixels of a rendered page to `target`,
-/// leaving text and chromatic content untouched.
+/// Recolour the "paper" of a rendered page to `target`, mimicking printing on
+/// coloured paper.
 ///
-/// A pixel is treated as paper only when it is **both** nearly achromatic
-/// (low saturation: `max - min < 12`) **and** bright (`max >= PAPER_LUMA`),
-/// so that:
-/// - pure white paper (255,255,255) → target colour,
-/// - light anti-aliasing greys near the paper → proportionally dimmer target,
-/// - **black/dark-grey text and its anti-aliasing edges stay verbatim**
-///   (the previous version recoloured *all* achromatic pixels, which tinted
-///   the text edges and made the whole page look like a coloured mask),
-/// - coloured or saturated content → kept verbatim.
+/// PDFium renders text anti-aliased against an opaque white background: a grey
+/// edge pixel is `white*(1-α) + text*α`. To move that text onto coloured paper
+/// the white component must become the target colour, i.e. `target*(1-α) +
+/// text*α`. For black text this is exactly `target * (edge/255)` — the same
+/// luminance-weighted blend applied to the pure-white paper. So **every**
+/// achromatic (low-saturation) pixel is rescaled toward `target` by its own
+/// brightness:
+/// - white paper (255,255,255) → target colour,
+/// - light anti-aliasing edges → smoothly blend from target toward black,
+/// - black text (0,0,0) → `target*0` = stays black,
+/// - coloured / saturated content → kept verbatim (so photos & colour graphics
+///   are not tinted like a mask).
 ///
-/// This mimics printing the document on coloured paper and works regardless of
-/// whether the PDF draws its own opaque white substrate.
+/// This avoids both failure modes of earlier attempts: tinting *only*
+/// near-white pixels left grey text edges as a white halo; tinting *all*
+/// pixels including saturated ones coloured the whole page like a mask.
 fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
-    const PAPER_LUMA: u8 = 235;
+    const SAT_THRESHOLD: u8 = 10;
     let rgba = img.as_mut_rgba8();
     let Some(buf) = rgba else {
         return;
@@ -441,12 +445,12 @@ fn tint_paper(img: &mut image::DynamicImage, target: [u8; 3]) {
         }
         let mx = r.max(g).max(b);
         let mn = r.min(g).min(b);
-        // Only recolour near-white paper: low saturation AND high brightness.
-        // Darker achromatic pixels are text/graphics and must be left alone.
-        if mx.saturating_sub(mn) >= 12 || mx < PAPER_LUMA {
+        // Skip chromatic (saturated) pixels — they are colour content, not
+        // paper/text-on-white. Achromatic pixels (greys, white, black) get the
+        // luminance-weighted blend toward the target.
+        if mx.saturating_sub(mn) >= SAT_THRESHOLD {
             continue;
         }
-        // Luminance weight (proxy: brightest channel of an achromatic pixel).
         let scale = mx as f32 / 255.0;
         let nr = (tr_f * scale).round().clamp(0.0, 255.0) as u8;
         let ng = (tg_f * scale).round().clamp(0.0, 255.0) as u8;
@@ -666,12 +670,14 @@ mod tests {
     }
 
     #[test]
-    fn tint_preserves_dark_text_pixels() {
-        // The re-open "background looks like a mask" bug: the old tint
-        // recoloured *all* achromatic pixels, including black text and its
-        // anti-aliasing edges, so the text itself turned coloured and the
-        // whole page read as a tinted overlay. With the luminance floor, dark
-        // text pixels must stay dark (and not be pushed toward red).
+    fn tint_recolors_paper_and_blends_text_edges_without_white_halo() {
+        // Two earlier failure modes this must avoid:
+        //  (1) "looks like a mask": saturated/coloured content got tinted.
+        //  (2) "white halo around text": only near-white pixels were tinted, so
+        //      grey anti-aliasing edges stayed grey/white on coloured paper.
+        // Correct behaviour (print-on-coloured-paper): paper → target, black
+        // text core stays black, edges blend smoothly from target to black,
+        // no pixel stays near-white.
         if !pdfium_available() {
             eprintln!("skipping: no PDFium library available");
             return;
@@ -687,30 +693,45 @@ mod tests {
         let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
             .unwrap()
             .to_rgb8();
-        // There must be genuinely dark pixels (the text) that are NOT reddish:
-        // a dark text pixel is one whose max channel is well below the paper
-        // luminance floor. If the tint wrongly coloured text, these pixels
-        // would have a dominant red channel.
-        let mut dark_text_pixels = 0;
+
+        let mut black_cores = 0;
+        let mut red_paper = 0;
+        let mut stale_white = 0;
         for pixel in img.pixels() {
-            let mx = pixel[0].max(pixel[1]).max(pixel[2]);
-            if mx < 160 {
-                dark_text_pixels += 1;
-                // A dark pixel that is mostly red (r >> g,b) means the tint
-                // leaked into text. Allow a little red from anti-aliasing at
-                // the floor boundary, but the bulk of text must be neutral-ish.
+            let [r, g, b] = pixel.0;
+            let mx = r.max(g).max(b);
+            let mn = r.min(g).min(b);
+            // Pure-black text cores (very dark) must remain ~black: the blend
+            // is target * (mx/255), so at mx≈0 all channels are ≈0.
+            if mx < 40 {
+                black_cores += 1;
                 assert!(
-                    (pixel[0] as i32) - (pixel[1] as i32) < 80,
-                    "dark pixel rgb({},{},{}) is too red — tint leaked into text",
-                    pixel[0],
-                    pixel[1],
-                    pixel[2]
+                    g < 50 && b < 50,
+                    "black text core turned coloured rgb({r},{g},{b})"
                 );
+            }
+            // Tinted paper is red-dominant (the target). Count it.
+            if r > 200 && g < 80 && b < 80 {
+                red_paper += 1;
+            }
+            // The halo bug: a bright NEUTRAL (near-white, low-saturation) pixel
+            // that the tint failed to recolour. After a correct tint there
+            // should be none of these left.
+            if mx >= 230 && mx.saturating_sub(mn) < 10 {
+                stale_white += 1;
             }
         }
         assert!(
-            dark_text_pixels > 50,
-            "expected dark text pixels to exist in a text page, found {dark_text_pixels}"
+            black_cores > 30,
+            "expected black text-core pixels, found {black_cores}"
+        );
+        assert!(
+            red_paper > 200,
+            "expected red-tinted paper pixels, found {red_paper}"
+        );
+        assert!(
+            stale_white == 0,
+            "{stale_white} near-white pixels survived the tint — text halo"
         );
     }
 

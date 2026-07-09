@@ -109,7 +109,13 @@ commit：见本次 `fix(reader): drop stale-scale page renders` — 根因是竞
 
 status：fixed
 
-commit：见本次 `fix(render): tint only near-white paper, leave text untouched` — 根因(查实):`tint_paper` 把**所有低饱和(achromatic)像素**按亮度比例染成目标色,而黑色文字的抗锯齿边缘像素(灰度 50~200)也是低饱和的,于是被一起染色 → 文字变彩色、发虚,整个页面看起来像盖了一层有色蒙版,而不是"白纸变彩纸、文字保持黑"。这就是"像蒙版"反复出现的真因。修复:给 tint 加亮度下限——只染"低饱和 **且** 接近白(`mx >= 235`)"的纸张像素,中深灰/纯黑文字(`mx < 235`)原样保留。新增单测 `tint_preserves_dark_text_pixels`:染红底后断言正文文字区域存在未被染红的暗像素(暗像素的红通道不显著高于绿通道);保留原有 4 个 tint 测试(空白页全红、白底=无背景)。pdfreader-pdf 18 测试全绿。
+commit：见本次 `fix(render): print-on-coloured-paper tint + confine bg to page` — 这个 bug 修了多轮,每次都漏一环,这次把两个独立的子问题都修了:
+
+① **文字白边/发蒙**:PDFium 把文字抗锯齿渲染在白底上,边缘灰像素 = `白*(1-α)+黑*α`。要"换纸"必须把其中的白色分量换成目标色(`目标*(1-α)+黑*α`),对黑字恰好等于 `目标*(edge/255)`——即**所有**灰度(低饱和)像素都要按亮度比例向目标色缩放。之前两版各踩一个坑:染所有像素(含彩色内容)→像蒙版;只染接近白的像素(`mx>=235`)→灰色边缘被跳过留在白底上→文字白边。修复:`tint_paper` 染所有低饱和像素(饱和度阈值收紧到 10 跳过彩色内容),**不设**亮度下限——纯黑 `scale=0` 保持黑、纯白→目标色、边缘平滑过渡。新增单测 `tint_recolors_paper_and_blends_text_edges_without_white_halo`:断言黑字核心保持黑、纸张变红、且**没有任何近白像素残留**(无白边)。sample 真实 PDF 染棕底(`#F4ECD8`)视觉验证:文字清晰、无白边、边缘平滑。
+
+② **背景色溢出 page 外**:背景色之前通过 `ContinuousView` 的 `<main className="reader">` 内联 `style={{background}}` 涂到**整个滚动区**(页间空白、页边距都变色),而需求是只应用到每个 page。修复:移除 `.reader` 的背景内联样式(回归主题 `--bg`);page 的背景已由 `tint_paper` 烘焙到位图本身 + `PageView` 的 `.page-view` 内联背景保证,page 之外不再受文档背景色影响。
+
+pdfreader-pdf 18 测试 + clippy 全绿;76 单测 + typecheck/lint + 10 e2e 全绿。
 
 # 当前是 UI font 和 UI font scale，但是为啥不是pdf 文档字体设置？
 

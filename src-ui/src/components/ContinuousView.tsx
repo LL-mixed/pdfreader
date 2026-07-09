@@ -269,7 +269,6 @@ export function ContinuousView({
         <main
           className="reader"
           data-theme={theme}
-          style={{ background }}
           onClick={onClearSelection}
         >
           {recentPaths && recentPaths.length > 0 ? (
@@ -309,7 +308,6 @@ export function ContinuousView({
       ref={scrollRef}
       className={`reader${isPanning ? " panning" : ""}`}
       data-theme={theme}
-      style={{ background }}
       onScroll={handleScroll}
       onMouseDown={handleMouseDown}
       onClick={onClearSelection}
