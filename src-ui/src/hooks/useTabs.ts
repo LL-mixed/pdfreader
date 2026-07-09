@@ -233,12 +233,20 @@ export function useTabs() {
         bgRefs.current[tab.id] = tab.background;
         fgRefs.current[tab.id] = tab.foreground;
         try {
-          const outlinePromise = api.getOutline(tab.id).catch(() => [] as OutlineNode[]);
+          // Load the outline INDEPENDENTLY of the first-page render. If the
+          // render fails (or times out), the outline must still be shown —
+          // previously they were bundled in a Promise.all + race, so a render
+          // failure silently discarded the outline too.
+          void api
+            .getOutline(tab.id)
+            .then((outline) => updateTab(tab.id, { outline }))
+            .catch(() => {});
           const renderPromise = api.renderPage(
             tab.id,
             tab.snapshot.current_page,
             tab.zoom,
             tab.background,
+            tab.foreground ?? undefined,
           );
           const linksPromise = api
             .getLinks(tab.id, tab.snapshot.current_page)
@@ -249,12 +257,11 @@ export function useTabs() {
               FIRST_PAGE_RENDER_TIMEOUT_MS,
             );
           });
-          const [outline, render, links] = await Promise.race([
-            Promise.all([outlinePromise, renderPromise, linksPromise]),
+          const [render, links] = await Promise.race([
+            Promise.all([renderPromise, linksPromise]),
             timeoutPromise,
           ]);
           updateTab(tab.id, {
-            outline,
             render,
             links,
             renders: { [tab.snapshot.current_page]: render },
