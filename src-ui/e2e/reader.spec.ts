@@ -156,7 +156,7 @@ test.describe("reading key paths", () => {
 
   test("1. open a PDF and see the first page", async ({ page }) => {
     await openPdf(page);
-    await expect(page.getByTestId("page-bitmap")).toBeVisible();
+    await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
     await expect(page.getByTestId("page-indicator")).toHaveText("1 / 5");
   });
 

@@ -60,6 +60,10 @@ export interface ContinuousViewProps {
    *  fit-width 不自动生效). Reset to false by the parent when a new document
    *  opens. */
   userZoomedRef?: React.MutableRefObject<boolean>;
+  /** Reports the reader's current content-box size (CSS px) so the parent can
+   *  drive fit-width / fit-page from the toolbar buttons. Fired on open and on
+   *  every resize. */
+  onReaderSize?: (width: number, height: number) => void;
 }
 
 /** Vertical gap (CSS px) between consecutive page slots. */
@@ -108,6 +112,7 @@ export function ContinuousView({
   dock,
   copyFeedback,
   userZoomedRef: userZoomedRefProp,
+  onReaderSize,
 }: ContinuousViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -138,8 +143,9 @@ export function ContinuousView({
     const readerWidth = el.clientWidth;
     if (readerWidth <= 0) return; // no layout (jsdom) — leave zoom as-is
     fitKeyRef.current = docId;
+    onReaderSize?.(readerWidth, el.clientHeight);
     onFitWidth?.(readerWidth, pageWidthPt);
-  }, [docId, pageWidthPt, onFitWidth]);
+  }, [docId, pageWidthPt, onFitWidth, onReaderSize]);
 
   // Re-fit the page width when the reader's width changes (sidebar drag,
   // window resize) — but only while the user has not manually zoomed (Bug:
@@ -155,9 +161,11 @@ export function ContinuousView({
     let prevWidth = el.clientWidth;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver((entries) => {
-      if (userZoomedRef.current) return;
       const entry = entries[0];
       const width = entry ? entry.contentRect.width : el.clientWidth;
+      const height = entry ? entry.contentRect.height : el.clientHeight;
+      if (width > 0) onReaderSize?.(width, height);
+      if (userZoomedRef.current) return;
       if (width <= 0 || width === prevWidth) return;
       prevWidth = width;
       clearTimeout(timer);
@@ -168,7 +176,7 @@ export function ContinuousView({
       clearTimeout(timer);
       ro.disconnect();
     };
-  }, [pageWidthPt, onFitWidth, userZoomedRef]);
+  }, [pageWidthPt, onFitWidth, userZoomedRef, onReaderSize]);
 
   // Ctrl/Cmd+wheel and trackpad pinch zoom (Bug 2). macOS delivers pinch as a
   // wheel event with ctrlKey set, so the ctrlKey check covers both. Attached

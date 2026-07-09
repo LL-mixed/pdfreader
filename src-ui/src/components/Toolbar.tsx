@@ -4,6 +4,8 @@ interface ToolbarProps {
   canGoBack: boolean;
   onZoomIn: () => void;
   onZoomOut: () => void;
+  onFitWidth: () => void;
+  onFitPage: () => void;
   onBack: () => void;
   onPrevPage: () => void;
   onNextPage: () => void;
@@ -17,6 +19,8 @@ export function Toolbar({
   canGoBack,
   onZoomIn,
   onZoomOut,
+  onFitWidth,
+  onFitPage,
   onBack,
   onPrevPage,
   onNextPage,
@@ -56,6 +60,24 @@ export function Toolbar({
       </span>
       <button type="button" onClick={onZoomIn} title="Zoom in" aria-label="zoom in">
         +
+      </button>
+      <button
+        type="button"
+        className="fit-button"
+        onClick={onFitWidth}
+        title="Fit page width to reader"
+        aria-label="fit width"
+      >
+        ⤢
+      </button>
+      <button
+        type="button"
+        className="fit-button"
+        onClick={onFitPage}
+        title="Fit whole page to reader"
+        aria-label="fit page"
+      >
+        ⤡
       </button>
     </div>
   );

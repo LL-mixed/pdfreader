@@ -8,6 +8,8 @@ const baseProps = {
   zoom: 1.25,
   onZoomIn: vi.fn(),
   onZoomOut: vi.fn(),
+  onFitWidth: vi.fn(),
+  onFitPage: vi.fn(),
   onBack: vi.fn(),
   onPrevPage: vi.fn(),
   onNextPage: vi.fn(),

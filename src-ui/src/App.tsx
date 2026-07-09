@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ContinuousView } from "./components/ContinuousView";
 import { Menu } from "./components/Menu";
 import { OutlineTree } from "./components/OutlineTree";
-import { SettingsPanel } from "./components/SettingsPanel";
+import { SettingsDialog } from "./components/SettingsDialog";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
 import { FullscreenControls } from "./components/FullscreenControls";
@@ -55,6 +55,10 @@ function App() {
    *  resized (sidebar drag / window resize); once true it respects the chosen
    *  zoom. Reset when a document opens (Bug: resize 后 fit-width 不自动生效). */
   const userZoomedRef = useRef(false);
+  /** Latest reader content-box size (CSS px), kept in sync by ContinuousView
+   *  so the toolbar's fit-width / fit-page buttons can compute the target zoom
+   *  without needing a ref into the reader element. */
+  const readerSizeRef = useRef({ width: 0, height: 0 });
 
   const id = activeTab?.id;
   const snapshot = activeTab?.snapshot;
@@ -232,6 +236,40 @@ function App() {
     void setZoom(id, z);
   };
 
+  /** Fit the whole page (width AND height) inside the reader, choosing the
+   *  smaller of the width/height scales so nothing overflows. Reads the latest
+   *  reader size from `readerSizeRef` (kept current by ContinuousView). */
+  const handleFitPage = () => {
+    if (!id || !activeTab) return;
+    const pageWidthPt = snapshot?.geometry.width_pt ?? 0;
+    const pageHeightPt = snapshot?.geometry.height_pt ?? 0;
+    if (pageWidthPt <= 0 || pageHeightPt <= 0) return;
+    const { width: rw, height: rh } = readerSizeRef.current;
+    if (rw <= 0 || rh <= 0) return;
+    // Reserve padding so the page doesn't touch the edges.
+    const zW = (rw - 48) / pageWidthPt;
+    const zH = (rh - 48) / pageHeightPt;
+    let z = Math.min(zW, zH);
+    if (!Number.isFinite(z) || z <= 0) return;
+    z = Math.max(0.25, Math.min(5, z));
+    if (Math.abs(z - activeTab.zoom) < 0.01) return;
+    void setZoom(id, z);
+  };
+
+  /** Toolbar "fit width" — reads the latest reader width so it works from the
+   *  button (not just from the ContinuousView open/resize callbacks). */
+  const handleFitWidthButton = () => {
+    if (!id || !activeTab) return;
+    handleFitWidth(readerSizeRef.current.width, snapshot?.geometry.width_pt ?? 0);
+  };
+
+  /** Stable callback: ContinuousView reports its content-box size so the
+   *  toolbar fit buttons can compute target zooms. Updates a ref only (no
+   *  re-render), so it is safe to keep stable via useCallback. */
+  const handleReaderSize = useCallback((width: number, height: number) => {
+    readerSizeRef.current = { width, height };
+  }, []);
+
   /** Apply a manual zoom (buttons, wheel/pinch) and record that the user has
    *  chosen one, so auto fit-width-on-resize stops overriding it (Bug: resize
    *  后 fit-width 不自动生效). */
@@ -312,10 +350,7 @@ function App() {
             onToggleSidebar={() => setShowSidebar((s) => !s)}
             onToggleFullscreen={() => void toggleFullscreen()}
             showSettings={showSettings}
-            onToggleSettings={() => {
-              setShowSettings((s) => !s);
-              setShowSidebar(true);
-            }}
+            onToggleSettings={() => setShowSettings((s) => !s)}
           />
         </header>
       )}
@@ -352,29 +387,10 @@ function App() {
         {showSidebar && !fullscreen && (
           <>
             <aside className="sidebar" style={{ width: sidebarWidth }}>
-              {showSettings && id ? (
-                <SettingsPanel
-                  theme={activeTab.theme}
-                  background={activeTab.background}
-                  foreground={activeTab.foreground}
-                  fontFamily={activeTab.fontFamily}
-                  pdfFontFamily={activeTab.pdfFontFamily}
-                  uiFontScale={activeTab.uiFontScale}
-                  fonts={fonts}
-                  recentFonts={recentFonts}
-                  onThemeChange={(theme) => setTheme(id, theme)}
-                  onBackgroundChange={(bg) => setBackground(id, bg)}
-                  onForegroundChange={(fg) => setForeground(id, fg)}
-                  onFontFamilyChange={(font) => setFontFamily(id, font)}
-                  onPdfFontFamilyChange={(font) => setPdfFontFamily(id, font)}
-                  onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}
-                />
-              ) : (
-                <OutlineTree
-                  nodes={activeTab?.outline ?? []}
-                  onNavigate={(page) => id && void goTo(id, page)}
-                />
-              )}
+              <OutlineTree
+                nodes={activeTab?.outline ?? []}
+                onNavigate={(page) => id && void goTo(id, page)}
+              />
             </aside>
             <div
               className="sidebar-resizer"
@@ -412,6 +428,8 @@ function App() {
                 zoom={activeTab.zoom}
                 onZoomIn={() => userZoom(activeTab.zoom + 0.25)}
                 onZoomOut={() => userZoom(activeTab.zoom - 0.25)}
+                onFitWidth={handleFitWidthButton}
+                onFitPage={handleFitPage}
                 onBack={() => id && void back(id)}
                 onPrevPage={() => jumpPage(-1)}
                 onNextPage={() => jumpPage(1)}
@@ -431,8 +449,29 @@ function App() {
           onWheelZoom={(z) => id && void setZoom(id, z)}
           copyFeedback={activeTab?.copyFeedback ?? null}
           userZoomedRef={userZoomedRef}
+          onReaderSize={handleReaderSize}
         />
       </div>
+
+      {showSettings && id && (
+        <SettingsDialog
+          theme={activeTab.theme}
+          background={activeTab.background}
+          foreground={activeTab.foreground}
+          fontFamily={activeTab.fontFamily}
+          pdfFontFamily={activeTab.pdfFontFamily}
+          uiFontScale={activeTab.uiFontScale}
+          fonts={fonts}
+          recentFonts={recentFonts}
+          onThemeChange={(theme) => setTheme(id, theme)}
+          onBackgroundChange={(bg) => setBackground(id, bg)}
+          onForegroundChange={(fg) => setForeground(id, fg)}
+          onFontFamilyChange={(font) => setFontFamily(id, font)}
+          onPdfFontFamilyChange={(font) => setPdfFontFamily(id, font)}
+          onUiFontScaleChange={(scale) => setUiFontScale(id, scale)}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
     </div>
   );
 }
