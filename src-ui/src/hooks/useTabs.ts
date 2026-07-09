@@ -242,6 +242,8 @@ export function useTabs() {
           // render fails (or times out), the outline must still be shown —
           // previously they were bundled in a Promise.all + race, so a render
           // failure silently discarded the outline too.
+          // Load the outline independently of the first-page render so a render
+          // failure/timeout can't discard it.
           void api
             .getOutline(tab.id)
             .then((outline) => updateTab(tab.id, { outline }))
@@ -831,6 +833,24 @@ export function useTabs() {
       if (unlisten) unlisten();
     };
   }, []);
+
+  // Fallback: load the outline for the active tab if it hasn't been loaded
+  // yet (e.g. the open-flow load was lost due to a race or render timeout).
+  // This ensures the outline always appears eventually.
+  useEffect(() => {
+    const tab = activeTab;
+    if (!tab || tab.pending || tab.outline.length > 0) return;
+    let cancelled = false;
+    void api
+      .getOutline(tab.id)
+      .then((outline) => {
+        if (!cancelled && outline.length > 0) updateTab(tab.id, { outline });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab?.id, activeTab?.pending, activeTab, updateTab]);
 
   const clearSettingsWarning = useCallback(() => {
     setState((prev) => ({ ...prev, settingsWarning: null }));
