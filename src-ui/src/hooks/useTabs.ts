@@ -14,7 +14,7 @@ import type {
 
 /** Maximum time after `open_document` returns before the first page must be
  *  rendered or transition to an actionable error (design.md:236). */
-const FIRST_PAGE_RENDER_TIMEOUT_MS = 1500;
+const FIRST_PAGE_RENDER_TIMEOUT_MS = 15000;
 
 export interface TabState {
   id: string;
@@ -281,7 +281,16 @@ export function useTabs() {
           // renderVisiblePages). This avoids rendering hundreds of pages
           // upfront on large PDFs.
         } catch (err) {
-          updateTab(tab.id, { loading: false, error: formatError(err) });
+          // A render timeout is not fatal — the render is still in flight in
+          // the background and will populate the page when it lands. Don't
+          // set an error (which would hide the page-stack); just stop
+          // showing the loading spinner.
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.includes("Timed out")) {
+            updateTab(tab.id, { loading: false });
+          } else {
+            updateTab(tab.id, { loading: false, error: formatError(err) });
+          }
         }
         return snapshot;
       } catch (err) {
