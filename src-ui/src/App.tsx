@@ -39,7 +39,12 @@ function App() {
   } = useTabs();
   const [path, setPath] = useState("");
   const [showSettings, setShowSettings] = useState(false);
-  const [showSidebar, setShowSidebar] = useState(true);
+  // On a narrow phone the outline sidebar would eat most of the screen (280px
+  // vs a ~360px viewport), leaving the reader too narrow for a usable fit-width
+  // zoom. Default it closed there; the user can re-open it via the floating
+  // button, and it then overlays the reader instead of squeezing it (see CSS).
+  const mobile = api.isAndroid();
+  const [showSidebar, setShowSidebar] = useState(!mobile);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     if (typeof localStorage === "undefined") return 280;
     const saved = localStorage.getItem("pdfreader:sidebarWidth");
@@ -265,7 +270,14 @@ function App() {
     let z = target / pageWidthPt;
     if (!Number.isFinite(z) || z <= 0) return;
     z = Math.max(0.25, Math.min(5, z));
-    if (Math.abs(z - activeTab.zoom) < 0.01) return;
+    // Skip if the recomputed zoom is within ~5% of the current one. During the
+    // initial mount the reader width wobbles by a few px as layout settles, and
+    // each distinct zoom triggers a full re-render of the visible pages — the
+    // < 0.01 threshold let through two near-identical fits (e.g. 0.574 then
+    // 0.601), needlessly rendering page 1 twice. 5% is invisible to the eye
+    // but collapses the wobble to a single render.
+    const cur = activeTab.zoom;
+    if (cur > 0 && Math.abs(z - cur) / cur < 0.05) return;
     void setZoom(id, z);
   };
 
@@ -366,8 +378,8 @@ function App() {
    *  and the window never moves. `dragDropEnabled` (kept for drag-and-drop PDF
    *  opening) is a separate NSDraggingDestination code path and does not
    *  interfere. Interactive children opt out via `data-tauri-drag-region=
-   *  "false"` (Menu.tsx). */
-  const mobile = api.isAndroid();
+   *  "false" (Menu.tsx). */
+
 
   return (
     <div
@@ -380,11 +392,8 @@ function App() {
           : undefined,
       }}
     >
-      {!fullscreen && (
-        <header
-          className="top-bar"
-          {...(mobile ? {} : { "data-tauri-drag-region": true })}
-        >
+      {!fullscreen && !mobile && (
+        <header className="top-bar" data-tauri-drag-region>
           <Menu
             path={path}
             onPathChange={setPath}
@@ -407,6 +416,19 @@ function App() {
           activeId={state.activeId}
           onSwitch={switchTab}
           onClose={closeTab}
+          dock={mobile ? <Menu
+            path={path}
+            onPathChange={setPath}
+            onOpenPath={() => void open(path)}
+            onOpenFile={handlePick}
+            canOpen={!!path && !activeTab?.loading}
+            hasDocument={!!snapshot}
+            showSidebar={showSidebar}
+            onToggleSidebar={() => setShowSidebar((s) => !s)}
+            onToggleFullscreen={() => void toggleFullscreen()}
+            showSettings={showSettings}
+            onToggleSettings={() => setShowSettings((s) => !s)}
+          /> : null}
         />
       )}
 

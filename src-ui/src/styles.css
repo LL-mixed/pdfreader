@@ -220,31 +220,62 @@ select {
 }
 
 /* ---------- Mobile (Android) top bar -------------------------------- */
-/* On Android there are no macOS traffic lights, so drop the 84px left
- * reservation and dock the Menu button in the center of the top bar
- * (the desktop right-docked layout does not apply here). */
-.app.mobile .top-bar {
-  justify-content: center;
-  /* The webview starts at screen y=0, so the top bar renders UNDER the
-   * Android status bar (~99 physical px here ≈ 33 CSS px at 3x scale).
-   * Without reserving that inset the centered Menu button sits in the
-   * status-bar band and is untouchable. Use env() where the WebView reports
-   * safe-area insets, with a 33px measured fallback. */
-  padding-top: max(33px, env(safe-area-inset-top));
-  padding-left: 12px;
+/* On Android the Menu button is docked at the right of the tab bar (see
+ * TabBar `dock`), so there is no standalone top bar row at all — this frees a
+ * whole row of vertical space for the reader. The tab bar itself reserves the
+ * status-bar inset so the Menu/tabs stay clear of the system status bar. */
+.app.mobile .tab-bar {
+  /* env(safe-area-inset-top) gives the real status-bar height once the
+   * viewport is `viewport-fit=cover` (see index.html). The 48px fallback
+   * covers tablets (~48 CSS px at 2x) when the inset isn't reported; the
+   * button must clear the status bar or taps on it are swallowed by the
+   * system (the "Menu won't open" bug). */
+  padding-top: max(48px, env(safe-area-inset-top));
+}
+
+/* Trailing dock (holds the Menu button on mobile). Sticky to the right edge
+ * so it stays visible while the tabs to its left scroll horizontally. */
+.tab-bar-dock {
+  margin-left: auto;
+  flex-shrink: 0;
+  position: sticky;
+  right: 0;
+  display: flex;
+  align-items: center;
+  background: var(--surface);
+  /* A subtle left edge so scrolled-under tabs don't bleed into the button. */
+  box-shadow: -4px 0 6px -4px var(--shadow);
 }
 
 .app.mobile .menu {
   margin-left: 0;
 }
 
-/* Center the dropdown under the centered button instead of anchoring it to
- * the right edge (the desktop panel grows leftward from a right-docked
- * button; centered, that would look off and could clip on the left). */
+/* The Menu button sits at the right edge of the tab bar (mobile), so anchor
+ * the dropdown to the right (grow leftward), matching the desktop layout. */
 .app.mobile .menu-panel {
-  right: auto;
-  left: 50%;
-  transform: translateX(-50%);
+  left: auto;
+  right: 0;
+}
+
+/* ---------- Mobile (Android) sidebar -------------------------------- */
+/* On a narrow phone the outline sidebar would squeeze the reader to a few
+ * dozen px and wreck fit-width. Render it as an overlay (absolute, on top of
+ * the reader) so opening it never changes the reader's width, and cap it to
+ * ~70% of the viewport. The resizer is desktop-only (dragging a width makes
+ * no sense for a transient overlay). */
+.app.mobile .sidebar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(280px, 70vw);
+  z-index: 40;
+  box-shadow: 4px 0 16px var(--shadow);
+}
+
+.app.mobile .sidebar-resizer {
+  display: none;
 }
 
 .top-bar input[type="text"] {
@@ -861,6 +892,19 @@ select {
   flex: 1 1 auto;
 }
 
+/* In fullscreen the page should fill the whole viewport with no light gaps at
+ * the sides (they show through against a dark/coloured page background). Drop
+ * the reader's horizontal padding so the page hugs the edges, and give the app
+ * shell a neutral dark background so any sub-pixel seam isn't a bright strip. */
+.app.fullscreen {
+  background: #000;
+}
+
+.app.fullscreen .reader {
+  padding-left: 0;
+  padding-right: 0;
+}
+
 .fullscreen-controls {
   position: fixed;
   top: 12px;
@@ -879,6 +923,14 @@ select {
 .fullscreen-controls.hidden {
   opacity: 0;
   pointer-events: none;
+}
+
+/* On Android the status bar overlays the webview, so dock the fullscreen
+ * controls below it (the desktop top:12px would sit under the status bar).
+ * Touch devices have no mousemove, so the auto-hide toolbar relies on taps to
+ * re-reveal it — the reader area handles that (see FullscreenControls). */
+.app.mobile .fullscreen-controls {
+  top: max(48px, env(safe-area-inset-top));
 }
 
 /* ---------- Modal dialog ---------------------------------------------- */

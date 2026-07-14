@@ -31,10 +31,16 @@ export function FullscreenControls({
   useEffect(() => {
     window.addEventListener("mousemove", reveal);
     window.addEventListener("keydown", reveal);
+    // Touch devices never fire mousemove, so the auto-hiding toolbar would
+    // vanish after 2s with no way back. Reveal on touch/pointer down too.
+    window.addEventListener("touchstart", reveal, { passive: true });
+    window.addEventListener("pointerdown", reveal);
     reveal();
     return () => {
       window.removeEventListener("mousemove", reveal);
       window.removeEventListener("keydown", reveal);
+      window.removeEventListener("touchstart", reveal);
+      window.removeEventListener("pointerdown", reveal);
       if (timerRef.current) {
         clearTimeout(timerRef.current);
       }

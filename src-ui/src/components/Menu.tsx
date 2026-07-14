@@ -37,16 +37,34 @@ export function Menu({
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: MouseEvent | PointerEvent) => {
       if (!wrapRef.current) return;
       if (!wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    document.addEventListener("mousedown", onDown);
+    // Defer registering the outside-click listener to the next macrotask. On
+    // touch devices a tap fires touchstart→touchend, then the browser
+    // synthesises mouse events; the synthesised mousedown/pointerdown can land
+    // AFTER the click that opened the menu, so a listener attached synchronously
+    // would catch that stray event and immediately close the menu it just opened
+    // (the "tap shows press feedback but the panel never appears" bug). Waiting
+    // a tick lets that event pass before we start watching for the NEXT outside
+    // interaction. pointerdown covers touch directly; mousedown is the fallback
+    // for desktop mice.
+    let active = true;
+    const register = () => {
+      if (!active) return;
+      document.addEventListener("pointerdown", onDown as EventListener);
+      document.addEventListener("mousedown", onDown);
+    };
+    const timer = setTimeout(register, 0);
     document.addEventListener("keydown", onKey);
     return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("pointerdown", onDown as EventListener);
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
