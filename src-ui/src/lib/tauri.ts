@@ -52,17 +52,35 @@ export const getPageGeometry = (documentId: string, page: number) =>
 export const renderDevicePixelRatio = (): number =>
   Math.max(1, Math.min(3, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1));
 
+/**
+ * Pixel-density multiplier for the fast preview pass of the two-phase render.
+ * Unlike the full-DPR pass, the preview caps its effective scale so the bitmap
+ * stays around half a megapixel regardless of zoom — on a wide tablet where
+ * fit-width zoom can be ~2.15, a dpr=1 preview would still be 2.3 MP (~1.3s/
+ * page); capping the preview at scale 1.0 keeps it ~0.5 MP (~0.3s) so the first
+ * paint is fast on every device. The high-res upgrade later replaces it.
+ */
+export const previewDprMultiplier = (zoom: number): number => {
+  // Effective scale for the preview = zoom × multiplier. Cap it at 1.0 so the
+  // preview never renders more pixels than a scale-1 page (~0.5 MP for A4).
+  return zoom > 0 ? Math.min(1, 1 / zoom) : 1;
+};
+
 export const renderPage = (
   documentId: string,
   page: number,
   scale: number,
   background?: string,
   foreground?: string,
+  /**
+   * Pixel-density multiplier applied to `scale` before the IPC call. Defaults to
+   * the full device pixel ratio (crisp rendering). Pass `1` for a fast low-res
+   * preview pass in the two-phase progressive render (see useTabs). The frontend
+   * always displays the result at the CSS size regardless of this value.
+   */
+  dprMultiplier?: number,
 ) => {
-  // Multiply the CSS-pixel zoom by the device pixel ratio so pdfium renders at
-  // full physical-pixel resolution; the frontend then divides back to CSS px
-  // for display (see PageView / ContinuousView).
-  const dpr = renderDevicePixelRatio();
+  const dpr = dprMultiplier ?? renderDevicePixelRatio();
   return invoke<RenderResult>("render_page", {
     documentId,
     page,

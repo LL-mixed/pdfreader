@@ -109,6 +109,10 @@ function makePendingSnapshot(path: string): DocumentSessionSnapshot {
   type BgMap = { [id: string]: string };
   type FgMap = { [id: string]: string | null };
   type DebounceMap = { [id: string]: ReturnType<typeof setTimeout> };
+  /** Per-tab set of page numbers that have already been upgraded to full
+   *  device-pixel-ratio resolution. Preview renders (dpr=1) are tracked by
+   *  their ABSENCE here, so a page is upgraded at most once per open. */
+  type UpgradedMap = { [id: string]: Set<number> };
 
 export function useTabs() {
   const [state, setState] = useState<TabsState>({
@@ -120,6 +124,14 @@ export function useTabs() {
   const bgRefs = useRef<BgMap>({});
   const fgRefs = useRef<FgMap>({});
   const debounceRefs = useRef<DebounceMap>({});
+  const upgradedRefs = useRef<UpgradedMap>({});
+  /** Debounce timer for triggering the high-res upgrade after scroll settles. */
+  const upgradeTimers = useRef<DebounceMap>({});
+  /** Mirror of `state.tabs` kept current on every render, so timer callbacks
+   *  (upgradeVisibleRange) read fresh tab state instead of a stale closure
+   *  captured when the timer was scheduled. */
+  const tabsRef = useRef<TabState[]>([]);
+  tabsRef.current = state.tabs;
   const pendingIdRef = useRef(0);
 
   const activeTab = state.tabs.find((t) => t.id === state.activeId) ?? null;
@@ -146,7 +158,13 @@ export function useTabs() {
    *  zoom. Whichever resolves last would otherwise win, so a slow 1.0-scale
    *  render can clobber a fresh fit-scale render and leave pages 2..N at the
    *  wrong scale. We drop any render whose requested scale no longer matches
-   *  the tab's current desired zoom (`zoomRefs`). */
+   *  the tab's current desired zoom (`zoomRefs`).
+   *
+   *  `dprMultiplier` controls the bitmap resolution: omit for full
+   *  device-pixel-ratio (crisp); pass `1` for a fast low-res preview in the
+   *  two-phase progressive render. Both passes use the same `zoom`, so the
+   *  stale-scale guard accepts either; the high-res upgrade simply overwrites
+   *  the preview in `renders[page]`. */
   const renderPageInto = useCallback(
     async (
       id: string,
@@ -154,8 +172,16 @@ export function useTabs() {
       scale: number,
       background: string,
       foreground?: string | null,
+      dprMultiplier?: number,
     ) => {
-      const render = await api.renderPage(id, page, scale, background, foreground ?? undefined);
+      const render = await api.renderPage(
+        id,
+        page,
+        scale,
+        background,
+        foreground ?? undefined,
+        dprMultiplier,
+      );
       const links = await api
         .getLinks(id, page)
         .catch(() => [] as LinkAnnotation[]);
@@ -167,6 +193,11 @@ export function useTabs() {
       if (desired !== undefined && Math.abs(desired - scale) > 1e-6) return;
       if (desiredBg !== undefined && desiredBg !== background) return;
       if (desiredFg !== undefined && desiredFg !== (foreground ?? null)) return;
+      // A full-resolution render marks the page upgraded; a preview (dpr=1)
+      // leaves it un-upgraded so the settle timer can promote it later.
+      if (dprMultiplier === undefined) {
+        upgradedRefs.current[id]?.add(page);
+      }
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {
@@ -237,23 +268,28 @@ export function useTabs() {
         zoomRefs.current[tab.id] = tab.zoom;
         bgRefs.current[tab.id] = tab.background;
         fgRefs.current[tab.id] = tab.foreground;
+        upgradedRefs.current[tab.id] = new Set<number>();
         try {
           // Load the outline INDEPENDENTLY of the first-page render. If the
           // render fails (or times out), the outline must still be shown —
           // previously they were bundled in a Promise.all + race, so a render
           // failure silently discarded the outline too.
-          // Load the outline independently of the first-page render so a render
-          // failure/timeout can't discard it.
           void api
             .getOutline(tab.id)
             .then((outline) => updateTab(tab.id, { outline }))
             .catch(() => {});
+          // Phase 1 preview: render the first page at dpr=1 so it appears fast
+          // (the settle timer / setVisibleRange will upgrade it to full DPR
+          // shortly after). This is the blocking first-paint path. The preview
+          // multiplier is capped (see previewDprMultiplier) so on a wide tablet
+          // where fit-width zoom is large the first paint is still fast.
           const renderPromise = api.renderPage(
             tab.id,
             tab.snapshot.current_page,
             tab.zoom,
             tab.background,
             tab.foreground ?? undefined,
+            api.previewDprMultiplier(tab.zoom),
           );
           const linksPromise = api
             .getLinks(tab.id, tab.snapshot.current_page)
@@ -342,8 +378,11 @@ export function useTabs() {
       delete zoomRefs.current[id];
       delete bgRefs.current[id];
       delete fgRefs.current[id];
+      delete upgradedRefs.current[id];
       if (debounceRefs.current[id]) clearTimeout(debounceRefs.current[id]);
       delete debounceRefs.current[id];
+      if (upgradeTimers.current[id]) clearTimeout(upgradeTimers.current[id]);
+      delete upgradeTimers.current[id];
     },
     [state.tabs],
   );
@@ -368,13 +407,29 @@ export function useTabs() {
   );
 
   /** Render pages in [first, last] that are not yet rendered, with bounded
-   *  concurrency. Used by setVisibleRange for lazy on-demand rendering. */
+   *  concurrency. Used by setVisibleRange for lazy on-demand rendering.
+   *
+  /** Re-render the pages in [first,last] at the given zoom/bg/fg as low-res
+   *  previews, with bounded concurrency, then schedule the full-DPR upgrade.
+   *  Fully fire-and-forget (returns immediately, never blocks the caller) —
+   *  used by setBackground/setForeground so a colour change doesn't freeze the
+   *  UI while the re-renders run (Tauri dispatches IPC responses on the main
+   *  thread, so awaiting a batch of renders would stall interaction). */
+  /** Render pages in [first, last] that are not yet rendered, with bounded
+   *  concurrency. Used by setVisibleRange for lazy on-demand rendering.
+   *
+   *  Two-phase progressive render: the first pass renders each newly-visible
+   *  page at dpr=1 (a fast low-res preview, ~380ms vs ~2.7s on a phone), so the
+   *  viewport fills quickly. A separate settle timer (upgradeVisibleRange)
+   *  then promotes these pages to full device-pixel resolution once scrolling
+   *  stops. On a DPR=1 display the preview already IS full resolution, so the
+   *  upgrade is a no-op (dprMultiplier 1 === full dpr). */
   const renderRange = useCallback(
     (id: string, first: number, last: number, tab: TabState) => {
       const pages: number[] = [];
       for (let p = first; p <= last; p++) {
         if (p < 1 || p > tab.snapshot.page_count) continue;
-        if (tab.renders[p]) continue; // already rendered
+        if (tab.renders[p]) continue; // already rendered (preview or full)
         pages.push(p);
       }
       if (pages.length === 0) return;
@@ -383,12 +438,14 @@ export function useTabs() {
       const renderNext = (): void => {
         const idx = nextIdx++;
         if (idx >= pages.length) return;
+        // Phase 1: low-res preview (capped multiplier). Fast first paint.
         void renderPageInto(
           id,
           pages[idx],
           tab.zoom,
           tab.background,
           tab.foreground,
+          api.previewDprMultiplier(tab.zoom),
         )
           .catch(() => {
             /* leave placeholder */
@@ -403,6 +460,124 @@ export function useTabs() {
     // because it's a stable useCallback, but we keep it for correctness.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [renderPageInto],
+  );
+
+  /** Upgrade already-rendered preview pages in the visible range to full
+   *  device-pixel resolution. Called after scroll settles. Pages that are
+   *  already upgraded (or not yet rendered) are skipped.
+   *
+   *  Only the page currently in view (and one neighbour) is upgraded at a time.
+   *  Upgrading the whole ±3 pre-render window (7 pages) at full DPR is far too
+   *  expensive on a wide tablet (~5s/page × 7 = 35s) and, because every render
+   *  serializes through the single pdfium mutex, those queued upgrades would
+   *  starve any new preview pass (e.g. a colour change) for tens of seconds.
+   *  The other pages stay at preview quality and get upgraded when scrolled to. */
+  const upgradeVisibleRange = useCallback(
+    (id: string, first: number, last: number) => {
+      const upgraded = upgradedRefs.current[id];
+      if (!upgraded) return; // tab closed / not open
+      // Read the LATEST tab state via the ref — this runs from a setTimeout
+      // callback, so the closed-over `state.tabs` would be the snapshot from
+      // when the timer was scheduled (possibly before previews landed), making
+      // every page look unrendered and skipping the upgrade.
+      const tab = tabsRef.current.find((t) => t.id === id);
+      if (!tab) return;
+      // Centre on the page the user is actually reading; upgrade at most it
+      // plus one neighbour rather than the whole pre-render window.
+      const centre = tab.currentPage;
+      const candidates = [centre, centre - 1, centre + 1].filter(
+        (p) => p >= first && p <= last,
+      );
+      const pages: number[] = [];
+      for (const p of candidates) {
+        if (p < 1 || p > tab.snapshot.page_count) continue;
+        if (!tab.renders[p]) continue; // not even previewed yet
+        if (upgraded.has(p)) continue; // already full-res
+        pages.push(p);
+      }
+      if (pages.length === 0) return;
+      // Phase 2: full device-pixel-ratio (omit dprMultiplier). Lower
+      // concurrency — these are expensive renders; one at a time avoids
+      // starving the preview pass of newly-scrolled pages.
+      const CONCURRENCY = 1;
+      let nextIdx = 0;
+      const upgradeNext = (): void => {
+        const idx = nextIdx++;
+        if (idx >= pages.length) return;
+        void renderPageInto(id, pages[idx], tab.zoom, tab.background, tab.foreground)
+          .catch(() => {
+            /* keep the preview */
+          })
+          .finally(upgradeNext);
+      };
+      for (let i = 0; i < CONCURRENCY && i < pages.length; i++) {
+        upgradeNext();
+      }
+    },
+    [renderPageInto],
+  );
+
+  /** Re-render the pages in [first,last] at the given zoom/bg/fg as low-res
+   *  previews, with bounded concurrency, then schedule the full-DPR upgrade.
+   *  Fully fire-and-forget (returns immediately, never blocks the caller) —
+   *  used by setBackground/setForeground/setZoom so a colour/zoom change
+   *  doesn't freeze the UI while the re-renders run (Tauri dispatches IPC
+   *  responses on the main thread, so awaiting a batch of renders would stall
+   *  interaction). */
+  const rerangePreview = useCallback(
+    (
+      id: string,
+      first: number,
+      last: number,
+      zoom: number,
+      background: string,
+      foreground: string | null,
+    ) => {
+      const upgraded = upgradedRefs.current[id];
+      if (!upgraded) return;
+      const tab = tabsRef.current.find((t) => t.id === id);
+      if (!tab) return;
+      const pages: number[] = [];
+      for (let p = first; p <= last; p++) {
+        if (p < 1 || p > tab.snapshot.page_count) continue;
+        pages.push(p);
+      }
+      if (pages.length === 0) return;
+      upgraded.clear();
+      // Cap concurrency at 2: every render serializes through the single
+      // pdfium mutex anyway, and queueing too many in-flight IPCs at once
+      // floods the main thread with back-to-back responses, causing the very
+      // jank we're trying to avoid.
+      const CONCURRENCY = 2;
+      let nextIdx = 0;
+      const renderNext = (): void => {
+        const idx = nextIdx++;
+        if (idx >= pages.length) {
+          // All previews landed — schedule the high-res upgrade.
+          window.clearTimeout(upgradeTimers.current[id]);
+          upgradeTimers.current[id] = window.setTimeout(() => {
+            upgradeVisibleRange(id, first, last);
+          }, 400);
+          return;
+        }
+        void renderPageInto(
+          id,
+          pages[idx],
+          zoom,
+          background,
+          foreground,
+          api.previewDprMultiplier(zoom),
+        )
+          .catch(() => {
+            /* keep old bitmap */
+          })
+          .finally(renderNext);
+      };
+      for (let i = 0; i < CONCURRENCY && i < pages.length; i++) {
+        renderNext();
+      }
+    },
+    [renderPageInto, upgradeVisibleRange],
   );
 
   /** Called when the viewport scrolls to a new set of visible pages. Updates
@@ -425,41 +600,46 @@ export function useTabs() {
       // zoom/bg/fg — use a microtask to get the updated state).
       const tab = state.tabs.find((t) => t.id === id);
       if (tab) renderRange(id, first, last, tab);
+      // Debounce the high-res upgrade: only promote pages to full DPR once the
+      // visible range has been stable for a beat, so continuous scrolling does
+      // not fire expensive full-resolution renders that would immediately be
+      // scrolled away.
+      window.clearTimeout(upgradeTimers.current[id]);
+      upgradeTimers.current[id] = window.setTimeout(() => {
+        upgradeVisibleRange(id, first, last);
+      }, 400);
     },
-    [state.tabs, renderRange],
+    [state.tabs, renderRange, upgradeVisibleRange],
   );
 
   const setZoom = useCallback(
-    async (id: string, zoom: number) => {
+    (id: string, zoom: number) => {
       const tab = state.tabs.find((t) => t.id === id);
       if (!tab) return;
       const next = clampZoom(zoom);
       zoomRefs.current[id] = next;
-      // Do NOT clear renders — keep old bitmaps visible until the new ones
-      // arrive (the stale-scale guard in renderPageInto drops renders at the
-      // wrong scale). Clearing renders causes a placeholder flash (卡顿) and
-      // because placeholders differ in size from bitmaps, the scroll position
-      // jumps (偏移).
-      updateTab(id, { zoom: next, loading: true });
-      try {
-        // Lazy: only re-render the visible range, not all pages.
-        const { first, last } = tab.visibleRange;
-        const pages: number[] = [];
-        for (let p = first; p <= last; p++) {
-          if (p >= 1 && p <= tab.snapshot.page_count) pages.push(p);
-        }
-        await Promise.all(
-          pages.map((p) =>
-            renderPageInto(id, p, next, tab.background, tab.foreground),
-          ),
-        );
-        updateTab(id, { loading: false });
-        persistPatch(id, { zoom: next });
-      } catch (err) {
-        updateTab(id, { loading: false, error: formatError(err) });
-      }
+      updateTab(id, { zoom: next });
+      persistPatch(id, { zoom: next });
+      const { first, last } = tab.visibleRange;
+      // Clear the stale-zoom bitmaps so the visible pages re-render at the new
+      // zoom, then fire a bounded-concurrency preview pass without awaiting —
+      // awaiting would block the caller and freeze the UI (Tauri dispatches IPC
+      // responses on the main thread). The high-res upgrade is scheduled by the
+      // preview pass itself (and re-armed by setVisibleRange on the re-render).
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((t) => {
+          if (t.id !== id) return t;
+          const renders = { ...t.renders };
+          for (let p = first; p <= last; p++) {
+            if (p >= 1 && p <= t.snapshot.page_count) delete renders[p];
+          }
+          return { ...t, renders };
+        }),
+      }));
+      void rerangePreview(id, first, last, next, tab.background, tab.foreground);
     },
-    [state.tabs, renderPageInto, updateTab, persistPatch],
+    [state.tabs, updateTab, persistPatch, rerangePreview],
   );
 
   const setTheme = useCallback(
@@ -470,7 +650,7 @@ export function useTabs() {
   );
 
   const setBackground = useCallback(
-    async (id: string, background: string) => {
+    (id: string, background: string) => {
       const tab = state.tabs.find((t) => t.id === id);
       if (!tab) return;
       // The paper colour is baked into the bitmap at render time, so a change
@@ -478,55 +658,34 @@ export function useTabs() {
       // will re-render on scroll with the new bg from the cache.
       bgRefs.current[id] = background;
       fgRefs.current[id] = tab.foreground;
-      // Don't clear renders — keep old bitmaps visible (stale-bg guard drops
-      // re-renders at the wrong bg). Avoids placeholder flash.
-      updateTab(id, { background, loading: true });
-      try {
-        const { first, last } = tab.visibleRange;
-        const zoom = zoomRefs.current[id] ?? tab.zoom;
-        const pages: number[] = [];
-        for (let p = first; p <= last; p++) {
-          if (p >= 1 && p <= tab.snapshot.page_count) pages.push(p);
-        }
-        await Promise.all(
-          pages.map((p) => renderPageInto(id, p, zoom, background, tab.foreground)),
-        );
-        updateTab(id, { loading: false });
-        persistPatch(id, { background });
-      } catch (err) {
-        updateTab(id, { loading: false, error: formatError(err) });
-      }
+      updateTab(id, { background });
+      persistPatch(id, { background });
+      // Fire-and-forget: do NOT await the re-renders. Awaiting blocks this
+      // callback, and because Tauri dispatches IPC responses on the main
+      // thread, awaiting a batch of renders freezes the UI (the settings
+      // dialog can't even close). Instead kick off a bounded-concurrency
+      // preview pass and let each page update the view as it lands; the
+      // caller returns immediately so the dialog stays interactive.
+      const zoom = zoomRefs.current[id] ?? tab.zoom;
+      void rerangePreview(id, tab.visibleRange.first, tab.visibleRange.last, zoom, background, tab.foreground);
     },
-    [state.tabs, renderPageInto, updateTab, persistPatch],
+    [state.tabs, updateTab, persistPatch, rerangePreview],
   );
 
   const setForeground = useCallback(
-    async (id: string, foreground: string | null) => {
+    (id: string, foreground: string | null) => {
       const tab = state.tabs.find((t) => t.id === id);
       if (!tab) return;
       // The ink colour is baked into the bitmap at render time, so a change
       // must re-render. Only re-render the visible range (lazy).
       fgRefs.current[id] = foreground;
-      // Don't clear renders — keep old bitmaps visible (stale-fg guard drops
-      // re-renders at the wrong fg). Avoids placeholder flash.
-      updateTab(id, { foreground, loading: true });
-      try {
-        const { first, last } = tab.visibleRange;
-        const zoom = zoomRefs.current[id] ?? tab.zoom;
-        const pages: number[] = [];
-        for (let p = first; p <= last; p++) {
-          if (p >= 1 && p <= tab.snapshot.page_count) pages.push(p);
-        }
-        await Promise.all(
-          pages.map((p) => renderPageInto(id, p, zoom, tab.background, foreground)),
-        );
-        updateTab(id, { loading: false });
-        persistPatch(id, { foreground });
-      } catch (err) {
-        updateTab(id, { loading: false, error: formatError(err) });
-      }
+      updateTab(id, { foreground });
+      persistPatch(id, { foreground });
+      // Fire-and-forget preview re-render (see setBackground).
+      const zoom = zoomRefs.current[id] ?? tab.zoom;
+      void rerangePreview(id, tab.visibleRange.first, tab.visibleRange.last, zoom, tab.background, foreground);
     },
-    [state.tabs, renderPageInto, updateTab, persistPatch],
+    [state.tabs, updateTab, persistPatch, rerangePreview],
   );
 
   const setFontFamily = useCallback(
@@ -817,9 +976,17 @@ export function useTabs() {
           bgRefs.current[payload.new_document_id] = bgRefs.current[payload.old_document_id];
           delete bgRefs.current[payload.old_document_id];
         }
+        if (upgradedRefs.current[payload.old_document_id] !== undefined) {
+          upgradedRefs.current[payload.new_document_id] = upgradedRefs.current[payload.old_document_id];
+          delete upgradedRefs.current[payload.old_document_id];
+        }
         if (debounceRefs.current[payload.old_document_id] !== undefined) {
           debounceRefs.current[payload.new_document_id] = debounceRefs.current[payload.old_document_id];
           delete debounceRefs.current[payload.old_document_id];
+        }
+        if (upgradeTimers.current[payload.old_document_id] !== undefined) {
+          upgradeTimers.current[payload.new_document_id] = upgradeTimers.current[payload.old_document_id];
+          delete upgradeTimers.current[payload.old_document_id];
         }
         return {
           tabs,
