@@ -416,16 +416,20 @@ fn stage_android_pdfium(
 /// Find the debug APK produced by `cargo tauri android build`.
 fn locate_android_apk(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let search = root.join("src-tauri/gen/android/app/build/outputs/apk");
+    // `cargo tauri android build --debug --target aarch64` emits the APK under
+    // .../apk/<flavor>/debug/app-<flavor>-debug.apk, where <flavor> is "arm64"
+    // on older Tauri layouts and "universal" on newer ones. Match any debug APK
+    // (the build is explicitly --debug) so a layout change doesn't break this.
     let apk = walk(&search).into_iter().find(|p| {
         p.extension().and_then(|e| e.to_str()) == Some("apk")
             && p.file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.contains("arm64") || n == "app-debug.apk")
+                .map(|n| n.contains("debug"))
                 .unwrap_or(false)
     });
     apk.ok_or_else(|| {
         format!(
-            "no arm64 debug APK found under {} (did cargo tauri android build succeed?)",
+            "no debug APK found under {} (did cargo tauri android build succeed?)",
             search.display()
         )
         .into()

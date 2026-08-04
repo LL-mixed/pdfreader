@@ -5,7 +5,9 @@ pub mod session;
 
 use pdfreader_store::StorePaths;
 use std::sync::Mutex;
-use tauri::{Emitter, Manager, State};
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
+use tauri::{Manager, State};
 
 /// File paths received via `RunEvent::Opened` before the frontend webview had
 /// finished loading and could register its `open-files` listener (the macOS
