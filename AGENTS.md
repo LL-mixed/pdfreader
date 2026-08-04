@@ -1,4 +1,4 @@
-# CLAUDE.md — PDF Reader 项目规范
+# AGENTS.md — PDF Reader 项目规范
 
 本文件是本仓库所有工程行为的唯一约束来源。design.md 描述设计，req.md 描述需求，本文档描述"什么能改、什么不能改、改完怎么验证"。任何 AI 或人在新增目录、命令、构建产物或持久化文件之前，必须先修改本文档对应章节，再提交实际代码。
 
@@ -10,7 +10,7 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `CLAUDE.md` | 项目规范（本文件） |
+| `AGENTS.md` | 项目规范（本文件） |
 | `Cargo.toml` | Rust workspace 根配置 |
 | `package.json` | UI workspace 与脚本入口（仅作为 monorepo 元信息，实际前端代码在 `src-ui/`） |
 | `rust-toolchain.toml` | 锁定 Rust toolchain 版本 |
@@ -178,7 +178,7 @@ P0 启动时本机环境（design.md 第 651 行）原状：NDK/JRE 缺失，`ge
 
 | 阶段 | 状态 | 关键产物 |
 | --- | --- | --- |
-| P0 工程骨架 | 已完成 | CLAUDE.md、workspace、UI 骨架、Tauri 壳、CLI/xtask 骨架 |
+| P0 工程骨架 | 已完成 | AGENTS.md、workspace、UI 骨架、Tauri 壳、CLI/xtask 骨架 |
 | P1 打开与渲染 | 桌面 + Android 完成 | `xtask/pdfium-lock.json`、PDFium 主机二进制获取、`pdfreader render` CLI、outline/links/text-layer；Android arm64 PDFium `.so` 打包 + 渲染验证 |
 | P2 目录、跳转、缩放 | 后端完成 | outline、link、`NavigationStack`、`DocumentSession`、`inspect` CLI、UI 目录树与导航 |
 | P3 文本、复制、主题、持久化 | 后端完成（桌面） | `text_runs`、`viewport_to_pdf` 矩阵、`SelectionMachine`、arboard 剪贴板、`store`（原子读写/迁移/config/identity）、`text/copy/settings` CLI |
