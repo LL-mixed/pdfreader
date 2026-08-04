@@ -209,3 +209,21 @@ describe("ContinuousView empty state", () => {
     expect(screen.getByText(/open a pdf/i)).toBeTruthy();
   });
 });
+
+describe("ContinuousView zoom propagation", () => {
+  it("passes zoom to PageView so bitmaps display at the correct CSS size", () => {
+    const preview: RenderResult = {
+      cache_url: "data:image/png;base64,iVBORw0KGgo=",
+      page: 1,
+      scale: 1,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    };
+    renderDoc({ zoom: 2, renders: { 1: preview } });
+    const img = document.querySelector('[data-testid="page-bitmap"]') as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute("width")).toBe("1190");
+    expect(img.getAttribute("height")).toBe("1684");
+  });
+});

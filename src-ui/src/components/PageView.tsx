@@ -8,6 +8,10 @@ interface PageViewProps {
   selection: SelectionResult | null;
   links: LinkAnnotation[];
   geometry: { width_pt: number; height_pt: number } | null;
+  /** Current zoom factor so the bitmap is displayed at the correct CSS size
+   *  regardless of whether this is a preview or full-DPR render. Defaults to 1
+   *  for tests that do not care about zoom. */
+  zoom?: number;
   loading: boolean;
   error: string | null;
   /** Reading-surface background applied to the page itself (Bug 7). */
@@ -48,6 +52,7 @@ export function PageView({
   selection,
   links,
   geometry,
+  zoom = 1,
   loading,
   error,
   background,
@@ -163,6 +168,17 @@ export function PageView({
     return <div className="page-placeholder">Open a PDF to begin reading.</div>;
   }
 
+  // Display the bitmap at the page's true CSS size (pt × zoom). Preview renders
+  // use a reduced dprMultiplier, so "bitmap pixels ÷ devicePixelRatio" would be
+  // wrong; using the geometry-based target size keeps preview and full-DPR
+  // bitmaps visually identical until the upgrade lands.
+  const cssWidth = geometry
+    ? geometry.width_pt * zoom
+    : render.width / renderDevicePixelRatio();
+  const cssHeight = geometry
+    ? geometry.height_pt * zoom
+    : render.height / renderDevicePixelRatio();
+
   return (
     <div
       className="page-view"
@@ -183,8 +199,8 @@ export function PageView({
         className="page-bitmap"
         src={render.cache_url}
         alt={`page ${render.page}`}
-        width={render.width / renderDevicePixelRatio()}
-        height={render.height / renderDevicePixelRatio()}
+        width={cssWidth}
+        height={cssHeight}
         data-testid="page-bitmap"
         draggable={false}
         onError={() => setImgError(true)}
@@ -194,8 +210,8 @@ export function PageView({
           links={links}
           widthPt={geometry.width_pt}
           heightPt={geometry.height_pt}
-          widthPx={render.width / renderDevicePixelRatio()}
-          heightPx={render.height / renderDevicePixelRatio()}
+          widthPx={cssWidth}
+          heightPx={cssHeight}
           onNavigate={onNavigateLink}
           onOpenExternal={onOpenExternalLink}
         />
@@ -216,17 +232,13 @@ export function PageView({
         <div className="selection-layer" data-testid="selection-layer">
           {selection.rects.map((rect, i) => {
             // Selection rects come back in PDF user-space coordinates
-            // (points), but the page is displayed at render.width px =
-            // geometry.width_pt × zoom. Without scaling, the highlight box is
-            // misplaced whenever zoom ≠ 1 (the "mouse position / selection is
-            // wrong" re-open bug). PDF origin is bottom-left; CSS `bottom`
-            // relative to this inset:0 layer has the same semantics, so only a
-            // uniform zoom scale is needed for both axes.
+            // (points), but the page is displayed at geometry.width_pt × zoom.
+            // Without scaling, the highlight box is misplaced whenever zoom ≠ 1.
+            // PDF origin is bottom-left; CSS `bottom` relative to this inset:0
+            // layer has the same semantics, so the zoom factor is enough for
+            // both axes.
             const [left, bottom, right, top] = rect;
-            const z =
-              geometry && geometry.width_pt > 0
-                ? render.width / renderDevicePixelRatio() / geometry.width_pt
-                : 1;
+            const z = geometry && geometry.width_pt > 0 ? zoom : 1;
             return (
               <div
                 key={i}

@@ -411,6 +411,7 @@ export function ContinuousView({
                 {render ? (
                   <PageView
                     render={render}
+                    zoom={zoom}
                     selection={
                       selectionPage === page ? selection : null
                     }

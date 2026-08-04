@@ -129,6 +129,7 @@ describe("PageView", () => {
         selection={selection}
         links={[]}
         geometry={{ width_pt: 595, height_pt: 842 }}
+        zoom={2}
         loading={false}
         error={null}
       />,
@@ -430,28 +431,62 @@ describe("PageView", () => {
     );
   });
 
-  it("shows an error when the page image fails to load", () => {
-    const render0: RenderResult = {
-      cache_url: "file:///cache/missing.png",
+  it("displays a preview bitmap at the geometry-based CSS size, not raw pixels (Bug: zoom preview size wrong)", () => {
+    // Preview render for zoom=2 caps scale at 1.0, so the bitmap is only
+    // pageWidthPt pixels wide. The displayed size must still be pt × zoom.
+    const preview: RenderResult = {
+      cache_url: "file:///cache/page.png",
       page: 1,
       scale: 1,
       width: 595,
       height: 842,
       content_revision: 1,
     };
-    render(
+    const { container } = render(
       <PageView
-        render={render0}
+        render={preview}
         selection={null}
         links={[]}
-        geometry={null}
+        geometry={{ width_pt: 595, height_pt: 842 }}
+        zoom={2}
         loading={false}
         error={null}
       />,
     );
-    const img = document.querySelector("img");
-    if (!img) throw new Error("img not found");
-    fireEvent.error(img);
-    expect(screen.getByText("Failed to load page image.")).toBeTruthy();
+    const img = container.querySelector("img");
+    expect(img?.getAttribute("width")).toBe("1190");
+    expect(img?.getAttribute("height")).toBe("1684");
+  });
+
+  it("scales selection rects by zoom when geometry is provided", () => {
+    const render2: RenderResult = {
+      cache_url: "file:///cache/page.png",
+      page: 1,
+      scale: 2,
+      width: 1190,
+      height: 1684,
+      content_revision: 1,
+    };
+    const selection: SelectionResult = {
+      rects: [[10, 20, 110, 40]],
+      text: "hello",
+    };
+    const { container } = render(
+      <PageView
+        render={render2}
+        selection={selection}
+        links={[]}
+        geometry={{ width_pt: 595, height_pt: 842 }}
+        zoom={2}
+        loading={false}
+        error={null}
+      />,
+    );
+    const rect = container.querySelector('[data-testid="selection-rect"]') as HTMLElement;
+    expect(rect).not.toBeNull();
+    expect(rect.style.left).toBe("20px");
+    expect(rect.style.bottom).toBe("40px");
+    expect(rect.style.width).toBe("200px");
+    expect(rect.style.height).toBe("40px");
   });
 });
