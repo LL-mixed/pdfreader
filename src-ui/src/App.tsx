@@ -298,6 +298,7 @@ function App() {
    *  reader size from `readerSizeRef` (kept current by ContinuousView). */
   const handleFitPage = () => {
     if (!id || !activeTab) return;
+    userZoomedRef.current = true;
     const pageWidthPt = snapshot?.geometry.width_pt ?? 0;
     const pageHeightPt = snapshot?.geometry.height_pt ?? 0;
     if (pageWidthPt <= 0 || pageHeightPt <= 0) return;
@@ -318,6 +319,7 @@ function App() {
    *  button (not just from the ContinuousView open/resize callbacks). */
   const handleFitWidthButton = () => {
     if (!id || !activeTab) return;
+    userZoomedRef.current = true;
     handleFitWidth(readerSizeRef.current.width, snapshot?.geometry.width_pt ?? 0);
   };
 

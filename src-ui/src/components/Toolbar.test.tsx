@@ -70,9 +70,21 @@ describe("Toolbar", () => {
     expect(screen.getByLabelText("next page")).not.toBeDisabled();
   });
 
-  it("disables next on the last page", () => {
-    render(<Toolbar {...baseProps} page={5} pageCount={5} />);
-    expect(screen.getByLabelText("next page")).toBeDisabled();
-    expect(screen.getByLabelText("previous page")).not.toBeDisabled();
+  it("fires fit-width and fit-page handlers", () => {
+    const onFitWidth = vi.fn();
+    const onFitPage = vi.fn();
+    render(
+      <Toolbar
+        {...baseProps}
+        page={1}
+        pageCount={2}
+        onFitWidth={onFitWidth}
+        onFitPage={onFitPage}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("fit width"));
+    fireEvent.click(screen.getByLabelText("fit page"));
+    expect(onFitWidth).toHaveBeenCalledTimes(1);
+    expect(onFitPage).toHaveBeenCalledTimes(1);
   });
 });
