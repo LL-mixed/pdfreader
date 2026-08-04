@@ -5,7 +5,14 @@ pub mod session;
 
 use pdfreader_store::StorePaths;
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, State};
+
+/// File paths received via `RunEvent::Opened` before the frontend webview had
+/// finished loading and could register its `open-files` listener (the macOS
+/// cold-start race). The frontend drains this once its listener is up via the
+/// `get_pending_open_files` command. Guarded by a mutex; one-shot consumption
+/// (drain) so a path is never opened twice.
+pub type PendingOpenFiles = Mutex<Vec<String>>;
 
 /// Build the [`session::SessionRegistry`] backing the Tauri commands. Reads
 /// `PDFREADER_HOME` (falling back to `~/.pdfreader/`), as the CLI does.
@@ -15,11 +22,24 @@ pub fn build_registry() -> session::SessionRegistry {
     session::SessionRegistry::new(paths)
 }
 
+/// Frontend drain for [`PendingOpenFiles`]: returns the file paths that arrived
+/// via `RunEvent::Opened` before the webview had registered its listener, then
+/// clears the cache so they are opened exactly once. Outside macOS (or when no
+/// file was opened) it returns an empty vec.
+#[tauri::command]
+fn get_pending_open_files(state: State<'_, PendingOpenFiles>) -> Vec<String> {
+    state
+        .lock()
+        .map(|mut guard| std::mem::take(&mut *guard))
+        .unwrap_or_default()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage::<commands::Registry>(Mutex::new(build_registry()))
+        .manage::<PendingOpenFiles>(Mutex::new(Vec::new()))
         .register_uri_scheme_protocol("cache", |_app, request| -> tauri::http::Response<Vec<u8>> {
             // design.md:130-138,769 — serve rendered page bitmaps via an
             // opaque scoped protocol so the frontend never holds a real
@@ -57,6 +77,7 @@ pub fn run() {
             commands::open_external_url,
             commands::list_recent,
             commands::list_fonts,
+            get_pending_open_files,
         ])
         .setup(|app| {
             // On macOS, register the app bundle with Launch Services so it
@@ -93,7 +114,19 @@ pub fn run() {
                 })
                 .collect();
             if !paths.is_empty() {
-                let _ = app_handle.emit("open-files", paths);
+                // Two delivery paths guard the macOS cold-start race:
+                //  - emit here covers the warm case (app already running, the
+                //    webview has its `open-files` listener registered).
+                //  - caching into `PendingOpenFiles` covers the cold case, where
+                //    `RunEvent::Opened` fires before the webview finishes loading
+                //    and the emit above is lost (no listener yet). The frontend
+                //    drains this cache once via `get_pending_open_files`.
+                let _ = app_handle.emit("open-files", paths.clone());
+                if let Some(pending) = app_handle.try_state::<PendingOpenFiles>() {
+                    if let Ok(mut guard) = pending.lock() {
+                        guard.extend(paths);
+                    }
+                }
             }
         }
         if let tauri::RunEvent::ExitRequested { .. } = event {

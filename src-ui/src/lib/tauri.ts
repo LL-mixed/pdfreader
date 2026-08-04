@@ -29,6 +29,15 @@ export interface Location {
 export const openDocument = (path: string, page?: number) =>
   invoke<DocumentSessionSnapshot>("open_document", { path, page: page ?? null });
 
+/**
+ * Drain file paths that arrived via macOS `RunEvent::Opened` before the webview
+ * had registered its `open-files` listener (the cold-start race). The backend
+ * clears its cache on this call, so the same path is returned at most once.
+ * Returns an empty array outside macOS or when no file was double-clicked.
+ */
+export const getPendingOpenFiles = () =>
+  invoke<string[]>("get_pending_open_files");
+
 export const closeDocument = (documentId: string) =>
   invoke<CloseDocumentResult>("close_document", { documentId });
 

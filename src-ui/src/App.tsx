@@ -75,6 +75,13 @@ function App() {
     api.listFonts().then(setFonts).catch(() => setFonts([]));
   }, []);
 
+  // `open` is recreated whenever `state.tabs` changes (its `useCallback` deps
+  // include the tabs array). Mount-once effects that call `open` would otherwise
+  // capture a stale first render's `open` and miss later tab state, so they read
+  // it through this ref instead (drag-drop, and the macOS open-files handler).
+  const openRef = useRef(open);
+  openRef.current = open;
+
   // macOS "Open With" / double-click: the OS sends the PDF path as a
   // `open-files` event (forwarded by the Rust RunEvent::Opened handler).
   // Open each PDF in its own tab.
@@ -85,9 +92,20 @@ function App() {
         const { listen } = await import("@tauri-apps/api/event");
         unlisten = await listen<string[]>("open-files", (event) => {
           for (const p of event.payload) {
-            if (p.toLowerCase().endsWith(".pdf")) void open(p);
+            if (p.toLowerCase().endsWith(".pdf")) void openRef.current(p);
           }
         });
+        // Cold-start race: macOS fires `RunEvent::Opened` before the webview
+        // finishes loading, so the emit above reached no listener. The backend
+        // caches those paths; drain them now that our listener is registered.
+        try {
+          const pending = await api.getPendingOpenFiles();
+          for (const p of pending) {
+            if (p.toLowerCase().endsWith(".pdf")) void openRef.current(p);
+          }
+        } catch {
+          // Older backend without the command, or outside the Tauri shell.
+        }
       } catch {
         // Not in the Tauri shell (tests); no-op.
       }
@@ -121,14 +139,13 @@ function App() {
   // rejects and we skip wiring.
   //
   // The listener is registered ONCE (mount-only) and reads the latest `open`
-  // through a ref. Previously the effect depended on `open`, which is recreated
-  // whenever `state.tabs` changes; each drop mutated tabs → `open` changed →
-  // the effect re-ran and tried to clean up, but the async `unlisten` was still
-  // undefined at cleanup time, so stale listeners leaked. One drop then fired
-  // every accumulated listener, spawning many tabs and cascading until the app
-  // crashed (Bug 4). The ref + mount-once pattern keeps exactly one listener.
-  const openRef = useRef(open);
-  openRef.current = open;
+  // through `openRef` (declared above, near the open-files effect). Previously
+  // the effect depended on `open`, which is recreated whenever `state.tabs`
+  // changes; each drop mutated tabs → `open` changed → the effect re-ran and
+  // tried to clean up, but the async `unlisten` was still undefined at cleanup
+  // time, so stale listeners leaked. One drop then fired every accumulated
+  // listener, spawning many tabs and cascading until the app crashed (Bug 4).
+  // The ref + mount-once pattern keeps exactly one listener.
   const openingPathsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     // Drag-and-drop file opening is a desktop affordance; on Android there is
