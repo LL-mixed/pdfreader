@@ -621,20 +621,14 @@ export function useTabs() {
       updateTab(id, { zoom: next });
       persistPatch(id, { zoom: next });
       const { first, last } = tab.visibleRange;
-      // Clear the stale-zoom bitmaps so the visible pages re-render at the new
-      // zoom, then fire a bounded-concurrency preview pass without awaiting —
-      // awaiting would block the caller and freeze the UI (Tauri dispatches IPC
-      // responses on the main thread). The high-res upgrade is scheduled by the
-      // preview pass itself (and re-armed by setVisibleRange on the re-render).
+      // Zoom is a global reading property: every page must be re-rendered at
+      // the new scale. Clearing only the visible range leaves stale bitmaps on
+      // other pages, so scrolling reveals pages still at the old zoom.
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {
           if (t.id !== id) return t;
-          const renders = { ...t.renders };
-          for (let p = first; p <= last; p++) {
-            if (p >= 1 && p <= t.snapshot.page_count) delete renders[p];
-          }
-          return { ...t, renders };
+          return { ...t, renders: {} };
         }),
       }));
       void rerangePreview(id, first, last, next, tab.background, tab.foreground);

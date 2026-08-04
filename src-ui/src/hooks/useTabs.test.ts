@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { previewDprMultiplier } from "../lib/tauri";
 
 const invoke = vi.fn();
 
@@ -176,6 +177,49 @@ describe("useTabs", () => {
     expect(renderCalls.length).toBeGreaterThanOrEqual(1);
     for (const call of renderCalls) {
       expect((call[1] as { background: string }).background).toBe("#FF0000");
+    }
+  });
+
+  it("clears all page renders when setZoom is called so every page uses the new zoom", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") return Promise.resolve(render1);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "settings_set") return Promise.resolve(snapshot);
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    const id = result.current.state.tabs[0].id;
+
+    // Pre-render pages 1..3 so we can verify the cache is cleared globally.
+    act(() => {
+      result.current.setVisibleRange(id, 1, 3);
+    });
+    await waitFor(() => expect(Object.keys(result.current.state.tabs[0].renders).length).toBe(3));
+
+    invoke.mockClear();
+    act(() => {
+      void result.current.setZoom(id, 2);
+    });
+
+    // All cached renders must be dropped immediately so scrolling does not show
+    // stale-zoom pages.
+    await waitFor(() => expect(Object.keys(result.current.state.tabs[0].renders).length).toBe(0));
+    expect(result.current.state.tabs[0].zoom).toBe(2);
+
+    // The visible range is re-rendered at the new zoom in the background.
+    // The IPC scale is zoom × previewDprMultiplier(zoom) because previewDprMultiplier
+    // caps the preview resolution for fast first paint.
+    await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === "render_page")).toBe(true));
+    const renderCalls = invoke.mock.calls.filter((c) => c[0] === "render_page");
+    const expectedScale = 2 * previewDprMultiplier(2);
+    for (const call of renderCalls) {
+      expect((call[1] as { scale: number }).scale).toBe(expectedScale);
     }
   });
 
