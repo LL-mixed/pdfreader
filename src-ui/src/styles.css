@@ -251,11 +251,20 @@ select {
   margin-left: 0;
 }
 
-/* The Menu button sits at the right edge of the tab bar (mobile), so anchor
- * the dropdown to the right (grow leftward), matching the desktop layout. */
+/* The Menu button sits at the right edge of the tab bar (mobile). The panel
+ * CANNOT stay position:absolute under .menu, because .tab-bar has
+ * overflow:auto (for horizontal tab scrolling) and would clip the panel the
+ * moment it overflows the 1-line tab row — the button turns blue (its pressed
+ * style) but the panel never appears. Use position:fixed so the panel escapes
+ * the tab-bar's clipping context and anchors to the viewport, just below the
+ * tab bar (status-bar inset + tab row height), growing leftward from the right
+ * edge. */
 .app.mobile .menu-panel {
+  position: fixed;
+  top: calc(max(48px, env(safe-area-inset-top)) + 34px + 6px);
   left: auto;
-  right: 0;
+  right: 8px;
+  z-index: 60;
 }
 
 /* ---------- Mobile (Android) sidebar -------------------------------- */
