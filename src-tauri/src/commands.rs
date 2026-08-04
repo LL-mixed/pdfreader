@@ -288,3 +288,54 @@ pub fn list_fonts() -> CommandResult<Vec<String>> {
         .map(|s| s.to_string())
         .collect())
 }
+
+/// Resolve a `content://` URI (Android SAF picker result) into a real
+/// filesystem path the pdfium-backed `Document::open` can read. The mobile
+/// picker plugin streams the URI's bytes into a persistent cache file and
+/// returns its path; the frontend then opens that path via the normal
+/// `open_document` / `useTabs.open` flow. On desktop this is a no-op (the
+/// dialog plugin already returns a filesystem path there), returning the
+/// input unchanged.
+#[tauri::command]
+pub fn resolve_pdf_uri<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    uri: String,
+) -> CommandResult<String> {
+    #[cfg(target_os = "android")]
+    {
+        let picker = pdfreader_android_picker::picker(&app).ok_or_else(|| {
+            CommandError::internal("android picker plugin not registered")
+        })?;
+        picker
+            .copy_uri_to_cache(&uri)
+            .map_err(|e| CommandError::internal(format!("{e}")))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(uri)
+    }
+}
+
+/// Show the SAF PDF picker (Android only) and return a cache file path for the
+/// chosen document. The picker + content-URI copy happen in one Kotlin command
+/// (`pickPdf`), working around `tauri-plugin-dialog`'s lazy launcher
+/// registration crash (tauri#15506). Returns a path the frontend opens via the
+/// normal `open_document` flow. On desktop this is unsupported — there the
+/// dialog plugin is used directly.
+#[tauri::command]
+pub fn pick_pdf<R: tauri::Runtime>(app: AppHandle<R>) -> CommandResult<String> {
+    #[cfg(target_os = "android")]
+    {
+        match pdfreader_android_picker::pick_pdf(&app) {
+            Some(Ok(path)) => Ok(path),
+            Some(Err(e)) => Err(CommandError::internal(format!("{e}"))),
+            None => Err(CommandError::internal("android picker plugin not registered")),
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Err(CommandError::internal("pick_pdf is Android-only"))
+    }
+}

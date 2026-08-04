@@ -1,5 +1,6 @@
 package com.pdfreader
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -8,10 +9,16 @@ import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.pdfreader.picker.PdfPickerHost
+import com.pdfreader.picker.PdfPickerPlugin
 
-class MainActivity : TauriActivity() {
+class MainActivity : TauriActivity(), PdfPickerHost {
+
   companion object {
     init {
       // Pre-load the bundled PDFium native library so Rust's pdfium-render can
@@ -22,6 +29,40 @@ class MainActivity : TauriActivity() {
       System.loadLibrary("pdfium")
     }
   }
+
+  // SAF picker: the ActivityResultLauncher MUST be registered before the
+  // activity reaches STARTED, so it is created as a property initialized at
+  // construction (registerForActivityResult is called during construction,
+  // before onCreate completes). This is why we host it here rather than in the
+  // Tauri plugin — the plugin registers lazily and crashes on some Android
+  // versions (tauri#15506). The pending Invoke is resolved when the user picks
+  // (or cancels) a file.
+  private var pendingPickInvoke: Invoke? = null
+  private val pdfPickerLauncher =
+    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result: ActivityResult ->
+      val invoke = pendingPickInvoke
+      pendingPickInvoke = null
+      if (invoke == null) return@registerForActivityResult
+      when (result.resultCode) {
+        Activity.RESULT_OK -> {
+          val uri: Uri? = result.data?.data
+          if (uri == null) {
+            invoke.reject("No file selected")
+            return@registerForActivityResult
+          }
+          try {
+            val path = PdfPickerPlugin.copyUriToFile(this, uri)
+            val ret = JSObject()
+            ret.put("path", path)
+            invoke.resolve(ret)
+          } catch (ex: Exception) {
+            invoke.reject("Failed to copy picked file: ${ex.message}")
+          }
+        }
+        Activity.RESULT_CANCELED -> invoke.reject("cancelled")
+        else -> invoke.reject("Picker failed (code ${result.resultCode})")
+      }
+    }
 
   // registerForActivityResult must be called before STARTED (i.e. during or
   // before onCreate), so the launcher is created as a property initialized at
@@ -40,6 +81,17 @@ class MainActivity : TauriActivity() {
           .show()
       }
     }
+
+  /** [PdfPickerHost]: launch the SAF picker, resolving `invoke` with the path. */
+  override fun requestPdfPicker(invoke: Invoke, intent: Intent) {
+    pendingPickInvoke = invoke
+    try {
+      pdfPickerLauncher.launch(intent)
+    } catch (ex: Exception) {
+      pendingPickInvoke = null
+      invoke.reject("Unable to launch file picker: ${ex.message}")
+    }
+  }
 
   /** True when the app holds the "All files access" special permission
    *  (MANAGE_EXTERNAL_STORAGE). On API < R the concept does not exist and

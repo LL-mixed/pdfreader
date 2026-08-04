@@ -38,6 +38,23 @@ export const openDocument = (path: string, page?: number) =>
 export const getPendingOpenFiles = () =>
   invoke<string[]>("get_pending_open_files");
 
+/**
+ * Resolve a `content://` URI (Android SAF picker result from `pickPdf`) into a
+ * real filesystem path the backend can open. On Android the mobile picker
+ * plugin copies the URI's bytes into a persistent cache file and returns its
+ * path; on desktop this is a passthrough (the dialog already returns a path).
+ */
+export const resolvePdfUri = (uri: string) =>
+  invoke<string>("resolve_pdf_uri", { uri });
+
+/**
+ * Show the SAF PDF picker (Android) and return a cache file path for the chosen
+ * document. Replaces the `plugin-dialog` picker on Android, which crashes with
+ * an unregistered ActivityResultLauncher (tauri#15506). Desktop callers should
+ * use `pickPdf` instead.
+ */
+export const pickPdfAndroid = () => invoke<string>("pick_pdf");
+
 export const closeDocument = (documentId: string) =>
   invoke<CloseDocumentResult>("close_document", { documentId });
 

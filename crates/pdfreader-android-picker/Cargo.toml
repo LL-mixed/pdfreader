@@ -1,0 +1,25 @@
+[package]
+name = "pdfreader-android-picker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Tauri mobile plugin: copy a content:// URI (SAF picker result) into a cache file path"
+
+# Tauri mobile plugins must declare `links` matching the crate name and ship a
+# build.rs so cargo-tauri can discover and register the Android library module.
+links = "pdfreader-android-picker"
+build = "build.rs"
+
+[dependencies]
+serde = "=1.0.228"
+serde_json = "=1.0.150"
+tauri = { version = "=2.11.5", features = [] }
+thiserror = "=2.0.18"
+
+[build-dependencies]
+tauri-plugin = { version = "=2.5.0", features = ["build"] }
+
+[lints]
+workspace = true

@@ -220,8 +220,15 @@ function App() {
 
   const handlePick = async () => {
     try {
-      const picked = await api.pickPdf();
-      if (picked) void open(picked);
+      // Android: the `plugin-dialog` SAF picker crashes on launch with an
+      // unregistered ActivityResultLauncher (tauri#15506), so use the dedicated
+      // `pick_pdf` command which shows the picker via an eagerly-registered
+      // launcher and returns a cache file path in one shot. Desktop uses the
+      // native dialog directly.
+      const path = api.isAndroid()
+        ? await api.pickPdfAndroid()
+        : await api.pickPdf();
+      if (path) void open(path);
     } catch {
       // Dialog plugin unavailable; the path text input still works.
     }

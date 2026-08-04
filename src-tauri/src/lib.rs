@@ -40,6 +40,7 @@ fn get_pending_open_files(state: State<'_, PendingOpenFiles>) -> Vec<String> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(pdfreader_android_picker::init())
         .manage::<commands::Registry>(Mutex::new(build_registry()))
         .manage::<PendingOpenFiles>(Mutex::new(Vec::new()))
         .register_uri_scheme_protocol("cache", |_app, request| -> tauri::http::Response<Vec<u8>> {
@@ -79,6 +80,8 @@ pub fn run() {
             commands::open_external_url,
             commands::list_recent,
             commands::list_fonts,
+            commands::resolve_pdf_uri,
+            commands::pick_pdf,
             get_pending_open_files,
         ])
         .setup(|app| {
