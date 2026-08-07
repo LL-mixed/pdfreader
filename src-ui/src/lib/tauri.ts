@@ -87,6 +87,13 @@ export const renderDevicePixelRatio = (): number =>
  * paint is fast on every device. The high-res upgrade later replaces it.
  */
 export const previewDprMultiplier = (zoom: number): number => {
+  // Desktop readers must never stretch a low-resolution preview across a
+  // Retina-sized page. WebKit can keep that preview mounted even after a
+  // full-resolution cache entry has been produced, which makes PDF text look
+  // visibly softer than the DOM outline. Desktop rendering therefore targets
+  // full DPR from the first paint. Android keeps the capped preview because
+  // its slower devices need the progressive path for responsive scrolling.
+  if (!isAndroid()) return renderDevicePixelRatio();
   // Effective scale for the preview = zoom × multiplier. Cap it at 1.0 so the
   // preview never renders more pixels than a scale-1 page (~0.5 MP for A4).
   return zoom > 0 ? Math.min(1, 1 / zoom) : 1;

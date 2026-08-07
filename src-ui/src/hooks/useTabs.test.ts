@@ -3,13 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { previewDprMultiplier } from "../lib/tauri";
 
 const invoke = vi.fn();
+const eventListeners = new Map<
+  string,
+  (event: { payload: unknown }) => void
+>();
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...args),
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn().mockResolvedValue(0),
+  listen: vi.fn(
+    (event: string, callback: (event: { payload: unknown }) => void) => {
+      eventListeners.set(event, callback);
+      return Promise.resolve(() => {});
+    },
+  ),
 }));
 
 import { useTabs } from "./useTabs";
@@ -42,9 +51,12 @@ const render1: RenderResult = {
 
 beforeEach(() => {
   invoke.mockReset();
+  eventListeners.clear();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -79,6 +91,288 @@ describe("useTabs", () => {
     await waitFor(() => expect(result.current.state.tabs[0].pending).toBeFalsy());
     expect(result.current.state.tabs[0].snapshot?.document_id).toBe("doc-1");
     expect(result.current.state.tabs[0].render).toEqual(render1);
+  });
+
+  it("renders a newly opened desktop page at full device resolution", async () => {
+    vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        const { scale } = args as { scale: number };
+        return Promise.resolve({
+          ...render1,
+          cache_url: `cache://localhost/doc-1/page-1-scale-${scale}.png`,
+          scale,
+          width: Math.round(595 * scale),
+          height: Math.round(842 * scale),
+        });
+      }
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+
+    await waitFor(() => expect(result.current.state.tabs[0].render?.scale).toBe(2));
+    const scales = invoke.mock.calls
+      .filter((call) => call[0] === "render_page")
+      .map((call) => (call[1] as { scale: number }).scale);
+    expect(scales).toEqual([2]);
+  });
+
+  it("keeps an in-flight high-resolution upgrade across document id migration", async () => {
+    vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
+    const transientSnapshot = {
+      ...snapshot,
+      document_id: "transient:doc-1",
+    };
+    let resolvePreview!: (render: RenderResult) => void;
+    const previewPromise = new Promise<RenderResult>((resolve) => {
+      resolvePreview = resolve;
+    });
+    let renderCount = 0;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "open_document") return Promise.resolve(transientSnapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        renderCount += 1;
+        if (renderCount === 1) return previewPromise;
+        const { scale } = args as { scale: number };
+        return Promise.resolve({
+          ...render1,
+          cache_url: `cache://localhost/stable/page-1-scale-${scale}.png`,
+          scale,
+          width: Math.round(595 * scale),
+          height: Math.round(842 * scale),
+        });
+      }
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    let openPromise!: Promise<DocumentSessionSnapshot | null>;
+    act(() => {
+      openPromise = result.current.open("/tmp/x.pdf");
+    });
+    await waitFor(() => {
+      expect(result.current.state.tabs[0]?.id).toBe("transient:doc-1");
+    });
+
+    act(() => {
+      eventListeners.get("document:identity_changed")?.({
+        payload: {
+          old_document_id: "transient:doc-1",
+          new_document_id: "sha256:stable-doc-1",
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.state.tabs[0]?.id).toBe("sha256:stable-doc-1");
+    });
+
+    await act(async () => {
+      resolvePreview({
+        ...render1,
+        cache_url: "cache://localhost/stable/page-1-scale-2.png",
+        scale: 2,
+        width: 1190,
+        height: 1684,
+      });
+      await openPromise;
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.tabs[0]?.render?.scale).toBe(2);
+    });
+    expect(result.current.state.tabs[0]?.renders[1]?.scale).toBe(2);
+  });
+
+  it("finishes opening when identity changes before the first render returns", async () => {
+    vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
+    const transientSnapshot = {
+      ...snapshot,
+      document_id: "transient:doc-1",
+    };
+    let identityEmitted = false;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "open_document") return Promise.resolve(transientSnapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        if (!identityEmitted) {
+          identityEmitted = true;
+          eventListeners.get("document:identity_changed")?.({
+            payload: {
+              old_document_id: "transient:doc-1",
+              new_document_id: "sha256:stable-doc-1",
+            },
+          });
+        }
+        const { scale } = args as { scale: number };
+        return Promise.resolve({
+          ...render1,
+          cache_url: `cache://localhost/stable/page-1-scale-${scale}.png`,
+          scale,
+          width: Math.round(595 * scale),
+          height: Math.round(842 * scale),
+        });
+      }
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await waitFor(() => {
+      expect(eventListeners.has("document:identity_changed")).toBe(true);
+    });
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.tabs[0]?.loading).toBe(false);
+    });
+    expect(result.current.state.tabs[0]?.id).toBe("sha256:stable-doc-1");
+    expect(result.current.state.tabs[0]?.snapshot.document_id).toBe(
+      "sha256:stable-doc-1",
+    );
+    expect(result.current.state.tabs[0]?.render?.scale).toBe(2);
+  });
+
+  it("renders the current page at full DPR when a stale id requests fit-width", async () => {
+    vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
+    const transientSnapshot = {
+      ...snapshot,
+      document_id: "transient:doc-1",
+    };
+    let identityEmitted = false;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "open_document") return Promise.resolve(transientSnapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "settings_set") return Promise.resolve(snapshot);
+      if (cmd === "render_page") {
+        if (!identityEmitted) {
+          identityEmitted = true;
+          eventListeners.get("document:identity_changed")?.({
+            payload: {
+              old_document_id: "transient:doc-1",
+              new_document_id: "sha256:stable-doc-1",
+            },
+          });
+        }
+        const { page, scale } = args as { page: number; scale: number };
+        return Promise.resolve({
+          ...render1,
+          cache_url: `cache://localhost/stable/page-${page}-scale-${scale}.png`,
+          page,
+          scale,
+          width: Math.round(595 * scale),
+          height: Math.round(842 * scale),
+        });
+      }
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await waitFor(() => {
+      expect(eventListeners.has("document:identity_changed")).toBe(true);
+    });
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    invoke.mockClear();
+
+    act(() => {
+      result.current.setZoom("transient:doc-1", 1.5);
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.tabs[0]?.zoom).toBe(1.5);
+      expect(result.current.state.tabs[0]?.renders[1]?.scale).toBe(3);
+    });
+    const renderScales = invoke.mock.calls
+      .filter((call) => call[0] === "render_page")
+      .map((call) => (call[1] as { scale: number }).scale);
+    expect(renderScales).toContain(3);
+  });
+
+  it("re-arms the high-resolution upgrade after slow lazy previews finish", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Linux; Android 15)",
+    );
+    const previewResolvers = new Map<number, () => void>();
+    let delayLazyPreviews = false;
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        const { page, scale } = args as { page: number; scale: number };
+        const rendered = {
+          ...render1,
+          cache_url: `cache://localhost/doc-1/page-${page}-scale-${scale}.png`,
+          page,
+          scale,
+          width: Math.round(595 * scale),
+          height: Math.round(842 * scale),
+        };
+        if (delayLazyPreviews && page > 1 && scale === 1) {
+          return new Promise<RenderResult>((resolve) => {
+            previewResolvers.set(page, () => resolve(rendered));
+          });
+        }
+        return Promise.resolve(rendered);
+      }
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    delayLazyPreviews = true;
+    invoke.mockClear();
+
+    act(() => {
+      result.current.setVisibleRange("doc-1", 1, 3);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(
+      invoke.mock.calls.some(
+        (call) =>
+          call[0] === "render_page" &&
+          (call[1] as { page: number; scale: number }).page === 2 &&
+          (call[1] as { page: number; scale: number }).scale === 2,
+      ),
+    ).toBe(false);
+
+    await act(async () => {
+      previewResolvers.get(2)?.();
+      previewResolvers.get(3)?.();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+      await Promise.resolve();
+    });
+
+    expect(
+      invoke.mock.calls.some(
+        (call) =>
+          call[0] === "render_page" &&
+          (call[1] as { page: number; scale: number }).page === 2 &&
+          (call[1] as { page: number; scale: number }).scale === 2,
+      ),
+    ).toBe(true);
   });
 
   it("surfaces an error when open_document fails", async () => {
@@ -181,6 +475,7 @@ describe("useTabs", () => {
   });
 
   it("clears all page renders when setZoom is called so every page uses the new zoom", async () => {
+    vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
     invoke.mockImplementation((cmd: string) => {
       if (cmd === "open_document") return Promise.resolve(snapshot);
       if (cmd === "get_outline") return Promise.resolve([]);
@@ -212,12 +507,20 @@ describe("useTabs", () => {
     await waitFor(() => expect(Object.keys(result.current.state.tabs[0].renders).length).toBe(0));
     expect(result.current.state.tabs[0].zoom).toBe(2);
 
-    // The visible range is re-rendered at the new zoom in the background.
-    // The IPC scale is zoom × previewDprMultiplier(zoom) because previewDprMultiplier
-    // caps the preview resolution for fast first paint.
-    await waitFor(() => expect(invoke.mock.calls.some((c) => c[0] === "render_page")).toBe(true));
+    // Desktop visible pages render directly at full DPR; no stretched preview
+    // is allowed into state.
+    await waitFor(() =>
+      expect(
+        invoke.mock.calls.some(
+          (c) =>
+            c[0] === "render_page" &&
+            (c[1] as { scale: number }).scale === 4,
+        ),
+      ).toBe(true),
+    );
     const renderCalls = invoke.mock.calls.filter((c) => c[0] === "render_page");
     const expectedScale = 2 * previewDprMultiplier(2);
+    expect(expectedScale).toBe(4);
     for (const call of renderCalls) {
       expect((call[1] as { scale: number }).scale).toBe(expectedScale);
     }

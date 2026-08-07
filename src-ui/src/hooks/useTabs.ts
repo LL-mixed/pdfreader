@@ -125,6 +125,9 @@ export function useTabs() {
   const fgRefs = useRef<FgMap>({});
   const debounceRefs = useRef<DebounceMap>({});
   const upgradedRefs = useRef<UpgradedMap>({});
+  /** Transient ids are replaced with content-hash ids after open. Async work
+   *  must resolve through this map before it writes frontend state. */
+  const documentIdAliasesRef = useRef<Record<string, string>>({});
   /** Debounce timer for triggering the high-res upgrade after scroll settles. */
   const upgradeTimers = useRef<DebounceMap>({});
   /** Mirror of `state.tabs` kept current on every render, so timer callbacks
@@ -134,6 +137,25 @@ export function useTabs() {
   tabsRef.current = state.tabs;
   const pendingIdRef = useRef(0);
 
+  const resolveDocumentId = useCallback((id: string): string => {
+    let resolved = id;
+    const aliases = documentIdAliasesRef.current;
+    while (aliases[resolved] && aliases[resolved] !== resolved) {
+      resolved = aliases[resolved];
+    }
+    return resolved;
+  }, []);
+
+  const findTabByDocumentId = useCallback(
+    (tabs: TabState[], id: string): TabState | undefined => {
+      const currentId = resolveDocumentId(id);
+      return tabs.find(
+        (tab) => resolveDocumentId(tab.id) === currentId,
+      );
+    },
+    [resolveDocumentId],
+  );
+
   const activeTab = state.tabs.find((t) => t.id === state.activeId) ?? null;
 
   const setActive = useCallback((id: string) => {
@@ -142,12 +164,28 @@ export function useTabs() {
 
   const updateTab = useCallback(
     (id: string, patch: Partial<TabState>) => {
+      const currentId = resolveDocumentId(id);
       setState((prev) => ({
         ...prev,
-        tabs: prev.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        tabs: prev.tabs.map((t) => {
+          if (resolveDocumentId(t.id) !== currentId) return t;
+          return {
+            ...t,
+            ...patch,
+            id: currentId,
+            snapshot: {
+              ...(patch.snapshot ?? t.snapshot),
+              document_id: currentId,
+            },
+          };
+        }),
+        activeId:
+          prev.activeId && resolveDocumentId(prev.activeId) === currentId
+            ? currentId
+            : prev.activeId,
       }));
     },
-    [],
+    [resolveDocumentId],
   );
 
   /** Render a single page and merge it into the renders/links maps.
@@ -185,33 +223,51 @@ export function useTabs() {
       const links = await api
         .getLinks(id, page)
         .catch(() => [] as LinkAnnotation[]);
+      // Stable identity can replace `id` while the render is in flight.
+      const currentId = resolveDocumentId(id);
       // Drop renders requested at a zoom/background/foreground the user has
       // since moved away from (zoom race + bg/fg re-render races).
-      const desired = zoomRefs.current[id];
-      const desiredBg = bgRefs.current[id];
-      const desiredFg = fgRefs.current[id];
+      const desired = zoomRefs.current[currentId];
+      const desiredBg = bgRefs.current[currentId];
+      const desiredFg = fgRefs.current[currentId];
       if (desired !== undefined && Math.abs(desired - scale) > 1e-6) return;
       if (desiredBg !== undefined && desiredBg !== background) return;
       if (desiredFg !== undefined && desiredFg !== (foreground ?? null)) return;
-      // A full-resolution render marks the page upgraded; a preview (dpr=1)
-      // leaves it un-upgraded so the settle timer can promote it later.
-      if (dprMultiplier === undefined) {
-        upgradedRefs.current[id]?.add(page);
+      // A full-resolution render marks the page upgraded. On a DPR=1 display,
+      // a preview multiplier of 1 is already full resolution and must not cause
+      // a redundant second render.
+      const isFullResolution =
+        dprMultiplier === undefined ||
+        dprMultiplier >= api.renderDevicePixelRatio();
+      if (isFullResolution) {
+        upgradedRefs.current[currentId]?.add(page);
       }
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {
-          if (t.id !== id) return t;
+          if (resolveDocumentId(t.id) !== currentId) return t;
+          // A preview and its high-resolution upgrade can overlap. Once the
+          // full render has landed, never let a slower preview downgrade the
+          // page back to a blurry bitmap.
+          if (!isFullResolution && upgradedRefs.current[currentId]?.has(page)) return t;
           const renders = { ...t.renders, [page]: render };
           const linksByPage = { ...t.linksByPage, [page]: links };
           // Keep the current-page mirror in sync when it changes.
           const renderMirror = renders[t.currentPage] ?? t.render;
           const linksMirror = linksByPage[t.currentPage] ?? t.links;
-          return { ...t, renders, linksByPage, render: renderMirror, links: linksMirror };
+          return {
+            ...t,
+            id: currentId,
+            snapshot: { ...t.snapshot, document_id: currentId },
+            renders,
+            linksByPage,
+            render: renderMirror,
+            links: linksMirror,
+          };
         }),
       }));
     },
-    [],
+    [resolveDocumentId],
   );
 
   const open = useCallback(
@@ -311,6 +367,23 @@ export function useTabs() {
             linksByPage: { [tab.snapshot.current_page]: links },
             loading: false,
           });
+          // The first-page preview is not enough on a Retina/high-DPR display.
+          // Upgrade it directly after first paint instead of relying on a
+          // visible-range timer that may have fired before the preview landed.
+          const previewMultiplier = api.previewDprMultiplier(tab.zoom);
+          if (previewMultiplier >= api.renderDevicePixelRatio()) {
+            upgradedRefs.current[tab.id]?.add(tab.snapshot.current_page);
+          } else {
+            void renderPageInto(
+              tab.id,
+              tab.snapshot.current_page,
+              tab.zoom,
+              tab.background,
+              tab.foreground,
+            ).catch(() => {
+              /* keep the preview if the high-resolution pass fails */
+            });
+          }
 
           // Lazy rendering: only render pages near the viewport. The rest will
           // be rendered on demand as the user scrolls (via setVisibleRange →
@@ -389,11 +462,14 @@ export function useTabs() {
 
   const persistPatch = useCallback(
     (id: string, patch: Partial<TabState> & { zoom?: number }) => {
-      updateTab(id, patch);
-      if (debounceRefs.current[id]) clearTimeout(debounceRefs.current[id]);
-      debounceRefs.current[id] = setTimeout(() => {
-        void api.settingsSet(id, {
-          zoom: patch.zoom ?? zoomRefs.current[id],
+      const currentId = resolveDocumentId(id);
+      updateTab(currentId, patch);
+      if (debounceRefs.current[currentId]) {
+        clearTimeout(debounceRefs.current[currentId]);
+      }
+      debounceRefs.current[currentId] = setTimeout(() => {
+        void api.settingsSet(currentId, {
+          zoom: patch.zoom ?? zoomRefs.current[currentId],
           theme: patch.theme,
           background: patch.background,
           foreground: patch.foreground,
@@ -403,7 +479,7 @@ export function useTabs() {
         });
       }, 500);
     },
-    [updateTab],
+    [resolveDocumentId, updateTab],
   );
 
   /** Render pages in [first, last] that are not yet rendered, with bounded
@@ -425,7 +501,7 @@ export function useTabs() {
    *  stops. On a DPR=1 display the preview already IS full resolution, so the
    *  upgrade is a no-op (dprMultiplier 1 === full dpr). */
   const renderRange = useCallback(
-    (id: string, first: number, last: number, tab: TabState) => {
+    async (id: string, first: number, last: number, tab: TabState) => {
       const pages: number[] = [];
       for (let p = first; p <= last; p++) {
         if (p < 1 || p > tab.snapshot.page_count) continue;
@@ -435,30 +511,30 @@ export function useTabs() {
       if (pages.length === 0) return;
       const CONCURRENCY = 3;
       let nextIdx = 0;
-      const renderNext = (): void => {
-        const idx = nextIdx++;
-        if (idx >= pages.length) return;
-        // Phase 1: low-res preview (capped multiplier). Fast first paint.
-        void renderPageInto(
-          id,
-          pages[idx],
-          tab.zoom,
-          tab.background,
-          tab.foreground,
-          api.previewDprMultiplier(tab.zoom),
-        )
-          .catch(() => {
+      const renderNext = async (): Promise<void> => {
+        while (true) {
+          const idx = nextIdx++;
+          if (idx >= pages.length) return;
+          // Phase 1: low-res preview (capped multiplier). Fast first paint.
+          await renderPageInto(
+            id,
+            pages[idx],
+            tab.zoom,
+            tab.background,
+            tab.foreground,
+            api.previewDprMultiplier(tab.zoom),
+          ).catch(() => {
             /* leave placeholder */
-          })
-          .finally(renderNext);
+          });
+        }
       };
-      for (let i = 0; i < CONCURRENCY && i < pages.length; i++) {
-        renderNext();
-      }
+      await Promise.all(
+        Array.from(
+          { length: Math.min(CONCURRENCY, pages.length) },
+          () => renderNext(),
+        ),
+      );
     },
-    // renderPageInto is used inside; the linter may flag it as unnecessary
-    // because it's a stable useCallback, but we keep it for correctness.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [renderPageInto],
   );
 
@@ -474,13 +550,14 @@ export function useTabs() {
    *  The other pages stay at preview quality and get upgraded when scrolled to. */
   const upgradeVisibleRange = useCallback(
     (id: string, first: number, last: number) => {
-      const upgraded = upgradedRefs.current[id];
+      const currentId = resolveDocumentId(id);
+      const upgraded = upgradedRefs.current[currentId];
       if (!upgraded) return; // tab closed / not open
       // Read the LATEST tab state via the ref — this runs from a setTimeout
       // callback, so the closed-over `state.tabs` would be the snapshot from
       // when the timer was scheduled (possibly before previews landed), making
       // every page look unrendered and skipping the upgrade.
-      const tab = tabsRef.current.find((t) => t.id === id);
+      const tab = findTabByDocumentId(tabsRef.current, currentId);
       if (!tab) return;
       // Centre on the page the user is actually reading; upgrade at most it
       // plus one neighbour rather than the whole pre-render window.
@@ -504,7 +581,13 @@ export function useTabs() {
       const upgradeNext = (): void => {
         const idx = nextIdx++;
         if (idx >= pages.length) return;
-        void renderPageInto(id, pages[idx], tab.zoom, tab.background, tab.foreground)
+        void renderPageInto(
+          currentId,
+          pages[idx],
+          tab.zoom,
+          tab.background,
+          tab.foreground,
+        )
           .catch(() => {
             /* keep the preview */
           })
@@ -514,7 +597,7 @@ export function useTabs() {
         upgradeNext();
       }
     },
-    [renderPageInto],
+    [findTabByDocumentId, renderPageInto, resolveDocumentId],
   );
 
   /** Re-render the pages in [first,last] at the given zoom/bg/fg as low-res
@@ -533,9 +616,10 @@ export function useTabs() {
       background: string,
       foreground: string | null,
     ) => {
-      const upgraded = upgradedRefs.current[id];
+      const currentId = resolveDocumentId(id);
+      const upgraded = upgradedRefs.current[currentId];
       if (!upgraded) return;
-      const tab = tabsRef.current.find((t) => t.id === id);
+      const tab = findTabByDocumentId(tabsRef.current, currentId);
       if (!tab) return;
       const pages: number[] = [];
       for (let p = first; p <= last; p++) {
@@ -554,14 +638,14 @@ export function useTabs() {
         const idx = nextIdx++;
         if (idx >= pages.length) {
           // All previews landed — schedule the high-res upgrade.
-          window.clearTimeout(upgradeTimers.current[id]);
-          upgradeTimers.current[id] = window.setTimeout(() => {
-            upgradeVisibleRange(id, first, last);
+          window.clearTimeout(upgradeTimers.current[currentId]);
+          upgradeTimers.current[currentId] = window.setTimeout(() => {
+            upgradeVisibleRange(currentId, first, last);
           }, 400);
           return;
         }
         void renderPageInto(
-          id,
+          currentId,
           pages[idx],
           zoom,
           background,
@@ -577,17 +661,23 @@ export function useTabs() {
         renderNext();
       }
     },
-    [renderPageInto, upgradeVisibleRange],
+    [
+      findTabByDocumentId,
+      renderPageInto,
+      resolveDocumentId,
+      upgradeVisibleRange,
+    ],
   );
 
   /** Called when the viewport scrolls to a new set of visible pages. Updates
    *  the visible range and triggers rendering of any unrendered pages in it. */
   const setVisibleRange = useCallback(
     (id: string, first: number, last: number) => {
+      const currentId = resolveDocumentId(id);
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {
-          if (t.id !== id) return t;
+          if (resolveDocumentId(t.id) !== currentId) return t;
           if (
             t.visibleRange.first === first &&
             t.visibleRange.last === last
@@ -597,29 +687,45 @@ export function useTabs() {
         }),
       }));
       // Render pages in the new range (reads tab from state for current
-      // zoom/bg/fg — use a microtask to get the updated state).
-      const tab = state.tabs.find((t) => t.id === id);
-      if (tab) renderRange(id, first, last, tab);
+      // zoom/bg/fg).
+      const tab = findTabByDocumentId(state.tabs, currentId);
       // Debounce the high-res upgrade: only promote pages to full DPR once the
       // visible range has been stable for a beat, so continuous scrolling does
       // not fire expensive full-resolution renders that would immediately be
       // scrolled away.
-      window.clearTimeout(upgradeTimers.current[id]);
-      upgradeTimers.current[id] = window.setTimeout(() => {
-        upgradeVisibleRange(id, first, last);
-      }, 400);
+      const scheduleUpgrade = () => {
+        if (!upgradedRefs.current[currentId]) return;
+        window.clearTimeout(upgradeTimers.current[currentId]);
+        upgradeTimers.current[currentId] = window.setTimeout(() => {
+          upgradeVisibleRange(currentId, first, last);
+        }, 400);
+      };
+      scheduleUpgrade();
+      if (tab) {
+        // The first timer can fire while slow previews are still rendering.
+        // Re-arm it after the whole preview batch settles so every displayed
+        // page gets a guaranteed path to full device-pixel resolution.
+        void renderRange(currentId, first, last, tab).finally(scheduleUpgrade);
+      }
     },
-    [state.tabs, renderRange, upgradeVisibleRange],
+    [
+      state.tabs,
+      findTabByDocumentId,
+      renderRange,
+      resolveDocumentId,
+      upgradeVisibleRange,
+    ],
   );
 
   const setZoom = useCallback(
     (id: string, zoom: number) => {
-      const tab = state.tabs.find((t) => t.id === id);
+      const currentId = resolveDocumentId(id);
+      const tab = findTabByDocumentId(state.tabs, currentId);
       if (!tab) return;
       const next = clampZoom(zoom);
-      zoomRefs.current[id] = next;
-      updateTab(id, { zoom: next });
-      persistPatch(id, { zoom: next });
+      zoomRefs.current[currentId] = next;
+      updateTab(currentId, { zoom: next });
+      persistPatch(currentId, { zoom: next });
       const { first, last } = tab.visibleRange;
       // Zoom is a global reading property: every page must be re-rendered at
       // the new scale. Clearing only the visible range leaves stale bitmaps on
@@ -627,13 +733,40 @@ export function useTabs() {
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {
-          if (t.id !== id) return t;
+          if (resolveDocumentId(t.id) !== currentId) return t;
           return { ...t, renders: {} };
         }),
       }));
-      void rerangePreview(id, first, last, next, tab.background, tab.foreground);
+      rerangePreview(
+        currentId,
+        first,
+        last,
+        next,
+        tab.background,
+        tab.foreground,
+      );
+      // Clarity of the page being read is a correctness requirement, not a
+      // best-effort idle task. Queue its full-DPR render directly; neighbouring
+      // previews may improve perceived speed but cannot gate this upgrade.
+      void renderPageInto(
+        currentId,
+        tab.currentPage,
+        next,
+        tab.background,
+        tab.foreground,
+      ).catch(() => {
+        /* keep the preview if the full-resolution pass fails */
+      });
     },
-    [state.tabs, updateTab, persistPatch, rerangePreview],
+    [
+      state.tabs,
+      findTabByDocumentId,
+      persistPatch,
+      renderPageInto,
+      rerangePreview,
+      resolveDocumentId,
+      updateTab,
+    ],
   );
 
   const setTheme = useCallback(
@@ -952,6 +1085,41 @@ export function useTabs() {
         old_document_id: string;
         new_document_id: string;
       };
+      // Publish the alias and move render metadata immediately. In-flight
+      // promises can settle before React commits the tab rename, so doing this
+      // inside the state updater leaves a window where their results are lost.
+      documentIdAliasesRef.current[payload.old_document_id] =
+        payload.new_document_id;
+      if (zoomRefs.current[payload.old_document_id] !== undefined) {
+        zoomRefs.current[payload.new_document_id] =
+          zoomRefs.current[payload.old_document_id];
+        delete zoomRefs.current[payload.old_document_id];
+      }
+      if (bgRefs.current[payload.old_document_id] !== undefined) {
+        bgRefs.current[payload.new_document_id] =
+          bgRefs.current[payload.old_document_id];
+        delete bgRefs.current[payload.old_document_id];
+      }
+      if (fgRefs.current[payload.old_document_id] !== undefined) {
+        fgRefs.current[payload.new_document_id] =
+          fgRefs.current[payload.old_document_id];
+        delete fgRefs.current[payload.old_document_id];
+      }
+      if (upgradedRefs.current[payload.old_document_id] !== undefined) {
+        upgradedRefs.current[payload.new_document_id] =
+          upgradedRefs.current[payload.old_document_id];
+        delete upgradedRefs.current[payload.old_document_id];
+      }
+      if (debounceRefs.current[payload.old_document_id] !== undefined) {
+        debounceRefs.current[payload.new_document_id] =
+          debounceRefs.current[payload.old_document_id];
+        delete debounceRefs.current[payload.old_document_id];
+      }
+      if (upgradeTimers.current[payload.old_document_id] !== undefined) {
+        upgradeTimers.current[payload.new_document_id] =
+          upgradeTimers.current[payload.old_document_id];
+        delete upgradeTimers.current[payload.old_document_id];
+      }
       setState((prev) => {
         const tabs = prev.tabs.map((t) =>
           t.id === payload.old_document_id
@@ -962,26 +1130,6 @@ export function useTabs() {
               }
             : t,
         );
-        if (zoomRefs.current[payload.old_document_id] !== undefined) {
-          zoomRefs.current[payload.new_document_id] = zoomRefs.current[payload.old_document_id];
-          delete zoomRefs.current[payload.old_document_id];
-        }
-        if (bgRefs.current[payload.old_document_id] !== undefined) {
-          bgRefs.current[payload.new_document_id] = bgRefs.current[payload.old_document_id];
-          delete bgRefs.current[payload.old_document_id];
-        }
-        if (upgradedRefs.current[payload.old_document_id] !== undefined) {
-          upgradedRefs.current[payload.new_document_id] = upgradedRefs.current[payload.old_document_id];
-          delete upgradedRefs.current[payload.old_document_id];
-        }
-        if (debounceRefs.current[payload.old_document_id] !== undefined) {
-          debounceRefs.current[payload.new_document_id] = debounceRefs.current[payload.old_document_id];
-          delete debounceRefs.current[payload.old_document_id];
-        }
-        if (upgradeTimers.current[payload.old_document_id] !== undefined) {
-          upgradeTimers.current[payload.new_document_id] = upgradeTimers.current[payload.old_document_id];
-          delete upgradeTimers.current[payload.old_document_id];
-        }
         return {
           tabs,
           activeId:
