@@ -222,6 +222,66 @@ impl Document {
         })
     }
 
+    /// Return one geometry-bearing [`TextRun`] per character on the page.
+    ///
+    /// PDFium deliberately merges adjacent text with the same baseline and
+    /// font into a single text segment, which is useful for a text layer but
+    /// too coarse for pointer hit-testing: one segment can cover an entire
+    /// line. Character runs retain PDFium's exact character indices and loose
+    /// glyph boxes so selection endpoints can land between any two glyphs.
+    pub fn text_characters(&self, page: PageNumber) -> Result<Vec<TextRun>, PdfError> {
+        self.with_pdfium(|doc| {
+            let page_index = Self::page_index(doc, page)?;
+            let pdf_page =
+                doc.pages()
+                    .get(page_index as i32)
+                    .map_err(|err| PdfError::RenderFailed {
+                        page: page.get(),
+                        reason: err.to_string(),
+                    })?;
+            let text = pdf_page.text().map_err(|err| PdfError::RenderFailed {
+                page: page.get(),
+                reason: err.to_string(),
+            })?;
+            let mut characters = Vec::new();
+            for character in text.chars().iter() {
+                let Some(value) = character.unicode_string() else {
+                    continue;
+                };
+                let bounds = character
+                    .loose_bounds()
+                    .or_else(|_| character.tight_bounds());
+                let Ok(bounds) = bounds else {
+                    continue;
+                };
+                let left = bounds.left().value as f64;
+                let bottom = bounds.bottom().value as f64;
+                let right = bounds.right().value as f64;
+                let top = bounds.top().value as f64;
+                if !left.is_finite()
+                    || !bottom.is_finite()
+                    || !right.is_finite()
+                    || !top.is_finite()
+                    || right <= left
+                    || top <= bottom
+                {
+                    continue;
+                }
+                characters.push(TextRun {
+                    text: value,
+                    page,
+                    left,
+                    bottom,
+                    right,
+                    top,
+                    char_start: character.index(),
+                    char_end: character.index() + 1,
+                });
+            }
+            Ok(characters)
+        })
+    }
+
     /// Return the document outline (bookmark) tree.
     ///
     /// Returns an empty vector if the PDF has no outline. Each node's `page`
@@ -1078,6 +1138,32 @@ mod tests {
                 "inverted char range: {run:?}"
             );
             assert_eq!(run.page, PageNumber::new(1));
+        }
+    }
+
+    #[test]
+    fn text_characters_preserve_individual_glyph_geometry() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("characters.pdf");
+        pdfreader_testkit::single_page_text(&path, "select this text").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let characters = doc.text_characters(PageNumber::new(1)).unwrap();
+        let extracted: String = characters
+            .iter()
+            .map(|character| character.text.as_str())
+            .collect();
+        assert_eq!(extracted, "select this text");
+        assert_eq!(characters.len(), "select this text".chars().count());
+        for (index, character) in characters.iter().enumerate() {
+            assert_eq!(character.char_start, index);
+            assert_eq!(character.char_end, index + 1);
+            assert!(character.right > character.left);
+            assert!(character.top > character.bottom);
         }
     }
 

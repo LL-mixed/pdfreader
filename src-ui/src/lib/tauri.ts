@@ -72,11 +72,20 @@ export const getPageGeometry = (documentId: string, page: number) =>
  * produced at `pagePt × zoom × dpr` pixels and then displayed at the CSS size
  * `pagePt × zoom`, so on a high-DPR phone each physical pixel maps to a real
  * bitmap pixel instead of being stretched (otherwise text looks blurry next to
- * the crisp DOM-rendered outline). Clamped to a sane ceiling so a 5x-retina
- * device doesn't request a 5×-oversized bitmap.
+ * the crisp DOM-rendered outline). Desktop keeps a 2× floor even when an
+ * external display reports DPR 1: WebKit can place a centred page on
+ * fractional CSS pixels, and resampling a 1× bitmap at that subpixel offset
+ * visibly blurs text. Android follows the physical DPR because its progressive
+ * preview path controls memory separately. Clamped to a sane ceiling so a
+ * 5×-retina device doesn't request a 5×-oversized bitmap.
  */
-export const renderDevicePixelRatio = (): number =>
-  Math.max(1, Math.min(3, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1));
+export const renderDevicePixelRatio = (): number => {
+  const physicalDpr = Math.max(
+    1,
+    Math.min(3, typeof window === "undefined" ? 1 : window.devicePixelRatio || 1),
+  );
+  return isAndroid() ? physicalDpr : Math.max(2, physicalDpr);
+};
 
 /**
  * Pixel-density multiplier for the fast preview pass of the two-phase render.

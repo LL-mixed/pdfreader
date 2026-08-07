@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { useDocument } from "./useDocument";
+import { renderDevicePixelRatio } from "../lib/tauri";
 import type { DocumentSessionSnapshot, OutlineNode, RenderResult } from "../lib/types";
 
 const snapshot: DocumentSessionSnapshot = {
@@ -41,6 +42,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
@@ -64,7 +66,7 @@ describe("useDocument", () => {
     expect(invoke).toHaveBeenNthCalledWith(3, "render_page", {
       documentId: "doc-1",
       page: 1,
-      scale: 1,
+      scale: renderDevicePixelRatio(),
       background: null,
       foreground: null,
     });
@@ -103,7 +105,7 @@ describe("useDocument", () => {
     expect(invoke).toHaveBeenCalledWith("render_page", {
       documentId: "doc-1",
       page: 1,
-      scale: 1.25,
+      scale: 1.25 * renderDevicePixelRatio(),
       background: null,
       foreground: null,
     });

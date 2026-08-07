@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import App from "./App";
+import { renderDevicePixelRatio } from "./lib/tauri";
 
 const invokeMock = vi.fn();
 
@@ -356,7 +357,7 @@ describe("App", () => {
 
       // Fit-width zoom = (clientWidth - 8) / pageWidthPt. clientWidth already
       // excludes the CSS padding; only a small aesthetic margin is subtracted.
-      const expected = (1000 - 2) / 595;
+      const expected = ((1000 - 2) / 595) * renderDevicePixelRatio();
       await waitFor(() => {
         const scales = invokeMock.mock.calls
           .filter((c) => c[0] === "render_page")

@@ -893,7 +893,10 @@ impl SessionRegistry {
     /// points to a character range and return highlight rectangles plus
     /// normalized text.
     ///
-    /// Single-page selections use a rectangular marquee in PDF user space.
+    /// Single-page selections resolve both pointer endpoints to exact PDFium
+    /// character boundaries, then select the linear character range between
+    /// them. This allows part of a same-style line to be selected even though
+    /// PDFium exposes that line as one coarse text segment.
     /// Cross-page selections (`design.md:290-300`) take a full-width vertical
     /// band on each spanned page: everything from the anchor line down to the
     /// end of the page on the anchor page, everything on intermediate pages,
@@ -953,44 +956,31 @@ impl SessionRegistry {
         let anchor_page = PageNumber::new(anchor.page);
         let focus_page = PageNumber::new(focus.page);
 
-        // Same-page: rectangular marquee over the single page's runs.
+        // Same-page: resolve the pointer endpoints against per-character
+        // geometry. PDFium text segments may cover an entire line and are too
+        // coarse to distinguish one word from its neighbours.
         if anchor_page == focus_page {
             let geometry = open.document.page_geometry(anchor_page)?;
-            let runs = open.document.text_runs(anchor_page)?;
+            let characters = open.document.text_characters(anchor_page)?;
             let anchor_pdf = viewport_point_to_pdf(&anchor, &geometry);
             let focus_pdf = viewport_point_to_pdf(&focus, &geometry);
 
-            // Double-click / single-point selection (anchor == focus): pick the
-            // single word-run containing the point, NOT every run that overlaps
-            // it vertically (which would select the entire line).
+            // Double-click / single-point selection expands the character under
+            // the pointer to its lexical word boundaries.
             if anchor_pdf.x == focus_pdf.x && anchor_pdf.y == focus_pdf.y {
-                return Ok(select_word_at_point(&runs, anchor_pdf.x, anchor_pdf.y));
+                return Ok(select_word_at_point(
+                    &characters,
+                    anchor_pdf.x,
+                    anchor_pdf.y,
+                ));
             }
 
-            let (left, right) = if anchor_pdf.x <= focus_pdf.x {
-                (anchor_pdf.x, focus_pdf.x)
-            } else {
-                (focus_pdf.x, anchor_pdf.x)
-            };
-            let (bottom, top) = if anchor_pdf.y <= focus_pdf.y {
-                (anchor_pdf.y, focus_pdf.y)
-            } else {
-                (focus_pdf.y, anchor_pdf.y)
-            };
-            // Text runs from pdfium are in unrotated user space; use the
-            // unrotated page height for the header/footer band comparison.
-            let unrotated_height = unrotated_page_height(&geometry);
-            return Ok(collect_page_selection(
-                &runs,
-                SelectionBand {
-                    left,
-                    right,
-                    bottom,
-                    top,
-                },
-                None,
+            return Ok(select_text_between_points(
+                &characters,
+                anchor_pdf,
+                focus_pdf,
                 PageFilter {
-                    page_height: unrotated_height,
+                    page_height: unrotated_page_height(&geometry),
                     threshold: HEADER_FOOTER_THRESHOLD,
                 },
             ));
@@ -1119,35 +1109,213 @@ struct PageFilter {
     threshold: f64,
 }
 
-/// Double-click word selection: find the single text run whose bounding box
-/// contains `(x, y)` in PDF user space. PDFium often emits one run per word,
-/// so this returns exactly the word under the cursor — not the whole line.
-/// If no run contains the point exactly, fall back to the vertically-closest
-/// run on the same line (within a small tolerance) whose horizontal span
-/// contains x.
-fn select_word_at_point(runs: &[TextRun], x: f64, y: f64) -> SelectionResult {
-    // Exact containment: the point is inside the run's box.
-    for run in runs {
-        if x >= run.left && x <= run.right && y >= run.bottom && y <= run.top {
-            return SelectionResult {
-                rects: vec![[run.left, run.bottom, run.right, run.top]],
-                text: run.text.clone(),
-            };
+/// Resolve a point to the nearest character on the same visual line.
+fn character_at_point(characters: &[TextRun], x: f64, y: f64) -> Option<usize> {
+    characters
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| distance_to_rect(a, x, y).total_cmp(&distance_to_rect(b, x, y)))
+        .map(|(index, _)| index)
+}
+
+/// Euclidean distance from a point to a character rectangle. Points inside
+/// the rectangle have distance zero.
+fn distance_to_rect(character: &TextRun, x: f64, y: f64) -> f64 {
+    let dx = if x < character.left {
+        character.left - x
+    } else if x > character.right {
+        x - character.right
+    } else {
+        0.0
+    };
+    let dy = if y < character.bottom {
+        character.bottom - y
+    } else if y > character.top {
+        y - character.top
+    } else {
+        0.0
+    };
+    dx.hypot(dy)
+}
+
+/// Map a pointer point to a half-open character insertion index. The nearest
+/// glyph's horizontal midpoint determines whether the insertion point sits
+/// before or after it.
+fn insertion_index_at_point(characters: &[TextRun], x: f64, y: f64) -> Option<usize> {
+    let vertical_distance = |character: &TextRun| {
+        if y < character.bottom {
+            character.bottom - y
+        } else if y > character.top {
+            y - character.top
+        } else {
+            0.0
+        }
+    };
+    let nearest_index = characters
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            vertical_distance(a)
+                .total_cmp(&vertical_distance(b))
+                .then_with(|| distance_to_rect(a, x, y).total_cmp(&distance_to_rect(b, x, y)))
+        })
+        .map(|(index, _)| index)?;
+    let nearest = &characters[nearest_index];
+    let line_characters: Vec<&TextRun> = characters
+        .iter()
+        .filter(|candidate| candidate.top >= nearest.bottom && candidate.bottom <= nearest.top)
+        .collect();
+    let character = line_characters.into_iter().min_by(|a, b| {
+        let distance_x = |candidate: &TextRun| {
+            if x < candidate.left {
+                candidate.left - x
+            } else if x > candidate.right {
+                x - candidate.right
+            } else {
+                0.0
+            }
+        };
+        distance_x(a).total_cmp(&distance_x(b))
+    })?;
+    let midpoint = (character.left + character.right) / 2.0;
+    Some(if x <= midpoint {
+        character.char_start
+    } else {
+        character.char_end
+    })
+}
+
+fn is_word_character(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().all(|character| {
+            character.is_alphanumeric()
+                || character == '_'
+                || (!character.is_ascii() && !character.is_whitespace())
+        })
+}
+
+/// Double-click word selection based on per-character geometry. Unlike a
+/// PDFium text segment, this cannot accidentally expand to the whole line.
+fn select_word_at_point(characters: &[TextRun], x: f64, y: f64) -> SelectionResult {
+    let Some(hit) = character_at_point(characters, x, y) else {
+        return empty_selection();
+    };
+    if distance_to_rect(&characters[hit], x, y) > 4.0
+        || characters[hit].text.chars().all(char::is_whitespace)
+    {
+        return empty_selection();
+    }
+
+    let mut start = hit;
+    let mut end = hit + 1;
+    if is_word_character(&characters[hit].text) {
+        while start > 0
+            && characters[start - 1].char_end == characters[start].char_start
+            && is_word_character(&characters[start - 1].text)
+        {
+            start -= 1;
+        }
+        while end < characters.len()
+            && characters[end - 1].char_end == characters[end].char_start
+            && is_word_character(&characters[end].text)
+        {
+            end += 1;
         }
     }
-    // Fallback: same vertical line (y within the run's vertical span ± a few
-    // points) and x within the horizontal span.
-    for run in runs {
-        let mid_y = (run.bottom + run.top) / 2.0;
-        if (mid_y - y).abs() < 4.0 && x >= run.left && x <= run.right {
-            return SelectionResult {
-                rects: vec![[run.left, run.bottom, run.right, run.top]],
-                text: run.text.clone(),
-            };
-        }
+    selection_from_character_range(
+        characters,
+        characters[start].char_start,
+        characters[end - 1].char_end,
+        None,
+    )
+}
+
+/// Select the linear PDF character range between two pointer endpoints.
+fn select_text_between_points(
+    characters: &[TextRun],
+    anchor: PdfPoint,
+    focus: PdfPoint,
+    filter: PageFilter,
+) -> SelectionResult {
+    let Some(anchor_index) = insertion_index_at_point(characters, anchor.x, anchor.y) else {
+        return empty_selection();
+    };
+    let Some(focus_index) = insertion_index_at_point(characters, focus.x, focus.y) else {
+        return empty_selection();
+    };
+    let (start, end) = if anchor_index <= focus_index {
+        (anchor_index, focus_index)
+    } else {
+        (focus_index, anchor_index)
+    };
+    selection_from_character_range(characters, start, end, Some(filter))
+}
+
+fn selection_from_character_range(
+    characters: &[TextRun],
+    start: usize,
+    end: usize,
+    filter: Option<PageFilter>,
+) -> SelectionResult {
+    if start == end {
+        return empty_selection();
     }
+    let selected: Vec<&TextRun> = characters
+        .iter()
+        .filter(|character| character.char_start < end && character.char_end > start)
+        .collect();
+    let text = selected
+        .iter()
+        .filter(|character| {
+            filter.as_ref().is_none_or(|page_filter| {
+                !is_header_or_footer(
+                    character.bottom,
+                    character.top,
+                    page_filter.page_height,
+                    page_filter.threshold,
+                    "visible character",
+                )
+            })
+        })
+        .map(|character| character.text.as_str())
+        .collect::<String>()
+        .trim()
+        .to_string();
     SelectionResult {
-        rects: vec![],
+        rects: merge_character_rects(&selected),
+        text,
+    }
+}
+
+/// Merge adjacent selected glyphs on the same baseline into one highlight
+/// rectangle. This keeps the DOM overlay proportional to line count rather
+/// than character count.
+fn merge_character_rects(characters: &[&TextRun]) -> Vec<[f64; 4]> {
+    let mut rects: Vec<[f64; 4]> = Vec::new();
+    for character in characters {
+        if let Some(current) = rects.last_mut() {
+            let same_line = character.top >= current[1] && character.bottom <= current[3];
+            if same_line {
+                current[0] = current[0].min(character.left);
+                current[1] = current[1].min(character.bottom);
+                current[2] = current[2].max(character.right);
+                current[3] = current[3].max(character.top);
+                continue;
+            }
+        }
+        rects.push([
+            character.left,
+            character.bottom,
+            character.right,
+            character.top,
+        ]);
+    }
+    rects
+}
+
+fn empty_selection() -> SelectionResult {
+    SelectionResult {
+        rects: Vec::new(),
         text: String::new(),
     }
 }
@@ -1264,6 +1432,68 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn text_character(index: usize, value: char, x: f64, y: f64) -> TextRun {
+        TextRun {
+            text: value.to_string(),
+            page: PageNumber::new(1),
+            left: x,
+            bottom: y,
+            right: x + 10.0,
+            top: y + 10.0,
+            char_start: index,
+            char_end: index + 1,
+        }
+    }
+
+    fn character_line(text: &str, y: f64) -> Vec<TextRun> {
+        text.chars()
+            .enumerate()
+            .map(|(index, value)| text_character(index, value, index as f64 * 10.0, y))
+            .collect()
+    }
+
+    #[test]
+    fn character_hit_test_selects_exact_words_and_normalizes_reverse_drag() {
+        let characters = character_line("one two three", 100.0);
+        let filter = || PageFilter {
+            page_height: 842.0,
+            threshold: HEADER_FOOTER_THRESHOLD,
+        };
+        let point = |x| PdfPoint { x, y: 105.0 };
+
+        let one_word = select_text_between_points(&characters, point(41.0), point(69.0), filter());
+        assert_eq!(one_word.text, "two");
+        assert_eq!(one_word.rects, vec![[40.0, 100.0, 70.0, 110.0]]);
+
+        let multiple_words =
+            select_text_between_points(&characters, point(41.0), point(129.0), filter());
+        assert_eq!(multiple_words.text, "two three");
+
+        let reverse = select_text_between_points(&characters, point(129.0), point(41.0), filter());
+        assert_eq!(reverse.text, multiple_words.text);
+        assert_eq!(reverse.rects, multiple_words.rects);
+    }
+
+    #[test]
+    fn insertion_hit_test_chooses_line_before_horizontal_proximity() {
+        let mut characters = character_line("top", 100.0);
+        characters.extend(
+            character_line("lower line", 80.0)
+                .into_iter()
+                .map(|mut character| {
+                    character.char_start += 4;
+                    character.char_end += 4;
+                    character
+                }),
+        );
+
+        assert_eq!(
+            insertion_index_at_point(&characters, 500.0, 105.0),
+            Some(3),
+            "a release in the top line's right margin must stay on that line",
+        );
     }
 
     #[test]
@@ -1700,6 +1930,68 @@ mod tests {
             result.text
         );
         assert!(!result.rects.is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn hit_test_selection_targets_one_or_more_words_within_a_line() {
+        if !pdfium_ready() {
+            eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("word-selection.pdf");
+        pdfreader_testkit::single_page_text(&pdf, "select this text").unwrap();
+
+        let home = temp_home();
+        let mut reg = SessionRegistry::with_home(home.clone());
+        let snap = reg.open(&pdf, None).unwrap();
+        let id = DocumentId::new(snap.document_id.clone());
+        let characters = reg
+            .sessions
+            .get(&id)
+            .unwrap()
+            .document
+            .text_characters(PageNumber::new(1))
+            .unwrap();
+        let character = |index: usize| {
+            characters
+                .iter()
+                .find(|character| character.char_start == index)
+                .unwrap()
+        };
+        let pointer = |character: &TextRun, before: bool| {
+            let x = if before {
+                character.left + (character.right - character.left) * 0.1
+            } else {
+                character.right - (character.right - character.left) * 0.1
+            };
+            let pdf_y = (character.bottom + character.top) / 2.0;
+            ViewportPoint {
+                page: 1,
+                x,
+                y: snap.geometry.height_pt - pdf_y,
+                zoom: 1.0,
+                viewport_width: snap.geometry.width_pt,
+                viewport_height: snap.geometry.height_pt,
+            }
+        };
+
+        let this_start = pointer(character(7), true);
+        let this_end = pointer(character(10), false);
+        let one_word = reg.hit_test_selection(&id, this_start, this_end).unwrap();
+        assert_eq!(one_word.text, "this");
+        assert_eq!(one_word.rects.len(), 1);
+
+        let text_end = pointer(character(15), false);
+        let multiple_words = reg.hit_test_selection(&id, this_start, text_end).unwrap();
+        assert_eq!(multiple_words.text, "this text");
+        assert_eq!(multiple_words.rects.len(), 1);
+
+        let reverse = reg.hit_test_selection(&id, text_end, this_start).unwrap();
+        assert_eq!(reverse.text, multiple_words.text);
+        assert_eq!(reverse.rects, multiple_words.rects);
+
         let _ = std::fs::remove_dir_all(&home);
     }
 
