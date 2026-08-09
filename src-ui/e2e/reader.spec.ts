@@ -7,7 +7,7 @@
  *   2. switch theme and confirm it persists via settings_set
  *   3. open two tabs and confirm their settings are isolated
  *   4. click an outline entry to navigate, then return
- *   5. drag-select text and confirm the Copy button becomes available
+ *   5. copy drag and double-click selections with the primary shortcut
  * 6. enter and exit fullscreen with the reading position preserved
  * 7. click a PDF GoTo link hot zone and navigate
  * 8. opening a missing PDF surfaces an actionable error in the tab
@@ -218,8 +218,9 @@ test.describe("reading key paths", () => {
     await expect(page.getByTestId("page-indicator")).toHaveText("1 / 5");
   });
 
-  test("5. drag-select text and confirm the Copy button becomes available", async ({
+  test("5. copy drag and double-click selections with the primary shortcut", async ({
     page,
+    tauri,
   }) => {
     await openPdf(page);
     await expect(page.locator(".copy-button")).toHaveCount(0);
@@ -234,6 +235,30 @@ test.describe("reading key paths", () => {
     await page.mouse.up();
     await expect(page.locator(".copy-button")).toBeVisible({ timeout: 5000 });
     await expect(page.getByTestId("selection-layer")).toBeVisible();
+    await page.keyboard.press("Meta+c");
+    await expect
+      .poll(async () => {
+        const calls = (await tauri.log()).filter(
+          (entry) => entry.cmd === "copy_text",
+        );
+        return calls.at(-1)?.args.text;
+      })
+      .toBe("Hello world");
+
+    await view.dblclick({ position: { x: 40, y: 240 } });
+    await expect
+      .poll(async () => {
+        return (await tauri.log()).filter((entry) => entry.cmd === "copy_text")
+          .length;
+      })
+      .toBe(2);
+    await page.keyboard.press("Meta+c");
+    await expect
+      .poll(async () => {
+        return (await tauri.log()).filter((entry) => entry.cmd === "copy_text")
+          .length;
+      })
+      .toBe(3);
   });
 
   test("6. enter and exit fullscreen with the reading position preserved", async ({
@@ -319,4 +344,3 @@ test.describe("reading key paths", () => {
     await expect(page.locator(".page-error").first()).toContainText("Failed to load page image");
   });
 });
-

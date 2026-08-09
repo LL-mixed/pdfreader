@@ -6,8 +6,16 @@ pub mod session;
 use pdfreader_store::StorePaths;
 use std::sync::Mutex;
 #[cfg(target_os = "macos")]
-use tauri::Emitter;
+use tauri::{
+    menu::{Menu, MenuItem, MenuItemKind},
+    AppHandle, Emitter,
+};
 use tauri::{Manager, State};
+
+#[cfg(target_os = "macos")]
+const COPY_MENU_ID: &str = "copy-active-selection";
+#[cfg(target_os = "macos")]
+const COPY_SHORTCUT_EVENT: &str = "copy-shortcut";
 
 /// File paths received via `RunEvent::Opened` before the frontend webview had
 /// finished loading and could register its `open-files` listener (the macOS
@@ -36,9 +44,46 @@ fn get_pending_open_files(state: State<'_, PendingOpenFiles>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[cfg(target_os = "macos")]
+fn is_copy_menu_label(label: &str) -> bool {
+    label == "Copy" || label == "&Copy"
+}
+
+#[cfg(target_os = "macos")]
+fn macos_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    let edit_menu = menu
+        .items()?
+        .into_iter()
+        .find_map(|item| match item {
+            MenuItemKind::Submenu(submenu) if submenu.text().ok().as_deref() == Some("Edit") => {
+                Some(submenu)
+            }
+            _ => None,
+        })
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Edit menu missing"))?;
+    let copy_index = edit_menu
+        .items()?
+        .iter()
+        .position(|item| match item {
+            MenuItemKind::Predefined(predefined) => predefined
+                .text()
+                .is_ok_and(|label| is_copy_menu_label(&label)),
+            _ => false,
+        })
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "Copy menu item missing")
+        })?;
+
+    edit_menu.remove_at(copy_index)?;
+    let copy_item = MenuItem::with_id(app, COPY_MENU_ID, "Copy", true, Some("CmdOrCtrl+C"))?;
+    edit_menu.insert(&copy_item, copy_index)?;
+    Ok(menu)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(pdfreader_android_picker::init())
         .manage::<commands::Registry>(Mutex::new(build_registry()))
@@ -83,7 +128,14 @@ pub fn run() {
             commands::resolve_pdf_uri,
             commands::pick_pdf,
             get_pending_open_files,
-        ])
+        ]);
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
+        if event.id() == COPY_MENU_ID {
+            let _ = app.emit(COPY_SHORTCUT_EVENT, ());
+        }
+    });
+    let app = builder
         .setup(|app| {
             // On macOS, register the app bundle with Launch Services so it
             // appears as a candidate in Finder's "Open With" menu for PDFs.
@@ -182,4 +234,16 @@ fn register_with_launch_services() {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::is_copy_menu_label;
+
+    #[test]
+    fn copy_menu_label_matches_native_and_mnemonic_forms() {
+        assert!(is_copy_menu_label("Copy"));
+        assert!(is_copy_menu_label("&Copy"));
+        assert!(!is_copy_menu_label("Cut"));
+    }
 }

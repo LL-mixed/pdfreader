@@ -542,4 +542,184 @@ describe("useTabs", () => {
     expect(result.current.state.tabs).toHaveLength(0);
     expect(invoke.mock.calls.some((call) => call[0] === "close_document")).toBe(false);
   });
+
+  it("copies the active PDF selection with the primary copy shortcut", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") return Promise.resolve(render1);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "hit_test_selection") {
+        return Promise.resolve({
+          rects: [[10, 20, 30, 40]],
+          text: "precise words",
+        });
+      }
+      if (cmd === "copy_text") return Promise.resolve();
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    const id = result.current.state.tabs[0].id;
+    await act(async () => {
+      await result.current.selectText(
+        id,
+        1,
+        {
+          page: 1,
+          x: 10,
+          y: 20,
+          zoom: 1,
+          viewport_width: 595,
+          viewport_height: 842,
+        },
+        {
+          page: 1,
+          x: 30,
+          y: 40,
+          zoom: 1,
+          viewport_width: 595,
+          viewport_height: 842,
+        },
+      );
+    });
+    invoke.mockClear();
+
+    const event = new KeyboardEvent("keydown", {
+      key: "c",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+
+    expect(event.defaultPrevented).toBe(true);
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("copy_text", {
+        documentId: id,
+        text: "precise words",
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.state.tabs[0].copyFeedback).toBe("Copied!");
+    });
+  });
+
+  it("copies the active PDF selection from the native macOS menu event", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") return Promise.resolve(render1);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "hit_test_selection") {
+        return Promise.resolve({ rects: [[10, 20, 30, 40]], text: "menu word" });
+      }
+      if (cmd === "copy_text") return Promise.resolve();
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    const id = result.current.state.tabs[0].id;
+    await act(async () => {
+      await result.current.selectText(
+        id,
+        1,
+        {
+          page: 1,
+          x: 10,
+          y: 20,
+          zoom: 1,
+          viewport_width: 595,
+          viewport_height: 842,
+        },
+        {
+          page: 1,
+          x: 30,
+          y: 40,
+          zoom: 1,
+          viewport_width: 595,
+          viewport_height: 842,
+        },
+      );
+    });
+    invoke.mockClear();
+
+    act(() => {
+      eventListeners.get("copy-shortcut")?.({ payload: null });
+    });
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("copy_text", {
+        documentId: id,
+        text: "menu word",
+      });
+    });
+  });
+
+  it("leaves the primary copy shortcut native inside editable controls", async () => {
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") return Promise.resolve(render1);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "hit_test_selection") {
+        return Promise.resolve({ rects: [[10, 20, 30, 40]], text: "PDF text" });
+      }
+      if (cmd === "copy_text") return Promise.resolve();
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    const id = result.current.state.tabs[0].id;
+    await act(async () => {
+      await result.current.selectText(
+        id,
+        1,
+        {
+          page: 1,
+          x: 10,
+          y: 20,
+          zoom: 1,
+          viewport_width: 595,
+          viewport_height: 842,
+        },
+        {
+          page: 1,
+          x: 30,
+          y: 40,
+          zoom: 1,
+          viewport_width: 595,
+          viewport_height: 842,
+        },
+      );
+    });
+    invoke.mockClear();
+
+    const input = document.createElement("input");
+    document.body.append(input);
+    const event = new KeyboardEvent("keydown", {
+      key: "c",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      input.dispatchEvent(event);
+    });
+    input.remove();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith("copy_text", expect.anything());
+  });
 });

@@ -15,6 +15,13 @@ import type {
 /** Maximum time after `open_document` returns before the first page must be
  *  rendered or transition to an actionable error (design.md:236). */
 const FIRST_PAGE_RENDER_TIMEOUT_MS = 15000;
+const COPY_SHORTCUT_EVENT = "copy-shortcut";
+const EDITABLE_COPY_TARGET =
+  "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+
+function isEditableCopyTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(EDITABLE_COPY_TARGET));
+}
 
 export interface TabState {
   id: string;
@@ -135,6 +142,8 @@ export function useTabs() {
    *  captured when the timer was scheduled. */
   const tabsRef = useRef<TabState[]>([]);
   tabsRef.current = state.tabs;
+  const activeIdRef = useRef<string | null>(null);
+  activeIdRef.current = state.activeId;
   const pendingIdRef = useRef(0);
 
   const resolveDocumentId = useCallback((id: string): string => {
@@ -996,7 +1005,7 @@ export function useTabs() {
 
   const copySelection = useCallback(
     async (id: string) => {
-      const tab = state.tabs.find((t) => t.id === id);
+      const tab = findTabByDocumentId(tabsRef.current, id);
       if (!tab || !tab.selection) return;
       try {
         await api.copyText(id, tab.selection.text);
@@ -1008,8 +1017,56 @@ export function useTabs() {
         updateTab(id, { error: formatError(err) });
       }
     },
-    [state.tabs, updateTab],
+    [findTabByDocumentId, updateTab],
   );
+
+  const copyActiveSelection = useCallback(() => {
+    const activeId = activeIdRef.current;
+    const activeSelection = activeId
+      ? findTabByDocumentId(tabsRef.current, activeId)?.selection
+      : null;
+    if (!activeId || !activeSelection?.text.trim()) return false;
+
+    void copySelection(activeId);
+    return true;
+  }, [copySelection, findTabByDocumentId]);
+
+  useEffect(() => {
+    const handleCopyShortcut = (event: KeyboardEvent) => {
+      const isPrimaryCopy =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "c";
+      if (!isPrimaryCopy) return;
+
+      if (isEditableCopyTarget(event.target)) return;
+      if (copyActiveSelection()) event.preventDefault();
+    };
+
+    window.addEventListener("keydown", handleCopyShortcut);
+    return () => window.removeEventListener("keydown", handleCopyShortcut);
+  }, [copyActiveSelection]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    listen(COPY_SHORTCUT_EVENT, () => {
+      if (isEditableCopyTarget(document.activeElement)) {
+        document.execCommand("copy");
+        return;
+      }
+      copyActiveSelection();
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {
+        // Native menu events only exist inside the desktop Tauri shell.
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [copyActiveSelection]);
 
   const openExternal = useCallback(
     async (url: string) => {
