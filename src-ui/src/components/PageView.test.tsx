@@ -107,6 +107,39 @@ describe("PageView", () => {
     expect(screen.getAllByTestId("selection-rect").length).toBe(1);
   });
 
+  it("anchors the vocabulary tooltip next to the selected text", () => {
+    const render0: RenderResult = {
+      cache_url: "file:///cache/page.png",
+      page: 1,
+      scale: 1,
+      width: 595,
+      height: 842,
+      content_revision: 1,
+    };
+    const selection: SelectionResult = {
+      rects: [[10, 700, 110, 720]],
+      text: "hello",
+    };
+    render(
+      <PageView
+        render={render0}
+        selection={selection}
+        links={[]}
+        geometry={{ width_pt: 595, height_pt: 842 }}
+        loading={false}
+        error={null}
+        vocabularyStatus="idle"
+        vocabularyEntry={null}
+        vocabularyError={null}
+        onAddVocabulary={vi.fn()}
+      />,
+    );
+
+    const tooltip = screen.getByTestId("vocabulary-tooltip");
+    expect(tooltip).toHaveStyle({ left: "118px", top: "150px" });
+    expect(screen.getByRole("button", { name: /Add to vocabulary/ })).toBeInTheDocument();
+  });
+
   it("scales selection rects by the render/geometry zoom (Bug: 选字位置错)", () => {
     // Selection rects arrive in PDF points; the page displays at pt × zoom.
     // At zoom 2 (render.width = 2 × width_pt) the highlight must be 2× the

@@ -35,6 +35,8 @@ enum Commands {
         #[arg(long)]
         target: String,
     },
+    /// Compile the macOS Swift helper that calls Apple Translation.
+    BuildTranslationHelper,
     Build {
         #[arg(long, value_enum)]
         target: Target,
@@ -90,6 +92,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let install_dir = fetch_pdfium::fetch_for_target(&mut lock, &workspace_root, &target)
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
             println!("{}", install_dir.display());
+            Ok(())
+        }
+        Commands::BuildTranslationHelper => {
+            let helper = build_translation_helper(&workspace_root)?;
+            println!("{}", helper.display());
             Ok(())
         }
         Commands::Build { target, out } => build(&workspace_root, target, &out),
@@ -456,7 +463,12 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
     let out_dir = PathBuf::from(out);
     std::fs::create_dir_all(&out_dir)?;
 
-    // 1. Ensure PDFium is fetched for the host.
+    // 1. Compile the native Translation framework bridge. Keeping the Swift
+    //    binary beside the app executable makes lookup deterministic in both
+    //    the development and packaged paths.
+    let translation_helper = build_translation_helper(root)?;
+
+    // 2. Ensure PDFium is fetched for the host.
     let mut lock = PdfiumLock::read(root)?;
     let pdfium_install = fetch_pdfium::fetch_host(&mut lock, root)?;
     let lib_name = pdfium_install
@@ -470,7 +482,7 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
         .map(|e| e.path())
         .ok_or_else(|| "libpdfium.dylib not found in pdfium install dir".to_string())?;
 
-    // 2. Build the frontend (pnpm build).
+    // 3. Build the frontend (pnpm build).
     let pnpm_status = std::process::Command::new("pnpm")
         .args(["--dir", "src-ui", "run", "build"])
         .env("COREPACK_INTEGRITY_KEYS", "0")
@@ -481,7 +493,7 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
         return Err("frontend build (pnpm --dir src-ui run build) failed".into());
     }
 
-    // 3. Build the Tauri app. Invoke from `src-tauri/` so the bundle's
+    // 4. Build the Tauri app. Invoke from `src-tauri/` so the bundle's
     //    `beforeBuildCommand` adapts to the current working directory. Only
     //    bundle the `.app`; DMG/others are not required for the artifact defined
     //    in `design.md:503-507` and may fail on hosts without tooling.
@@ -498,13 +510,20 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
         return Err("cargo tauri build failed".into());
     }
 
-    // 4. Locate the produced .app and bundle PDFium into it.
+    // 5. Locate the produced .app and bundle PDFium and the translation
+    //    helper into it.
     let app = locate_macos_app(root)?;
     let frameworks = app.join("Contents/Frameworks");
     std::fs::create_dir_all(&frameworks)?;
     std::fs::copy(&lib_name, frameworks.join("libpdfium.dylib"))?;
+    let macos_dir = app.join("Contents/MacOS");
+    std::fs::create_dir_all(&macos_dir)?;
+    std::fs::copy(
+        &translation_helper,
+        macos_dir.join("pdfreader-translation-helper"),
+    )?;
 
-    // 5. Generate a NOTICE file for the bundled PDFium binary and place a
+    // 6. Generate a NOTICE file for the bundled PDFium binary and place a
     //    copy inside the .app bundle so it ships with the artifact, plus one
     //    in the output directory for packagers that want it separately
     //    (design.md:616, 622, 943).
@@ -515,12 +534,50 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
     std::fs::create_dir_all(&resources)?;
     std::fs::write(resources.join("NOTICE"), &notice)?;
 
-    // 6. Tar+gzip to outputs/macos/pdfreader.app.tar.gz.
+    // 7. Tar+gzip to outputs/macos/pdfreader.app.tar.gz.
     let archive = out_dir.join("pdfreader.app.tar.gz");
     tar_gz(&app, &archive)?;
     println!("build: wrote {}", archive.display());
     println!("build: wrote {}", notice_path.display());
     Ok(())
+}
+
+/// Compile the macOS 26+ Translation framework helper. The application itself
+/// keeps its existing deployment target; only spawning this optional helper
+/// requires macOS 26, so reading PDFs remains available on older systems.
+fn build_translation_helper(root: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if std::env::consts::OS != "macos" {
+        return Err("the Translation helper can only be built on macOS".into());
+    }
+    let target = swift_macos_target(std::env::consts::ARCH)?;
+    let source = root.join("src-tauri/macos/translation-helper.swift");
+    if !source.is_file() {
+        return Err(format!("translation helper source missing: {}", source.display()).into());
+    }
+    let output_dir = root.join("target/translation-helper");
+    std::fs::create_dir_all(&output_dir)?;
+    let output = output_dir.join("pdfreader-translation-helper");
+    let status = std::process::Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library", "-O", "-target", target])
+        .arg(&source)
+        .args(["-o"])
+        .arg(&output)
+        .args(["-framework", "Translation", "-framework", "NaturalLanguage"])
+        .current_dir(root)
+        .status()
+        .map_err(|err| format!("failed to run Swift compiler: {err}"))?;
+    if !status.success() {
+        return Err("Swift translation helper build failed".into());
+    }
+    Ok(output)
+}
+
+fn swift_macos_target(arch: &str) -> Result<&'static str, Box<dyn std::error::Error>> {
+    match arch {
+        "aarch64" => Ok("arm64-apple-macos26.0"),
+        "x86_64" => Ok("x86_64-apple-macos26.0"),
+        other => Err(format!("unsupported macOS Swift architecture: {other}").into()),
+    }
 }
 
 /// Find the `.app` bundle produced by `cargo tauri build`.
@@ -751,5 +808,18 @@ mod tests {
         // Sanity: gzip magic bytes.
         let bytes = std::fs::read(&archive).unwrap();
         assert_eq!(&bytes[..2], &[0x1f, 0x8b]);
+    }
+
+    #[test]
+    fn swift_target_matches_rust_architecture_names() {
+        assert_eq!(
+            swift_macos_target("aarch64").unwrap(),
+            "arm64-apple-macos26.0"
+        );
+        assert_eq!(
+            swift_macos_target("x86_64").unwrap(),
+            "x86_64-apple-macos26.0"
+        );
+        assert!(swift_macos_target("riscv64").is_err());
     }
 }

@@ -43,6 +43,10 @@ impl StorePaths {
         self.root.join("config.json")
     }
 
+    pub fn vocabulary_path(&self) -> PathBuf {
+        self.root.join("vocabulary.json")
+    }
+
     pub fn documents_dir(&self) -> PathBuf {
         self.root.join("documents")
     }
@@ -103,6 +107,15 @@ mod tests {
         assert_eq!(
             paths.document_path(&id),
             PathBuf::from("/home/user/.pdfreader/documents/abc123.json")
+        );
+    }
+
+    #[test]
+    fn vocabulary_path_is_global_store_file() {
+        let paths = StorePaths::new(PathBuf::from("/home/user/.pdfreader"));
+        assert_eq!(
+            paths.vocabulary_path(),
+            PathBuf::from("/home/user/.pdfreader/vocabulary.json")
         );
     }
 }

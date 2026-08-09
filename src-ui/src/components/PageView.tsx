@@ -1,7 +1,14 @@
 import { useRef, useState } from "react";
 import { LinkOverlay } from "./LinkOverlay";
+import { SelectionVocabularyTooltip } from "./SelectionVocabularyTooltip";
 import { renderDevicePixelRatio } from "../lib/tauri";
-import type { LinkAnnotation, RenderResult, SelectionResult } from "../lib/types";
+import type {
+  LinkAnnotation,
+  RenderResult,
+  SelectionResult,
+  VocabularyEntry,
+} from "../lib/types";
+import type { VocabularyStatus } from "../hooks/useVocabulary";
 
 interface PageViewProps {
   render: RenderResult | null;
@@ -24,6 +31,10 @@ interface PageViewProps {
   ) => void;
   onNavigateLink?: (page: number) => void;
   onOpenExternalLink?: (url: string) => void;
+  vocabularyEntry?: VocabularyEntry | null;
+  vocabularyStatus?: VocabularyStatus;
+  vocabularyError?: string | null;
+  onAddVocabulary?: () => void;
 }
 
 interface DragState {
@@ -60,6 +71,10 @@ export function PageView({
   onSelect,
   onNavigateLink,
   onOpenExternalLink,
+  vocabularyEntry,
+  vocabularyStatus,
+  vocabularyError,
+  onAddVocabulary,
 }: PageViewProps) {
   const dragRef = useRef<DragState | null>(null);
   /** Wall-clock timestamp of the last committed drag/double-click
@@ -178,6 +193,23 @@ export function PageView({
   const cssHeight = geometry
     ? geometry.height_pt * zoom
     : render.height / renderDevicePixelRatio();
+  const selectionZoom = geometry && geometry.width_pt > 0 ? zoom : 1;
+  const tooltipStyle = selection?.rects.length
+    ? (() => {
+        const right = Math.max(...selection.rects.map((rect) => rect[2]));
+        const bottom = Math.min(...selection.rects.map((rect) => rect[1]));
+        return {
+          left: `${Math.min(
+            Math.max(8, right * selectionZoom + 8),
+            Math.max(8, cssWidth - 288),
+          )}px`,
+          top: `${Math.min(
+            Math.max(8, cssHeight - bottom * selectionZoom + 8),
+            Math.max(8, cssHeight - 96),
+          )}px`,
+        };
+      })()
+    : undefined;
 
   return (
     <div
@@ -187,7 +219,7 @@ export function PageView({
       onPointerUp={handlePointerUp}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
-      role="img"
+      role="group"
       aria-label={`page ${render.page}`}
       style={background ? { background } : undefined}
     >
@@ -238,7 +270,7 @@ export function PageView({
             // layer has the same semantics, so the zoom factor is enough for
             // both axes.
             const [left, bottom, right, top] = rect;
-            const z = geometry && geometry.width_pt > 0 ? zoom : 1;
+            const z = selectionZoom;
             return (
               <div
                 key={i}
@@ -254,6 +286,16 @@ export function PageView({
             );
           })}
         </div>
+      )}
+      {selection && vocabularyStatus && (
+        <SelectionVocabularyTooltip
+          term={selection.text}
+          entry={vocabularyEntry ?? null}
+          status={vocabularyStatus}
+          error={vocabularyError ?? null}
+          onAdd={onAddVocabulary}
+          style={tooltipStyle}
+        />
       )}
     </div>
   );

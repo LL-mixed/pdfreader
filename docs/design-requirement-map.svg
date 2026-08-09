@@ -37,8 +37,8 @@
   <text class="text" x="112" y="338">F5-F6</text>
   <text class="small" x="100" y="356">tabs, fullscreen, links</text>
   <rect class="req" x="75" y="385" width="200" height="52"/>
-  <text class="text" x="112" y="408">F7-F8</text>
-  <text class="small" x="100" y="426">settings, page scaling</text>
+  <text class="text" x="112" y="408">F7-F9</text>
+  <text class="small" x="91" y="426">settings, scaling, vocabulary</text>
   <rect class="req" x="75" y="455" width="200" height="52"/>
   <text class="text" x="112" y="478">P1-P3</text>
   <text class="small" x="98" y="496">macOS, Linux, Android</text>
@@ -57,12 +57,12 @@
   <rect class="core" x="650" y="140" width="220" height="92"/>
   <text class="text" x="710" y="172">Rust Core</text>
   <text class="small" x="681" y="196">PDF model and session</text>
-  <text class="small" x="679" y="214">store, render, selection</text>
+  <text class="small" x="665" y="214">store, render, selection, translation</text>
 
   <rect class="cli" x="955" y="140" width="180" height="92"/>
   <text class="text" x="1015" y="172">CLI</text>
   <text class="small" x="989" y="196">inspect, text, copy</text>
-  <text class="small" x="988" y="214">settings, render</text>
+  <text class="small" x="988" y="214">settings, render, vocab</text>
 
   <rect class="test" x="375" y="365" width="220" height="104"/>
   <text class="text" x="442" y="397">Tests</text>

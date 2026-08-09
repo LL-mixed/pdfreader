@@ -19,6 +19,22 @@ use crate::session::{
 /// Shared state type managed by Tauri.
 pub type Registry = Mutex<SessionRegistry>;
 
+/// Global vocabulary state. Only mutations need serialization because reads
+/// see either the old or new complete JSON file across an atomic rename.
+pub struct VocabularyState {
+    paths: pdfreader_store::StorePaths,
+    writes: Mutex<()>,
+}
+
+impl VocabularyState {
+    pub fn new(paths: pdfreader_store::StorePaths) -> Self {
+        Self {
+            paths,
+            writes: Mutex::new(()),
+        }
+    }
+}
+
 fn lock<'a>(
     state: &'a State<'a, Registry>,
 ) -> CommandResult<std::sync::MutexGuard<'a, SessionRegistry>> {
@@ -287,6 +303,73 @@ pub fn list_fonts() -> CommandResult<Vec<String>> {
         .iter()
         .map(|s| s.to_string())
         .collect())
+}
+
+/// Return every global vocabulary entry in deterministic normalized-term
+/// order. This is also the API used by future vocabulary-management views.
+#[tauri::command]
+pub fn vocabulary_list(
+    state: State<'_, VocabularyState>,
+) -> CommandResult<Vec<pdfreader_store::VocabularyEntry>> {
+    pdfreader_store::list_vocabulary(&state.paths).map_err(vocabulary_store_error)
+}
+
+/// Look up selected text using the store's canonical normalization rules.
+#[tauri::command]
+pub fn vocabulary_lookup(
+    state: State<'_, VocabularyState>,
+    text: String,
+) -> CommandResult<Option<pdfreader_store::VocabularyEntry>> {
+    pdfreader_store::lookup_vocabulary(&state.paths, &text).map_err(vocabulary_store_error)
+}
+
+/// Translate selected text with the native macOS helper and persist it. The
+/// framework call runs off the Tauri command thread so PDF scrolling and text
+/// selection remain responsive while the on-device model works.
+#[tauri::command]
+pub async fn vocabulary_add(
+    state: State<'_, VocabularyState>,
+    text: String,
+) -> CommandResult<pdfreader_store::VocabularyEntry> {
+    let text_for_translation = text.clone();
+    let translated = tauri::async_runtime::spawn_blocking(move || {
+        pdfreader_platform::SystemTranslator::new().translate(&text_for_translation, "zh-Hans")
+    })
+    .await
+    .map_err(|err| CommandError::TranslationFailed {
+        reason: format!("translation task failed: {err}"),
+    })??;
+
+    let _write = state
+        .writes
+        .lock()
+        .map_err(|_| CommandError::internal("vocabulary write lock poisoned"))?;
+    pdfreader_store::upsert_vocabulary(
+        &state.paths,
+        &text,
+        &translated.translation,
+        &translated.source_language,
+        &translated.target_language,
+    )
+    .map_err(vocabulary_store_error)
+}
+
+#[tauri::command]
+pub fn vocabulary_remove(
+    state: State<'_, VocabularyState>,
+    text: String,
+) -> CommandResult<Option<pdfreader_store::VocabularyEntry>> {
+    let _write = state
+        .writes
+        .lock()
+        .map_err(|_| CommandError::internal("vocabulary write lock poisoned"))?;
+    pdfreader_store::remove_vocabulary(&state.paths, &text).map_err(vocabulary_store_error)
+}
+
+fn vocabulary_store_error(err: std::io::Error) -> CommandError {
+    CommandError::VocabularyStore {
+        reason: err.to_string(),
+    }
 }
 
 /// Resolve a `content://` URI (Android SAF picker result) into a real

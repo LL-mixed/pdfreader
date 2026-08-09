@@ -17,8 +17,67 @@ fn help_lists_subcommands() {
     assert!(stdout.contains("inspect"));
     assert!(stdout.contains("render"));
     assert!(stdout.contains("settings"));
+    assert!(stdout.contains("vocab"));
     assert!(stdout.contains("recent"));
     assert!(stdout.contains("fonts"));
+}
+
+#[test]
+fn vocabulary_cli_add_lookup_list_and_remove_share_global_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+
+    let mut add = Command::cargo_bin("pdfreader").unwrap();
+    let output = add
+        .env("PDFREADER_HOME", &home)
+        .args([
+            "vocab",
+            "add",
+            "Geometric scaling",
+            "--translation",
+            "几何缩放",
+        ])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("几何缩放"), "stdout={stdout}");
+    assert!(home.join("vocabulary.json").is_file());
+
+    let mut lookup = Command::cargo_bin("pdfreader").unwrap();
+    let output = lookup
+        .env("PDFREADER_HOME", &home)
+        .args(["vocab", "lookup", "(GEOMETRIC   scaling)."])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("几何缩放"), "stdout={stdout}");
+
+    let mut list = Command::cargo_bin("pdfreader").unwrap();
+    let output = list
+        .env("PDFREADER_HOME", &home)
+        .args(["vocab", "list"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.starts_with('['), "stdout={stdout}");
+    assert!(stdout.contains("geometric scaling"), "stdout={stdout}");
+
+    let mut remove = Command::cargo_bin("pdfreader").unwrap();
+    let output = remove
+        .env("PDFREADER_HOME", &home)
+        .args(["vocab", "remove", "geometric scaling"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("几何缩放"), "stdout={stdout}");
+
+    let mut missing = Command::cargo_bin("pdfreader").unwrap();
+    missing
+        .env("PDFREADER_HOME", &home)
+        .args(["vocab", "lookup", "geometric scaling"])
+        .assert()
+        .success()
+        .stdout("null\n");
 }
 
 #[test]

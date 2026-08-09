@@ -17,6 +17,7 @@ import type {
   SelectionResult,
   TextRun,
   ViewportPoint,
+  VocabularyEntry,
 } from "./types";
 
 // `Location` is serialised as { page, x, y } where page is the PageNumber value.
@@ -164,6 +165,18 @@ export const listRecent = () =>
 
 export const listFonts = () =>
   invoke<string[]>("list_fonts");
+
+export const vocabularyList = () =>
+  invoke<VocabularyEntry[]>("vocabulary_list");
+
+export const vocabularyLookup = (text: string) =>
+  invoke<VocabularyEntry | null>("vocabulary_lookup", { text });
+
+export const vocabularyAdd = (text: string) =>
+  invoke<VocabularyEntry>("vocabulary_add", { text });
+
+export const vocabularyRemove = (text: string) =>
+  invoke<VocabularyEntry | null>("vocabulary_remove", { text });
 
 /**
  * Whether the UI is running inside the Android Tauri shell. Used to hide

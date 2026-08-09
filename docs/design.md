@@ -64,7 +64,7 @@ P0 启动决策：
 
 ## 需求覆盖索引
 
-本节只建立 [req.md](../req.md) 中需求条目的设计映射，不复制需求原文。编号 `F1` 到 `F8` 对应 `req.md` 的目标功能条目，`P1` 到 `P3` 对应目标平台，`B1` 对应构建输出，`V1` 对应 macOS 验证出口，`BUG1` 对应 `req.md` 中记录的当前 macOS 打开后不渲染问题。
+本节只建立 [req.md](../req.md) 中需求条目的设计映射，不复制需求原文。编号 `F1` 到 `F9` 对应 `req.md` 的目标功能条目，`P1` 到 `P3` 对应目标平台，`B1` 对应构建输出，`V1` 对应 macOS 验证出口，`BUG1` 对应 `req.md` 中记录的当前 macOS 打开后不渲染问题。
 
 ![Requirement coverage](./design-requirement-map.svg)
 
@@ -78,6 +78,7 @@ P0 启动决策：
 | `F6` | PDF 内链接热区、返回按钮 | link annotation、`NavigationStack`、URI 安全策略 | `inspect --links` | GoTo/URI fixture、返回栈单元测试 |
 | `F7` | 重开同一 PDF 自动恢复设置 | `~/.pdfreader/` store、`DocumentId`、schema migration | `settings get/set` | 原子写、迁移、同内容不同路径恢复测试 |
 | `F8` | 页面缩放与 UI 字体缩放分离 | page scale、render cache key、text hit-test scale | `render --scale`、`settings set --zoom` | 缩放渲染、坐标命中、设置恢复测试 |
+| `F9` | 选区旁加入生词本并展示中文释义 | 全局 vocabulary store、macOS Translation helper | `vocab add/lookup/list/remove` | 规范化/原子写单测、快捷键与 tooltip E2E、macOS 系统翻译 smoke |
 | `P1` | macOS 主体验和验证基线 | Tauri desktop、PDFium dylib、系统剪贴板 | 全部 CLI 在 macOS 可运行 | sample 真实文件 smoke test、macOS bundle smoke test |
 | `P2` | Linux 桌面产物 | AppImage、PDFium so、Linux 剪贴板 | 全部 CLI 在 Linux runner 可运行 | Linux fixture suite、包内依赖检查 |
 | `P3` | Android 移动阅读体验 | Tauri/Plan B 壳、Rust cdylib、PDFium so、私有存储 | 非 Android 本机 CLI；核心能力由 Rust tests 覆盖 | APK smoke、触控选择、返回键、沉浸式全屏 |
@@ -206,6 +207,10 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 | `settings_set` | document_id, patch | updated settings |
 | `list_recent` | — | recent documents array |
 | `list_fonts` | — | curated font families array |
+| `vocabulary_list` | — | `VocabularyEntry[]` |
+| `vocabulary_lookup` | text | optional `VocabularyEntry` |
+| `vocabulary_add` | text | translated and persisted `VocabularyEntry` |
+| `vocabulary_remove` | text | optional removed `VocabularyEntry` |
 
 首版 event 清单：
 
@@ -217,6 +222,7 @@ PDF.js 能快速实现基础阅读，但跨平台文件访问、每 PDF 设置�
 | `settings:saved` | 设置落盘成功 | 清除保存中状态 |
 | `settings:save_failed` | 设置落盘失败 | 提示继续阅读但设置未保存 |
 | `document:identity_changed` | 后台稳定内容 ID 计算完成 | 重新索引 tab 和设置，不打断阅读 |
+| `vocabulary-add-shortcut` | macOS Edit 菜单或 `Command+Option+V` | 将当前 PDF 选区翻译并加入全局生词本 |
 
 关闭语义：
 
@@ -389,6 +395,19 @@ page_transform = translate(page_left, page_top)
 
 对用户的影响：复制出来的是真实文本，不是截图 OCR；跨页选择和缩放后的选择都保持准确。
 
+### 生词本与中文释义
+
+- 当前 PDF 选区变化后，UI 调用 `vocabulary_lookup`；命中时在选区旁展示原文和
+  中文释义，未命中时提供加入入口与 `Command+Option+V` 提示。
+- 词条跨 PDF 共享，匹配键统一忽略大小写、连续空白和选区两端标点；规范化只在
+  Rust store 中实现，UI 不复制规则。
+- macOS 自动翻译由 Swift helper 调用 Apple Translation framework，Rust 通过
+  stdin/stdout JSON 子进程协议桥接，选中文本不得出现在进程参数或日志中。
+- 直接 `TranslationSession` 路径要求 macOS 26+ 且语言包已安装；不满足时返回
+  带下一步建议的 typed error，CLI 仍可用 `--translation` 手工写入。
+- framework 调用不得阻塞 WebView/Tauri 主线程，15 秒超时后必须结束 helper 并
+  保留当前选区，允许用户重试。
+
 ![Reading flow](./design-reading-flow.svg)
 
 ### 目录与 PDF 内链接
@@ -448,6 +467,7 @@ Tab 去重规则：
 | `~/.pdfreader/documents/{document_id}.json` | 每 PDF 设置 |
 | `~/.pdfreader/cache/` | 可清理渲染缓存 |
 | `~/.pdfreader/logs/` | 诊断日志，单文件 5 MB，最多 5 份轮转，保留 14 天 |
+| `~/.pdfreader/vocabulary.json` | 全局生词本 schema、原文、规范化键、中文释义与语言元数据 |
 
 Android 没有可靠的 Unix home 语义，应通过 `StorageProvider` 抽象映射到应用私有目录中的 `.pdfreader/`。首版使用 `getFilesDir()` 下的私有目录保存设置、索引和日志；`getExternalFilesDir()` 只用于用户主动导出的诊断包。UI 和 Core 都只感知逻辑路径，避免平台分支泄漏。
 
@@ -515,6 +535,10 @@ pdfreader settings set <file> --ui-font-scale <value>
 pdfreader render <file> --page <n> --scale <value> --out <png>
 pdfreader recent
 pdfreader fonts
+pdfreader vocab add <text> [--translation <text>]
+pdfreader vocab lookup <text>
+pdfreader vocab list
+pdfreader vocab remove <text>
 ```
 
 CLI 验收要求：
@@ -591,11 +615,33 @@ struct CloseDocumentResult {
 
 `settings_flushed = false` 只能表示 recoverable store 写入失败，不能吞掉错误；UI 必须显示后台重试状态，测试必须覆盖失败注入。
 
+### VocabularyBook
+
+```rust
+struct VocabularyBook {
+    schema_version: u32,
+    entries: BTreeMap<String, VocabularyEntry>,
+}
+
+struct VocabularyEntry {
+    term: String,
+    normalized_term: String,
+    translation: String,
+    source_language: String,
+    target_language: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+```
+
+词库写入使用 sibling temp file、`fsync`、atomic rename；读取损坏文件时不得用空词库
+覆盖原文件。
+
 ## 构建与发布
 
 首版固定产物：
 
-- macOS：`pdfreader.app.tar.gz`，包含 `.app`（内含 `libpdfium.dylib` 与 `NOTICE`）与单独输出的 `NOTICE` 文件，输出到 `outputs/macos/`。
+- macOS：`pdfreader.app.tar.gz`，包含 `.app`（内含 `libpdfium.dylib`、`pdfreader-translation-helper` 与 `NOTICE`）与单独输出的 `NOTICE` 文件，输出到 `outputs/macos/`。
 - Linux：`pdfreader.AppImage`，包含 `libpdfium.so`，输出到 `outputs/linux/`。
 - Android：`pdfreader-arm64-v8a-debug.apk`，输出到 `outputs/android/`；发布签名和 AAB 延后到明确商店发布需求后再设计。
 
@@ -669,6 +715,8 @@ Linux 和 Android 构建在对应平台或 CI runner 上执行；本地缺少目
 - `pdfreader text sample.pdf --page 1` 输出预期文本。
 - `pdfreader settings set/get` 验证写入 `~/.pdfreader/` 的测试替身目录，包括 `zoom`、`font_family`、`ui_font_scale`、`theme`、`background`。
 - `pdfreader render` 输出 PNG，并做尺寸和像素快照校验。
+- `pdfreader vocab add/lookup/list/remove` 在替身 home 中验证全局词库；手工释义路径
+  保持测试确定性，macOS helper 单独做系统翻译 smoke。
 
 ### Fixture 管理
 
@@ -692,6 +740,8 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 - 拖选文本后复制按钮可用。
 - 渲染失败或 asset 加载失败时显示可行动错误。
 - 全屏进入和退出后位置不丢失。
+- 拖选文本后用 `Command+Option+V` 加入生词本，立即显示中文释义；清除并重选后
+  通过 lookup 命中且不重复 add。
 
 ### 跨平台测试
 
@@ -933,6 +983,28 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 - 全屏退出后阅读位置不变。
 - Android APK 在模拟器中完成打开、跳转、复制、设置恢复。
 - macOS/Linux/Android 产物都进入 `outputs/`。
+
+### P5：生词本与 macOS 系统翻译
+
+目标：阅读不中断地收录生词，并在再次遇到时直接看到中文释义。
+
+状态：已完成。macOS 打包 app 已用 `本地测试 PDF` 实测：
+双击选中 `geometric` 后，`Command+Option+V` 调用系统 Translation 得到“几何学的”，
+词条原子写入 `~/.pdfreader/vocabulary.json`；清除并重新选择后，tooltip 通过 lookup
+直接显示同一释义。实测产生的词条随后通过 CLI 删除。
+
+交付：
+
+- 全局 `vocabulary.json`、规范化、原子写与 schema 测试。
+- `pdfreader vocab add/lookup/list/remove` CLI。
+- macOS Translation helper、15 秒超时、语言包/版本 typed error。
+- 选区 tooltip、Edit 菜单与 `Command+Option+V`，以及浏览器 E2E。
+
+验收：
+
+- 真实 PDF 中选择英文词或短语后，系统翻译结果写入全局词库并立即显示。
+- 大小写、空白和两端标点差异仍命中同一词条。
+- helper 缺失、系统版本过低或语言包未安装时，选区保留并显示可行动建议。
 
 ## 风险与应对
 

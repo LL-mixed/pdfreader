@@ -3,10 +3,12 @@
 pub mod clipboard;
 pub mod fullscreen;
 pub mod opener;
+pub mod translation;
 
 pub use clipboard::{Clipboard, OsClipboard, PlatformError, StubClipboard};
 pub use fullscreen::{FullscreenDriver, FullscreenError, FullscreenResult, NoopFullscreenDriver};
 pub use opener::{is_safe_url, open_url};
+pub use translation::{SystemTranslator, TranslationError, TranslationResult};
 
 /// A curated list of UI font families that ship with at least one target
 /// platform (`design.md:243` — "字体选择优先列出系统字体和最近使用字体").

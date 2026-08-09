@@ -13,6 +13,7 @@
  * 8. opening a missing PDF surfaces an actionable error in the tab
  * 9. render_page failure surfaces an actionable error in the tab
  * 10. broken cache URL surfaces an actionable error after the image fails to load
+ * 11. add selected text to the vocabulary and show its Chinese translation
  */
 import { test, expect } from "./mock";
 
@@ -46,6 +47,12 @@ function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
     const id = String(args.documentId ?? "");
     return docs[id] ?? Object.values(docs)[0];
   };
+  const vocabulary = new Map<string, Record<string, unknown>>();
+  const vocabularyKey = (text: unknown) =>
+    String(text ?? "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLocaleLowerCase();
   return {
     open_document: (args: Record<string, unknown>) => {
       const path = String(args.path ?? "");
@@ -95,6 +102,30 @@ function handlers(docs: Record<string, ReturnType<typeof snapshot>>) {
       text: "Hello world",
     }),
     copy_text: () => undefined,
+    vocabulary_lookup: (args: Record<string, unknown>) =>
+      vocabulary.get(vocabularyKey(args.text)) ?? null,
+    vocabulary_add: (args: Record<string, unknown>) => {
+      const term = String(args.text ?? "").trim();
+      const normalizedTerm = vocabularyKey(term);
+      const entry = {
+        term,
+        normalized_term: normalizedTerm,
+        translation: term === "Hello world" ? "你好，世界" : "中文释义",
+        source_language: "en",
+        target_language: "zh-Hans",
+        created_at: "2026-08-09T00:00:00Z",
+        updated_at: "2026-08-09T00:00:00Z",
+      };
+      vocabulary.set(normalizedTerm, entry);
+      return entry;
+    },
+    vocabulary_list: () => [...vocabulary.values()],
+    vocabulary_remove: (args: Record<string, unknown>) => {
+      const key = vocabularyKey(args.text);
+      const entry = vocabulary.get(key) ?? null;
+      vocabulary.delete(key);
+      return entry;
+    },
     settings_get: (args: Record<string, unknown>) => {
       const base = lookup(args);
       return {
@@ -342,5 +373,51 @@ test.describe("reading key paths", () => {
     await openPdf(page);
     await expect(page.locator(".page-error").first()).toBeVisible({ timeout: 5000 });
     await expect(page.locator(".page-error").first()).toContainText("Failed to load page image");
+  });
+
+  test("11. add selected text and show the stored Chinese translation", async ({
+    page,
+    tauri,
+  }) => {
+    await openPdf(page);
+    const view = page.locator(".page-view").first();
+    const box = await view.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(box!.x + 20, box!.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + 80, box!.y + 60, { steps: 4 });
+    await page.mouse.up();
+
+    const tooltip = page.getByTestId("vocabulary-tooltip");
+    await expect(tooltip).toContainText("Hello world");
+    await expect(
+      tooltip.getByRole("button", { name: /Add to vocabulary/ }),
+    ).toBeVisible();
+    await page.keyboard.press("Meta+Alt+v");
+
+    await expect(tooltip).toContainText("你好，世界");
+    await expect
+      .poll(async () => {
+        const calls = (await tauri.log()).filter(
+          (entry) => entry.cmd === "vocabulary_add",
+        );
+        return calls.at(-1)?.args.text;
+      })
+      .toBe("Hello world");
+
+    // Clear and select the same text again. The stored translation should be
+    // recovered through lookup without issuing a second add.
+    await page.locator(".reader").click({ position: { x: 5, y: 5 } });
+    await page.mouse.move(box!.x + 20, box!.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + 80, box!.y + 60, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.getByTestId("vocabulary-tooltip")).toContainText(
+      "你好，世界",
+    );
+    const adds = (await tauri.log()).filter(
+      (entry) => entry.cmd === "vocabulary_add",
+    );
+    expect(adds).toHaveLength(1);
   });
 });

@@ -21,6 +21,7 @@
 | `src-ui/` | React + TypeScript + Vite 前端应用 |
 | `src-ui/e2e/` | Playwright 端到端测试套件（mock Tauri IPC，覆盖打开/主题/多 tab/目录跳转/选择/全屏关键路径） |
 | `src-tauri/` | Tauri 2 桌面与移动壳；含 `tauri.conf.json`、capabilities、main 入口、移动工程 |
+| `src-tauri/macos/` | macOS 原生辅助程序源码；当前仅包含 Translation framework 翻译 helper |
 | `src-tauri/gen/android/` | Tauri 生成的 Android 工程；P0 阶段为占位骨架 |
 | `crates/pdfreader-core/` | 文档状态、设置模型、命令处理、错误类型 |
 | `crates/pdfreader-store/` | `~/.pdfreader/` 持久化、索引、迁移 |
@@ -58,8 +59,9 @@
 | Run desktop shell (GUI) | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run tauri:dev` |
 | Fetch PDFium host binary | `cargo xtask fetch-pdfium` | sets `PDFIUM_DYNAMIC_LIB_PATH` for tests/build |
 | Fetch PDFium for a cross target | `cargo xtask fetch-pdfium-target --target android-arm64` | stages `libpdfium.so` for the Android jniLibs |
+| Build macOS translation helper | `cargo xtask build-translation-helper` | 编译 `src-tauri/macos/translation-helper.swift` 到 `target/translation-helper/`；仅 macOS 26+ 可运行 |
 | Clean build artifacts | `cargo xtask clean` | keeps `outputs/.gitkeep` |
-| xtask 别名 | `cargo xtask <subcommand>` | build / verify-fixtures / fetch-fixtures / bench-open / clean / fetch-pdfium / fetch-pdfium-target |
+| xtask 别名 | `cargo xtask <subcommand>` | build / build-translation-helper / verify-fixtures / fetch-fixtures / bench-open / clean / fetch-pdfium / fetch-pdfium-target |
 
 CI 等价命令：`cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo test --workspace`。
 
@@ -86,7 +88,7 @@ cargo xtask build --target android --out outputs/android
 ```
 
 产物形态（design.md 第 503-507 行）：
-- macOS：`outputs/macos/pdfreader.app.tar.gz`，含 `.app` 与 `libpdfium.dylib`
+- macOS：`outputs/macos/pdfreader.app.tar.gz`，含 `.app`、`libpdfium.dylib` 与 `pdfreader-translation-helper`
 - Linux：`outputs/linux/pdfreader.AppImage`，含 `libpdfium.so`
 - Android：`outputs/android/pdfreader-arm64-v8a-debug.apk`（P4 落地）
 
@@ -103,6 +105,7 @@ cargo xtask build --target android --out outputs/android
 | 构建产物 | `cargo xtask clean`（P1 实现）或 `rm -rf outputs/*` | 保留 `outputs/.gitkeep` |
 | 渲染缓存 | 由 Rust Core 在文档关闭、内存压力或 `cargo xtask clean` 时回收 | UI 不得持久化 cache asset path |
 | 日志 | `~/.pdfreader/logs/` 单文件 5 MB，最多 5 份轮转，保留 14 天 | 由 store 自动滚动 |
+| 生词本 | `~/.pdfreader/vocabulary.json` | 全局用户数据；`cargo xtask clean` 不得删除，写入必须原子替换 |
 | 第三方 fixture cache | `cargo xtask fetch-fixtures` 下载到受控 cache，再复制到 `fixtures/pdfs/third-party/` | SHA256 不匹配即删除并失败 |
 
 CI 不允许临时从网络下载未锁定 fixture。
@@ -183,3 +186,4 @@ P0 启动时本机环境（design.md 第 651 行）原状：NDK/JRE 缺失，`ge
 | P2 目录、跳转、缩放 | 后端完成 | outline、link、`NavigationStack`、`DocumentSession`、`inspect` CLI、UI 目录树与导航 |
 | P3 文本、复制、主题、持久化 | 后端完成（桌面） | `text_runs`、`viewport_to_pdf` 矩阵、`SelectionMachine`、arboard 剪贴板、`store`（原子读写/迁移/config/identity）、`text/copy/settings` CLI |
 | P4 多 Tab、全屏、Android | 桌面 + Android arm64 debug APK 完成；Linux 产物待目标主机/CI | `SessionRegistry` 多会话隔离、Tauri 11 command 接线、`xtask build(macOS/Android)`；`[lib]` cdylib、pdfium-render c_char patch、移动端 UI 适配 |
+| P5 生词本 | 已完成 | 全局 `vocabulary.json`、`pdfreader vocab` CLI、选区 tooltip、macOS Translation helper；已用真实 PDF 验证系统翻译、落盘与重新选择命中 |

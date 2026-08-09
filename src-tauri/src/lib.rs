@@ -16,6 +16,10 @@ use tauri::{Manager, State};
 const COPY_MENU_ID: &str = "copy-active-selection";
 #[cfg(target_os = "macos")]
 const COPY_SHORTCUT_EVENT: &str = "copy-shortcut";
+#[cfg(target_os = "macos")]
+const VOCABULARY_MENU_ID: &str = "add-active-selection-to-vocabulary";
+#[cfg(target_os = "macos")]
+const VOCABULARY_SHORTCUT_EVENT: &str = "vocabulary-add-shortcut";
 
 /// File paths received via `RunEvent::Opened` before the frontend webview had
 /// finished loading and could register its `open-files` listener (the macOS
@@ -78,6 +82,14 @@ fn macos_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     edit_menu.remove_at(copy_index)?;
     let copy_item = MenuItem::with_id(app, COPY_MENU_ID, "Copy", true, Some("CmdOrCtrl+C"))?;
     edit_menu.insert(&copy_item, copy_index)?;
+    let vocabulary_item = MenuItem::with_id(
+        app,
+        VOCABULARY_MENU_ID,
+        "Add to Vocabulary",
+        true,
+        Some("CmdOrCtrl+Alt+V"),
+    )?;
+    edit_menu.insert(&vocabulary_item, copy_index + 1)?;
     Ok(menu)
 }
 
@@ -87,6 +99,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(pdfreader_android_picker::init())
         .manage::<commands::Registry>(Mutex::new(build_registry()))
+        .manage(commands::VocabularyState::new(StorePaths::new(
+            StorePaths::default_root(),
+        )))
         .manage::<PendingOpenFiles>(Mutex::new(Vec::new()))
         .register_uri_scheme_protocol("cache", |_app, request| -> tauri::http::Response<Vec<u8>> {
             // design.md:130-138,769 — serve rendered page bitmaps via an
@@ -125,6 +140,10 @@ pub fn run() {
             commands::open_external_url,
             commands::list_recent,
             commands::list_fonts,
+            commands::vocabulary_list,
+            commands::vocabulary_lookup,
+            commands::vocabulary_add,
+            commands::vocabulary_remove,
             commands::resolve_pdf_uri,
             commands::pick_pdf,
             get_pending_open_files,
@@ -133,6 +152,8 @@ pub fn run() {
     let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
         if event.id() == COPY_MENU_ID {
             let _ = app.emit(COPY_SHORTCUT_EVENT, ());
+        } else if event.id() == VOCABULARY_MENU_ID {
+            let _ = app.emit(VOCABULARY_SHORTCUT_EVENT, ());
         }
     });
     let app = builder

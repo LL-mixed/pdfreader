@@ -8,6 +8,7 @@ import { Toolbar } from "./components/Toolbar";
 import { FullscreenControls } from "./components/FullscreenControls";
 import { useFullscreen } from "./hooks/useFullscreen";
 import { useTabs } from "./hooks/useTabs";
+import { useVocabulary } from "./hooks/useVocabulary";
 import * as api from "./lib/tauri";
 import type { RecentDocument } from "./lib/types";
 
@@ -68,6 +69,7 @@ function App() {
 
   const id = activeTab?.id;
   const snapshot = activeTab?.snapshot;
+  const vocabulary = useVocabulary(activeTab?.selection?.text);
   const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen } = useFullscreen();
 
   // Curated system font list for the picker (design.md:243).
@@ -551,6 +553,10 @@ function App() {
           onFitWidth={handleFitWidth}
           onWheelZoom={(z) => id && void setZoom(id, z)}
           copyFeedback={activeTab?.copyFeedback ?? null}
+          vocabularyEntry={vocabulary.entry}
+          vocabularyStatus={vocabulary.status}
+          vocabularyError={vocabulary.error}
+          onAddVocabulary={() => void vocabulary.addSelected()}
           userZoomedRef={userZoomedRef}
           onReaderSize={handleReaderSize}
           onVisibleRangeChange={handleVisibleRangeChange}

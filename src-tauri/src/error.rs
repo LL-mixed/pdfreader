@@ -13,7 +13,7 @@
 
 use pdfreader_core::error::Error as CoreError;
 use pdfreader_pdf::document::PdfError;
-use pdfreader_platform::clipboard::PlatformError;
+use pdfreader_platform::{PlatformError, TranslationError};
 use serde::ser::{SerializeStruct, Serializer};
 use std::path::PathBuf;
 
@@ -48,6 +48,18 @@ pub enum CommandError {
     #[error("settings write failed: {reason}. Reading continues, settings not saved.")]
     SettingsWriteFailed { reason: String },
 
+    /// The global vocabulary could not be read or atomically persisted.
+    #[error("vocabulary store failed: {reason}")]
+    VocabularyStore { reason: String },
+
+    /// The system translator cannot currently serve the requested language.
+    #[error("system translation unavailable: {reason}. {suggestion}")]
+    TranslationUnavailable { reason: String, suggestion: String },
+
+    /// The installed system translator failed while translating this term.
+    #[error("system translation failed: {reason}")]
+    TranslationFailed { reason: String },
+
     /// The caller referenced a document id that is not currently open.
     #[error("document not open: {id}")]
     DocumentNotOpen { id: String },
@@ -68,6 +80,9 @@ impl CommandError {
             Self::PdfCorrupt { .. } => "pdf_corrupt",
             Self::RenderFailed { .. } => "render_failed",
             Self::SettingsWriteFailed { .. } => "settings_write_failed",
+            Self::VocabularyStore { .. } => "vocabulary_store",
+            Self::TranslationUnavailable { .. } => "translation_unavailable",
+            Self::TranslationFailed { .. } => "translation_failed",
             Self::DocumentNotOpen { .. } => "document_not_open",
             Self::Internal { .. } => "internal",
         }
@@ -110,6 +125,13 @@ impl serde::Serialize for CommandError {
             }
             Self::SettingsWriteFailed { reason } => {
                 st.serialize_field("reason", reason)?;
+            }
+            Self::VocabularyStore { reason } | Self::TranslationFailed { reason } => {
+                st.serialize_field("reason", reason)?;
+            }
+            Self::TranslationUnavailable { reason, suggestion } => {
+                st.serialize_field("reason", reason)?;
+                st.serialize_field("suggestion", suggestion)?;
             }
             Self::DocumentNotOpen { id } => {
                 st.serialize_field("id", id)?;
@@ -183,6 +205,19 @@ impl From<PlatformError> for CommandError {
     }
 }
 
+impl From<TranslationError> for CommandError {
+    fn from(err: TranslationError) -> Self {
+        match err {
+            TranslationError::Unavailable { reason, suggestion } => {
+                Self::TranslationUnavailable { reason, suggestion }
+            }
+            other => Self::TranslationFailed {
+                reason: other.to_string(),
+            },
+        }
+    }
+}
+
 impl From<std::io::Error> for CommandError {
     fn from(err: std::io::Error) -> Self {
         Self::Internal {
@@ -249,5 +284,16 @@ mod tests {
             CommandError::FileOpen { suggestion, .. } => assert!(!suggestion.is_empty()),
             other => panic!("expected FileOpen, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn translation_unavailable_serializes_actionable_suggestion() {
+        let err = CommandError::from(TranslationError::Unavailable {
+            reason: "language pack missing".to_string(),
+            suggestion: "install the language pack".to_string(),
+        });
+        let json = serde_json::to_value(&err).unwrap();
+        assert_eq!(json["kind"], "translation_unavailable");
+        assert_eq!(json["suggestion"], "install the language pack");
     }
 }

@@ -838,6 +838,65 @@ select {
   background: rgba(0, 113, 227, 0.28);
 }
 
+.vocabulary-tooltip {
+  position: absolute;
+  z-index: 25;
+  width: max-content;
+  max-width: min(280px, calc(100% - 16px));
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  color: var(--text);
+  box-shadow: 0 6px 20px var(--shadow);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-family: system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  user-select: text;
+}
+
+.vocabulary-term {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+.vocabulary-translation {
+  margin-top: 3px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.vocabulary-progress {
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
+.vocabulary-add,
+.vocabulary-error button {
+  margin-top: 5px;
+  padding: 4px 7px;
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.vocabulary-add kbd {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font: inherit;
+}
+
+.vocabulary-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 4px;
+  color: #b42318;
+}
+
 .copy-button {
   position: sticky;
   bottom: 16px;

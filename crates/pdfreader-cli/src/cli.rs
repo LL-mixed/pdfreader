@@ -50,6 +50,11 @@ pub enum Commands {
         #[command(subcommand)]
         action: SettingsAction,
     },
+    /// Manage the global vocabulary book.
+    Vocab {
+        #[command(subcommand)]
+        action: VocabAction,
+    },
     Render {
         file: PathBuf,
         #[arg(long)]
@@ -91,6 +96,26 @@ pub enum SettingsAction {
     },
 }
 
+#[derive(Subcommand)]
+pub enum VocabAction {
+    /// Add or update a term, using macOS system translation when omitted.
+    Add {
+        text: String,
+        #[arg(long)]
+        translation: Option<String>,
+        #[arg(long, default_value = "en")]
+        source_language: String,
+        #[arg(long, default_value = "zh-Hans")]
+        target_language: String,
+    },
+    /// Look up a term using the same normalization as the reader UI.
+    Lookup { text: String },
+    /// List every entry in normalized-term order.
+    List,
+    /// Remove a term from the global vocabulary book.
+    Remove { text: String },
+}
+
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Commands::Open {
@@ -118,6 +143,7 @@ pub fn run(cli: Cli) -> Result<()> {
                 ui_font_scale,
             } => settings_set(file, zoom, theme, background, font, pdf_font, ui_font_scale),
         },
+        Some(Commands::Vocab { action }) => vocabulary(action),
         Some(Commands::Render {
             file,
             page,
@@ -130,6 +156,53 @@ pub fn run(cli: Cli) -> Result<()> {
         Some(Commands::Fonts {}) => list_fonts(),
         None => bail!("no subcommand provided"),
     }
+}
+
+fn vocabulary(action: VocabAction) -> Result<()> {
+    let paths = StorePaths::new(StorePaths::default_root());
+    match action {
+        VocabAction::Add {
+            text,
+            translation,
+            source_language,
+            target_language,
+        } => {
+            let (translation, source_language, target_language) = match translation {
+                Some(value) => (value, source_language, target_language),
+                None => {
+                    let translated = pdfreader_platform::SystemTranslator::new()
+                        .translate(&text, &target_language)
+                        .map_err(|err| anyhow::anyhow!(err))?;
+                    (
+                        translated.translation,
+                        translated.source_language,
+                        translated.target_language,
+                    )
+                }
+            };
+            let entry = store::upsert_vocabulary(
+                &paths,
+                &text,
+                &translation,
+                &source_language,
+                &target_language,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&entry)?);
+        }
+        VocabAction::Lookup { text } => {
+            let entry = store::lookup_vocabulary(&paths, &text)?;
+            println!("{}", serde_json::to_string_pretty(&entry)?);
+        }
+        VocabAction::List => {
+            let entries = store::list_vocabulary(&paths)?;
+            println!("{}", serde_json::to_string_pretty(&entries)?);
+        }
+        VocabAction::Remove { text } => {
+            let removed = store::remove_vocabulary(&paths, &text)?;
+            println!("{}", serde_json::to_string_pretty(&removed)?);
+        }
+    }
+    Ok(())
 }
 
 fn list_recent() -> Result<()> {

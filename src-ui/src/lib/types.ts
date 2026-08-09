@@ -78,6 +78,16 @@ export interface SelectionResult {
   text: string;
 }
 
+export interface VocabularyEntry {
+  term: string;
+  normalized_term: string;
+  translation: string;
+  source_language: string;
+  target_language: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ViewportPoint {
   page: number;
   x: number;

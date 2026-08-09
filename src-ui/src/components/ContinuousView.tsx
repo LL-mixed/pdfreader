@@ -11,7 +11,9 @@ import type {
   LinkAnnotation,
   RenderResult,
   SelectionResult,
+  VocabularyEntry,
 } from "../lib/types";
+import type { VocabularyStatus } from "../hooks/useVocabulary";
 
 export interface ContinuousViewProps {
   /** True when a document tab is active (any tab, even loading). */
@@ -61,6 +63,10 @@ export interface ContinuousViewProps {
    *  (page/zoom toolbar, Bug 9). */
   dock?: ReactNode;
   copyFeedback?: string | null;
+  vocabularyEntry?: VocabularyEntry | null;
+  vocabularyStatus?: VocabularyStatus;
+  vocabularyError?: string | null;
+  onAddVocabulary?: () => void;
   /** Shared with the parent so both the wheel zoom (here) and the toolbar +/−
    *  buttons (in App) can mark that the user has chosen a zoom, after which
    *  auto fit-width-on-resize must not override their choice (Bug: resize 后
@@ -124,6 +130,10 @@ export function ContinuousView({
   onWheelZoom,
   dock,
   copyFeedback,
+  vocabularyEntry,
+  vocabularyStatus,
+  vocabularyError,
+  onAddVocabulary,
   userZoomedRef: userZoomedRefProp,
   onReaderSize,
   onVisibleRangeChange,
@@ -426,6 +436,10 @@ export function ContinuousView({
                     }
                     onNavigateLink={onNavigateLink}
                     onOpenExternalLink={onOpenExternalLink}
+                    vocabularyEntry={vocabularyEntry}
+                    vocabularyStatus={vocabularyStatus}
+                    vocabularyError={vocabularyError}
+                    onAddVocabulary={onAddVocabulary}
                   />
                 ) : (
                   <div
