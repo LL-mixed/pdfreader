@@ -23,6 +23,7 @@ const tab = (id: string, path: string): TabState => ({
   outline: [],
   render: null,
   renders: {},
+  geometriesByPage: {},
   linksByPage: {},
   selection: null,
   selectionPage: null,

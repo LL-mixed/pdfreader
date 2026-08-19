@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContinuousView } from "./ContinuousView";
-import type { RenderResult } from "../lib/types";
+import type { PageGeometry, RenderResult } from "../lib/types";
 
 const render1: RenderResult = {
   cache_url: "data:image/png;base64,iVBORw0KGgo=",
@@ -22,6 +22,7 @@ function renderDoc(overrides: Record<string, unknown> = {}) {
     pageHeightPt: 842,
     zoom: 1,
     renders: { 1: render1 },
+    geometriesByPage: {},
     linksByPage: {},
     selection: null,
     selectionPage: null,
@@ -196,6 +197,7 @@ describe("ContinuousView empty state", () => {
         pageHeightPt={0}
         zoom={1}
         renders={{}}
+        geometriesByPage={{}}
         linksByPage={{}}
         selection={null}
         selectionPage={null}
@@ -225,5 +227,33 @@ describe("ContinuousView zoom propagation", () => {
     expect(img).not.toBeNull();
     expect(img.getAttribute("width")).toBe("1190");
     expect(img.getAttribute("height")).toBe("1684");
+  });
+
+  it("uses each page's own geometry for mixed portrait and landscape pages", () => {
+    const landscape: PageGeometry = {
+      page: 2,
+      width_pt: 842,
+      height_pt: 595,
+      rotation: 0,
+    };
+    const render2: RenderResult = {
+      ...render1,
+      page: 2,
+      width: 1684,
+      height: 1190,
+    };
+
+    renderDoc({
+      pageCount: 2,
+      renders: { 1: render1, 2: render2 },
+      geometriesByPage: { 2: landscape },
+    });
+
+    const page2 = document.querySelector('[data-page-number="2"]') as HTMLElement;
+    const bitmap = page2.querySelector('[data-testid="page-bitmap"]') as HTMLImageElement;
+    expect(page2.style.width).toBe("842px");
+    expect(page2.style.minHeight).toBe("595px");
+    expect(bitmap.getAttribute("width")).toBe("842");
+    expect(bitmap.getAttribute("height")).toBe("595");
   });
 });

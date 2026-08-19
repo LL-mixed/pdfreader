@@ -69,6 +69,9 @@ function App() {
 
   const id = activeTab?.id;
   const snapshot = activeTab?.snapshot;
+  const currentGeometry = activeTab
+    ? activeTab.geometriesByPage[activeTab.currentPage] ?? snapshot?.geometry
+    : undefined;
   const vocabulary = useVocabulary(activeTab?.selection?.text);
   const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen } = useFullscreen();
 
@@ -325,8 +328,8 @@ function App() {
   const handleFitPage = () => {
     if (!id || !activeTab) return;
     userZoomedRef.current = true;
-    const pageWidthPt = snapshot?.geometry.width_pt ?? 0;
-    const pageHeightPt = snapshot?.geometry.height_pt ?? 0;
+    const pageWidthPt = currentGeometry?.width_pt ?? 0;
+    const pageHeightPt = currentGeometry?.height_pt ?? 0;
     if (pageWidthPt <= 0 || pageHeightPt <= 0) return;
     const { width: rw, height: rh } = readerSizeRef.current;
     if (rw <= 0 || rh <= 0) return;
@@ -346,7 +349,7 @@ function App() {
   const handleFitWidthButton = () => {
     if (!id || !activeTab) return;
     userZoomedRef.current = true;
-    handleFitWidth(readerSizeRef.current.width, snapshot?.geometry.width_pt ?? 0);
+    handleFitWidth(readerSizeRef.current.width, currentGeometry?.width_pt ?? 0);
   };
 
   /** Stable callback: ContinuousView reports its content-box size so the
@@ -515,6 +518,7 @@ function App() {
           pageHeightPt={snapshot?.geometry.height_pt ?? 0}
           zoom={activeTab?.zoom ?? 1}
           renders={activeTab?.renders ?? {}}
+          geometriesByPage={activeTab?.geometriesByPage ?? {}}
           linksByPage={activeTab?.linksByPage ?? {}}
           selection={activeTab?.selection ?? null}
           selectionPage={activeTab?.selectionPage ?? null}

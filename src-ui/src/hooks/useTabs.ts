@@ -6,6 +6,7 @@ import type {
   DocumentSessionSnapshot,
   LinkAnnotation,
   OutlineNode,
+  PageGeometry,
   RenderResult,
   SelectionResult,
   Theme,
@@ -31,6 +32,8 @@ export interface TabState {
   render: RenderResult | null;
   /** All rendered page bitmaps, keyed by 1-based page number. */
   renders: Record<number, RenderResult>;
+  /** Native geometry for each loaded page. PDF files may mix page sizes. */
+  geometriesByPage: Record<number, PageGeometry>;
   /** Link annotations per page, keyed by 1-based page number. */
   linksByPage: Record<number, LinkAnnotation[]>;
   /** Mirror of the current page's link annotations. */
@@ -74,6 +77,7 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
     outline: [],
     render: null,
     renders: {},
+    geometriesByPage: { [snapshot.geometry.page]: snapshot.geometry },
     linksByPage: {},
     links: [],
     selection: null,
@@ -229,9 +233,10 @@ export function useTabs() {
         foreground ?? undefined,
         dprMultiplier,
       );
-      const links = await api
-        .getLinks(id, page)
-        .catch(() => [] as LinkAnnotation[]);
+      const [links, geometry] = await Promise.all([
+        api.getLinks(id, page).catch(() => [] as LinkAnnotation[]),
+        api.getPageGeometry(id, page).catch(() => null),
+      ]);
       // Stable identity can replace `id` while the render is in flight.
       const currentId = resolveDocumentId(id);
       // Drop renders requested at a zoom/background/foreground the user has
@@ -260,6 +265,9 @@ export function useTabs() {
           // page back to a blurry bitmap.
           if (!isFullResolution && upgradedRefs.current[currentId]?.has(page)) return t;
           const renders = { ...t.renders, [page]: render };
+          const geometriesByPage = geometry
+            ? { ...t.geometriesByPage, [page]: geometry }
+            : t.geometriesByPage;
           const linksByPage = { ...t.linksByPage, [page]: links };
           // Keep the current-page mirror in sync when it changes.
           const renderMirror = renders[t.currentPage] ?? t.render;
@@ -269,6 +277,7 @@ export function useTabs() {
             id: currentId,
             snapshot: { ...t.snapshot, document_id: currentId },
             renders,
+            geometriesByPage,
             linksByPage,
             render: renderMirror,
             links: linksMirror,
@@ -288,6 +297,7 @@ export function useTabs() {
         outline: [],
         render: null,
         renders: {},
+        geometriesByPage: {},
         linksByPage: {},
         links: [],
         selection: null,
@@ -853,6 +863,10 @@ export function useTabs() {
         const snapshot = await api.navigateTo(id, { page, x: 0, y: 0 });
         updateTab(id, {
           snapshot,
+          geometriesByPage: {
+            ...tab.geometriesByPage,
+            [snapshot.geometry.page]: snapshot.geometry,
+          },
           currentPage: snapshot.current_page,
           scrollTarget: snapshot.current_page,
           render: tab.renders[snapshot.current_page] ?? tab.render,
@@ -884,6 +898,10 @@ export function useTabs() {
         const snapshot = await api.navigationBack(id);
         updateTab(id, {
           snapshot,
+          geometriesByPage: {
+            ...tab.geometriesByPage,
+            [snapshot.geometry.page]: snapshot.geometry,
+          },
           currentPage: snapshot.current_page,
           scrollTarget: snapshot.current_page,
           render: tab.renders[snapshot.current_page] ?? tab.render,

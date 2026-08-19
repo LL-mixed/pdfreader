@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -9,6 +10,7 @@ import {
 import { PageView } from "./PageView";
 import type {
   LinkAnnotation,
+  PageGeometry,
   RenderResult,
   SelectionResult,
   VocabularyEntry,
@@ -22,13 +24,15 @@ export interface ContinuousViewProps {
   docId: string | null;
   pageCount: number;
   currentPage: number;
-  /** Native page size in PDF points (uniform across pages). */
+  /** Fallback native page size until a page-specific geometry is loaded. */
   pageWidthPt: number;
   pageHeightPt: number;
   /** Current zoom factor (rendered bitmap px = pt × zoom). */
   zoom: number;
   /** Rendered bitmaps keyed by 1-based page number. */
   renders: Record<number, RenderResult>;
+  /** Native geometry keyed by page; mixed-size PDFs require per-page values. */
+  geometriesByPage: Record<number, PageGeometry>;
   /** Link annotations keyed by 1-based page number. */
   linksByPage: Record<number, LinkAnnotation[]>;
   /** Active selection (already hit-tested), shown on `selectionPage`. */
@@ -88,6 +92,26 @@ const PAGE_GAP_PX = 16;
 /** Pages rendered above/below the viewport for smooth scrolling. */
 const VISIBLE_MARGIN = 3;
 
+interface PageMetric {
+  width: number;
+  height: number;
+  top: number;
+  bottom: number;
+  geometry: PageGeometry;
+}
+
+function pageIndexAtOffset(metrics: PageMetric[], offset: number): number {
+  if (metrics.length === 0) return 0;
+  let low = 0;
+  let high = metrics.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (metrics[mid].top <= offset) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 /**
  * Continuous, scrollable page stack (design.md:321 — "虚拟化页面列表或单页
  * 连续滚动"). Replaces the single-page reader. Pages render lazily: the parent
@@ -108,6 +132,7 @@ export function ContinuousView({
   pageHeightPt,
   zoom,
   renders,
+  geometriesByPage,
   linksByPage,
   selection,
   selectionPage,
@@ -156,23 +181,48 @@ export function ContinuousView({
   const panRef = useRef({ active: false, x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
 
+  const pageMetrics = useMemo(() => {
+    let top = 0;
+    return Array.from({ length: pageCount }, (_, index): PageMetric => {
+      const page = index + 1;
+      const rendered = renders[page];
+      const inferredWidth =
+        rendered && rendered.scale > 0 ? rendered.width / rendered.scale : 0;
+      const inferredHeight =
+        rendered && rendered.scale > 0 ? rendered.height / rendered.scale : 0;
+      const geometry = geometriesByPage[page] ?? {
+        page,
+        width_pt: inferredWidth || pageWidthPt,
+        height_pt: inferredHeight || pageHeightPt,
+        rotation: 0,
+      };
+      const width = geometry.width_pt * zoom;
+      const height = geometry.height_pt * zoom;
+      const metric = { width, height, top, bottom: top + height, geometry };
+      top = metric.bottom + PAGE_GAP_PX;
+      return metric;
+    });
+  }, [geometriesByPage, pageCount, pageHeightPt, pageWidthPt, renders, zoom]);
+
   /** Compute which pages are in/near the viewport and notify the parent so it
    *  can render only those (lazy rendering for large PDFs). */
   const reportVisibleRange = useCallback(
-    (el: HTMLDivElement, slotHeight: number) => {
-      if (!onVisibleRangeChange || slotHeight <= 0 || pageCount === 0) return;
-      const firstInView = Math.floor(el.scrollTop / slotHeight) + 1;
-      const visibleCount = Math.ceil(el.clientHeight / slotHeight);
+    (el: HTMLDivElement) => {
+      if (!onVisibleRangeChange || pageMetrics.length === 0) return;
+      const firstInView = pageIndexAtOffset(pageMetrics, el.scrollTop) + 1;
+      const lastInView =
+        pageIndexAtOffset(pageMetrics, el.scrollTop + el.clientHeight) + 1;
       const first = Math.max(1, firstInView - VISIBLE_MARGIN);
-      const last = Math.min(pageCount, firstInView + visibleCount + VISIBLE_MARGIN);
+      const last = Math.min(pageCount, lastInView + VISIBLE_MARGIN);
       onVisibleRangeChange(first, last);
     },
-    [onVisibleRangeChange, pageCount],
+    [onVisibleRangeChange, pageCount, pageMetrics],
   );
 
   // Preserve the reading position when the zoom changes: scale scrollTop by the
   // zoom ratio so the same content stays in view. Without this the page slots
-  // resize (their height = pageHeightPt * zoom) but scrollTop stays at the old
+  // resize (their per-page heights are all multiplied by zoom) but scrollTop
+  // stays at the old
   // value, jumping the user to a completely different page (偏移).
   useLayoutEffect(() => {
     const prev = prevZoomRef.current;
@@ -207,8 +257,8 @@ export function ContinuousView({
     onReaderSize?.(readerWidth, el.clientHeight);
     onFitWidth?.(readerWidth, pageWidthPt);
     // Report the initial visible range so the parent renders the first pages.
-    reportVisibleRange(el, pageHeightPt * zoom + PAGE_GAP_PX);
-  }, [docId, pageWidthPt, pageHeightPt, zoom, onFitWidth, onReaderSize, reportVisibleRange]);
+    reportVisibleRange(el);
+  }, [docId, pageWidthPt, onFitWidth, onReaderSize, reportVisibleRange]);
 
   // Re-fit the page width when the reader's width changes (sidebar drag,
   // window resize) — but only while the user has not manually zoomed (Bug:
@@ -314,14 +364,11 @@ export function ContinuousView({
   // jsdom there is no layout so this is a no-op and the current page is
   // advanced by explicit navigation only — which is what tests assert.
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (pageCount === 0) return;
+    if (pageMetrics.length === 0) return;
     const el = e.currentTarget;
-    const slotHeight = pageHeightPt * zoom + PAGE_GAP_PX;
-    if (slotHeight <= 0) return;
-    const idx = Math.round(el.scrollTop / slotHeight) + 1;
-    const clamped = Math.max(1, Math.min(pageCount, idx));
+    const clamped = pageIndexAtOffset(pageMetrics, el.scrollTop) + 1;
     if (onCurrentPageChange && clamped !== currentPage) onCurrentPageChange(clamped);
-    reportVisibleRange(el, slotHeight);
+    reportVisibleRange(el);
   };
 
   // Scroll a target page into view (outline / link / keyboard jump).
@@ -371,9 +418,6 @@ export function ContinuousView({
     );
   }
 
-  const pageWidthPx = pageWidthPt * zoom;
-  const pageHeightPx = pageHeightPt * zoom;
-
   return (
     <div className="reader-wrap">
     <main
@@ -400,9 +444,10 @@ export function ContinuousView({
             const page = i + 1;
             const render = renders[page] ?? null;
             const links = linksByPage[page] ?? [];
+            const metric = pageMetrics[i];
             const geometry =
-              pageWidthPt > 0 && pageHeightPt > 0
-                ? { width_pt: pageWidthPt, height_pt: pageHeightPt }
+              metric.geometry.width_pt > 0 && metric.geometry.height_pt > 0
+                ? metric.geometry
                 : null;
             return (
               <div
@@ -414,8 +459,8 @@ export function ContinuousView({
                   slotRefs.current[i] = el;
                 }}
                 style={{
-                  width: pageWidthPx ? `${pageWidthPx}px` : undefined,
-                  minHeight: pageHeightPx ? `${pageHeightPx}px` : undefined,
+                  width: metric.width ? `${metric.width}px` : undefined,
+                  minHeight: metric.height ? `${metric.height}px` : undefined,
                 }}
               >
                 {render ? (

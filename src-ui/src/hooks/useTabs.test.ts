@@ -124,6 +124,42 @@ describe("useTabs", () => {
     expect(scales).toEqual([2]);
   });
 
+  it("stores geometry for each lazily rendered page", async () => {
+    const landscape = {
+      page: 2,
+      width_pt: 842,
+      height_pt: 595,
+      rotation: 0,
+    };
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "get_page_geometry") return Promise.resolve(landscape);
+      if (cmd === "render_page") {
+        const page = (args as { page: number }).page;
+        return Promise.resolve({
+          ...render1,
+          page,
+          width: page === 2 ? 1684 : 1190,
+          height: page === 2 ? 1190 : 1684,
+          scale: 2,
+        });
+      }
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    act(() => result.current.setVisibleRange("doc-1", 2, 2));
+
+    await waitFor(() => {
+      expect(result.current.state.tabs[0].geometriesByPage[2]).toEqual(landscape);
+    });
+  });
+
   it("keeps an in-flight high-resolution upgrade across document id migration", async () => {
     vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(2);
     const transientSnapshot = {
