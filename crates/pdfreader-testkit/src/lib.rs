@@ -132,6 +132,130 @@ pub fn single_page_text_on_white<P: AsRef<Path>>(path: P, text: &str) -> std::io
     std::fs::write(path, writer.finish())
 }
 
+/// Create a single-page PDF with a dark opaque substrate, light text, and a
+/// light non-text shape. This covers documents authored for dark presentation
+/// rather than the usual white-paper/black-ink convention.
+pub fn single_page_text_on_dark<P: AsRef<Path>>(path: P, text: &str) -> std::io::Result<()> {
+    let mut writer = Pdf::new();
+
+    let catalog_id = Ref::new(1);
+    let pages_id = Ref::new(2);
+    let page_id = Ref::new(3);
+    let content_id = Ref::new(4);
+    let font_id = Ref::new(5);
+
+    writer.catalog(catalog_id).pages(pages_id);
+    writer
+        .pages(pages_id)
+        .kids([page_id])
+        .count(1)
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, A4_WIDTH, A4_HEIGHT));
+
+    let mut page = writer.page(page_id);
+    page.parent(pages_id)
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, A4_WIDTH, A4_HEIGHT))
+        .contents(content_id)
+        .resources()
+        .fonts()
+        .pair(Name(b"F1"), font_id);
+    page.finish();
+
+    writer.type1_font(font_id).base_font(Name(b"Helvetica"));
+
+    let mut content = Content::new();
+    content.save_state();
+    content.set_fill_color([13.0 / 255.0, 17.0 / 255.0, 23.0 / 255.0]);
+    content.rect(0.0, 0.0, A4_WIDTH, A4_HEIGHT);
+    content.fill_nonzero();
+    content.restore_state();
+
+    content.save_state();
+    content.set_fill_color([1.0]);
+    content.rect(400.0, 650.0, 100.0, 100.0);
+    content.fill_nonzero();
+    content.restore_state();
+
+    content.save_state();
+    content.set_fill_color([1.0]);
+    content.begin_text();
+    content.set_font(Name(b"F1"), 24.0);
+    content.next_line(100.0, 700.0);
+    content.show(Str(text.as_bytes()));
+    content.end_text();
+    content.restore_state();
+    writer.stream(content_id, &content.finish());
+
+    std::fs::write(path, writer.finish())
+}
+
+/// Create a dark page containing a large white vector canvas with black text,
+/// plus a separate small white shape. This mimics SVG diagrams exported by a
+/// browser or Quartz: the SVG root becomes a wide filled path whose background
+/// should follow the reader paper colour, while smaller white artwork remains
+/// semantically white.
+pub fn single_page_with_embedded_white_canvas<P: AsRef<Path>>(
+    path: P,
+    text: &str,
+) -> std::io::Result<()> {
+    let mut writer = Pdf::new();
+
+    let catalog_id = Ref::new(1);
+    let pages_id = Ref::new(2);
+    let page_id = Ref::new(3);
+    let content_id = Ref::new(4);
+    let font_id = Ref::new(5);
+
+    writer.catalog(catalog_id).pages(pages_id);
+    writer
+        .pages(pages_id)
+        .kids([page_id])
+        .count(1)
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, A4_WIDTH, A4_HEIGHT));
+
+    let mut page = writer.page(page_id);
+    page.parent(pages_id)
+        .media_box(pdf_writer::Rect::new(0.0, 0.0, A4_WIDTH, A4_HEIGHT))
+        .contents(content_id)
+        .resources()
+        .fonts()
+        .pair(Name(b"F1"), font_id);
+    page.finish();
+
+    writer.type1_font(font_id).base_font(Name(b"Helvetica"));
+
+    let mut content = Content::new();
+    content.save_state();
+    content.set_fill_color([13.0 / 255.0, 17.0 / 255.0, 23.0 / 255.0]);
+    content.rect(0.0, 0.0, A4_WIDTH, A4_HEIGHT);
+    content.fill_nonzero();
+    content.restore_state();
+
+    content.save_state();
+    content.set_fill_color([1.0]);
+    content.rect(30.0, 300.0, 535.0, 200.0);
+    content.fill_nonzero();
+    content.restore_state();
+
+    content.save_state();
+    content.set_fill_color([0.0]);
+    content.begin_text();
+    content.set_font(Name(b"F1"), 24.0);
+    content.next_line(100.0, 400.0);
+    content.show(Str(text.as_bytes()));
+    content.end_text();
+    content.restore_state();
+
+    content.save_state();
+    content.set_fill_color([1.0]);
+    content.rect(400.0, 650.0, 100.0, 100.0);
+    content.fill_nonzero();
+    content.restore_state();
+
+    writer.stream(content_id, &content.finish());
+
+    std::fs::write(path, writer.finish())
+}
+
 /// Create a multi-page PDF with `count` blank A4 pages.
 pub fn blank_pages<P: AsRef<Path>>(path: P, count: i32) -> std::io::Result<()> {
     let mut writer = Pdf::new();

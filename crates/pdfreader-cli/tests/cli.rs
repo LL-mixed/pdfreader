@@ -218,6 +218,58 @@ fn render_writes_valid_png() {
 }
 
 #[test]
+fn render_accepts_independent_background_and_foreground_colours() {
+    if std::env::var("PDFIUM_DYNAMIC_LIB_PATH").is_err() {
+        eprintln!("skipping: PDFIUM_DYNAMIC_LIB_PATH not set");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("dark.pdf");
+    pdfreader_testkit::single_page_text_on_dark(&pdf_path, "Hello PDF").unwrap();
+    let background_only = dir.path().join("background-only.png");
+    let both_colours = dir.path().join("both-colours.png");
+    let pdfium_path = std::env::var("PDFIUM_DYNAMIC_LIB_PATH").unwrap();
+
+    let mut background = Command::cargo_bin("pdfreader").unwrap();
+    background
+        .env("PDFIUM_DYNAMIC_LIB_PATH", &pdfium_path)
+        .args([
+            "render",
+            pdf_path.to_str().unwrap(),
+            "--background",
+            "#000000",
+            "--out",
+            background_only.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let mut combined = Command::cargo_bin("pdfreader").unwrap();
+    combined
+        .env("PDFIUM_DYNAMIC_LIB_PATH", &pdfium_path)
+        .args([
+            "render",
+            pdf_path.to_str().unwrap(),
+            "--background",
+            "#000000",
+            "--foreground",
+            "#FF40FF",
+            "--out",
+            both_colours.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let background_bytes = std::fs::read(background_only).unwrap();
+    let combined_bytes = std::fs::read(both_colours).unwrap();
+    assert!(combined_bytes.starts_with(b"\x89PNG"), "not a PNG");
+    assert_ne!(
+        background_bytes, combined_bytes,
+        "foreground must change the render independently of background"
+    );
+}
+
+#[test]
 fn render_missing_file_fails() {
     let mut cmd = Command::cargo_bin("pdfreader").unwrap();
     cmd.args(["render", "/nonexistent/file.pdf", "--out", "/tmp/x.png"]);

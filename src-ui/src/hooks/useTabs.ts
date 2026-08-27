@@ -688,6 +688,49 @@ export function useTabs() {
     ],
   );
 
+  /** Invalidate every existing bitmap and immediately redraw the visible
+   *  range plus the current page. Zoom, window-driven fit, background, and
+   *  foreground changes all use this single refresh path. */
+  const refreshRendering = useCallback(
+    (
+      id: string,
+      tab: TabState,
+      zoom: number,
+      background: string,
+      foreground: string | null,
+    ) => {
+      const currentId = resolveDocumentId(id);
+      window.clearTimeout(upgradeTimers.current[currentId]);
+      upgradedRefs.current[currentId]?.clear();
+      setState((prev) => ({
+        ...prev,
+        tabs: prev.tabs.map((candidate) => {
+          if (resolveDocumentId(candidate.id) !== currentId) return candidate;
+          return { ...candidate, renders: {}, render: null };
+        }),
+      }));
+
+      rerangePreview(
+        currentId,
+        tab.visibleRange.first,
+        tab.visibleRange.last,
+        zoom,
+        background,
+        foreground,
+      );
+      void renderPageInto(
+        currentId,
+        tab.currentPage,
+        zoom,
+        background,
+        foreground,
+      ).catch(() => {
+        /* the visible-range pass can still replace the invalidated bitmap */
+      });
+    },
+    [renderPageInto, rerangePreview, resolveDocumentId],
+  );
+
   /** Called when the viewport scrolls to a new set of visible pages. Updates
    *  the visible range and triggers rendering of any unrendered pages in it. */
   const setVisibleRange = useCallback(
@@ -745,44 +788,19 @@ export function useTabs() {
       zoomRefs.current[currentId] = next;
       updateTab(currentId, { zoom: next });
       persistPatch(currentId, { zoom: next });
-      const { first, last } = tab.visibleRange;
-      // Zoom is a global reading property: every page must be re-rendered at
-      // the new scale. Clearing only the visible range leaves stale bitmaps on
-      // other pages, so scrolling reveals pages still at the old zoom.
-      setState((prev) => ({
-        ...prev,
-        tabs: prev.tabs.map((t) => {
-          if (resolveDocumentId(t.id) !== currentId) return t;
-          return { ...t, renders: {} };
-        }),
-      }));
-      rerangePreview(
+      refreshRendering(
         currentId,
-        first,
-        last,
+        tab,
         next,
         tab.background,
         tab.foreground,
       );
-      // Clarity of the page being read is a correctness requirement, not a
-      // best-effort idle task. Queue its full-DPR render directly; neighbouring
-      // previews may improve perceived speed but cannot gate this upgrade.
-      void renderPageInto(
-        currentId,
-        tab.currentPage,
-        next,
-        tab.background,
-        tab.foreground,
-      ).catch(() => {
-        /* keep the preview if the full-resolution pass fails */
-      });
     },
     [
       state.tabs,
       findTabByDocumentId,
       persistPatch,
-      renderPageInto,
-      rerangePreview,
+      refreshRendering,
       resolveDocumentId,
       updateTab,
     ],
@@ -797,41 +815,58 @@ export function useTabs() {
 
   const setBackground = useCallback(
     (id: string, background: string) => {
-      const tab = state.tabs.find((t) => t.id === id);
+      const currentId = resolveDocumentId(id);
+      const tab = findTabByDocumentId(state.tabs, currentId);
       if (!tab) return;
-      // The paper colour is baked into the bitmap at render time, so a change
-      // must re-render. Only re-render the visible range (lazy); other pages
-      // will re-render on scroll with the new bg from the cache.
-      bgRefs.current[id] = background;
-      fgRefs.current[id] = tab.foreground;
-      updateTab(id, { background });
-      persistPatch(id, { background });
-      // Fire-and-forget: do NOT await the re-renders. Awaiting blocks this
-      // callback, and because Tauri dispatches IPC responses on the main
-      // thread, awaiting a batch of renders freezes the UI (the settings
-      // dialog can't even close). Instead kick off a bounded-concurrency
-      // preview pass and let each page update the view as it lands; the
-      // caller returns immediately so the dialog stays interactive.
-      const zoom = zoomRefs.current[id] ?? tab.zoom;
-      void rerangePreview(id, tab.visibleRange.first, tab.visibleRange.last, zoom, background, tab.foreground);
+      bgRefs.current[currentId] = background;
+      fgRefs.current[currentId] = tab.foreground;
+      updateTab(currentId, { background });
+      persistPatch(currentId, { background });
+      const zoom = zoomRefs.current[currentId] ?? tab.zoom;
+      refreshRendering(
+        currentId,
+        tab,
+        zoom,
+        background,
+        tab.foreground,
+      );
     },
-    [state.tabs, updateTab, persistPatch, rerangePreview],
+    [
+      state.tabs,
+      findTabByDocumentId,
+      persistPatch,
+      refreshRendering,
+      resolveDocumentId,
+      updateTab,
+    ],
   );
 
   const setForeground = useCallback(
     (id: string, foreground: string | null) => {
-      const tab = state.tabs.find((t) => t.id === id);
+      const currentId = resolveDocumentId(id);
+      const tab = findTabByDocumentId(state.tabs, currentId);
       if (!tab) return;
-      // The ink colour is baked into the bitmap at render time, so a change
-      // must re-render. Only re-render the visible range (lazy).
-      fgRefs.current[id] = foreground;
-      updateTab(id, { foreground });
-      persistPatch(id, { foreground });
-      // Fire-and-forget preview re-render (see setBackground).
-      const zoom = zoomRefs.current[id] ?? tab.zoom;
-      void rerangePreview(id, tab.visibleRange.first, tab.visibleRange.last, zoom, tab.background, foreground);
+      bgRefs.current[currentId] = tab.background;
+      fgRefs.current[currentId] = foreground;
+      updateTab(currentId, { foreground });
+      persistPatch(currentId, { foreground });
+      const zoom = zoomRefs.current[currentId] ?? tab.zoom;
+      refreshRendering(
+        currentId,
+        tab,
+        zoom,
+        tab.background,
+        foreground,
+      );
     },
-    [state.tabs, updateTab, persistPatch, rerangePreview],
+    [
+      state.tabs,
+      findTabByDocumentId,
+      persistPatch,
+      refreshRendering,
+      resolveDocumentId,
+      updateTab,
+    ],
   );
 
   const setFontFamily = useCallback(

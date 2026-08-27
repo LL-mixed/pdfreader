@@ -347,13 +347,11 @@ impl Document {
     /// The page is rendered at its native size multiplied by `scale` and
     /// written to a PNG-encoded byte buffer.
     ///
-    /// PDFium renders onto an opaque white substrate. After rendering, the
-    /// bitmap is post-processed by [`recolour_page`] to remap the paper and
-    /// (optionally) the ink to the caller's chosen background/foreground
-    /// colours — this works even for PDFs that draw their own opaque white
-    /// rectangle, which defeats PDFium's clear-colour step. `background` /
-    /// `foreground` of `None` (or white) leave that channel at the native
-    /// value.
+    /// Background and foreground colours are applied to their semantic PDF
+    /// objects before PDFium renders the page. In particular, broad light
+    /// vector canvases exported from SVG are treated as paper, while smaller
+    /// light artwork is preserved. After rendering, [`recolour_background`]
+    /// replaces the remaining page substrate and its anti-aliased edges.
     pub fn render_page(
         &self,
         page: PageNumber,
@@ -363,7 +361,7 @@ impl Document {
     ) -> Result<RenderedPage, PdfError> {
         self.with_pdfium(|doc| {
             let page_index = Self::page_index(doc, page)?;
-            let pdf_page =
+            let mut pdf_page =
                 doc.pages()
                     .get(page_index as i32)
                     .map_err(|err| PdfError::RenderFailed {
@@ -371,8 +369,40 @@ impl Document {
                         reason: err.to_string(),
                     })?;
 
+            let bg = background.and_then(|c| rgb_from_hex(c.as_str()));
+            let fg = foreground.and_then(|c| rgb_from_hex(c.as_str()));
+            if bg.is_some() || fg.is_some() {
+                pdf_page
+                    .set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+                let mut recoloured = 0;
+                if let Some(bg) = bg {
+                    recoloured +=
+                        recolour_canvas_backgrounds(pdf_page.objects(), pdf_page.width().value, bg)
+                            .map_err(|err| PdfError::RenderFailed {
+                                page: page.get(),
+                                reason: format!("cannot apply canvas background colour: {err}"),
+                            })?;
+                }
+                if let Some(fg) = fg {
+                    recoloured += recolour_text_objects(pdf_page.objects(), fg).map_err(|err| {
+                        PdfError::RenderFailed {
+                            page: page.get(),
+                            reason: format!("cannot apply text colour: {err}"),
+                        }
+                    })?;
+                }
+                if recoloured > 0 {
+                    pdf_page
+                        .regenerate_content()
+                        .map_err(|err| PdfError::RenderFailed {
+                            page: page.get(),
+                            reason: format!("cannot regenerate recoloured page: {err}"),
+                        })?;
+                }
+            }
+
             // Always render with PDFium's default white clear, then optionally
-            // recolour in post (see `recolour_page`). Using `set_clear_color`
+            // recolour in post (see `recolour_background`). Using `set_clear_color`
             // here would be defeated by PDFs that draw their own opaque white
             // background rectangle.
             let config = PdfRenderConfig::new()
@@ -392,13 +422,8 @@ impl Document {
                 reason: err.to_string(),
             })?;
 
-            let bg = background.and_then(|c| rgb_from_hex(c.as_str()));
-            let fg = foreground.and_then(|c| rgb_from_hex(c.as_str()));
-            // Skip the pixel walk when both targets are no-ops (white paper,
-            // no ink recolour) — the common default.
-            let bg_nontrivial = bg.is_some_and(|[r, g, b]| !(r == 255 && g == 255 && b == 255));
-            if bg_nontrivial || fg.is_some() {
-                recolour_page(&mut image, bg, fg);
+            if let Some(bg) = bg {
+                recolour_background(&mut image, bg);
             }
 
             let (width, height) = (image.width(), image.height());
@@ -454,6 +479,114 @@ impl Document {
     }
 }
 
+/// Recolour broad, light vector surfaces that behave as embedded document
+/// canvases. Browser- and Quartz-exported SVGs commonly become a white filled
+/// rectangle clipped to the SVG bounds. Looking only at the dominant bitmap
+/// colour misses these surfaces on dark or very long pages, while recolouring
+/// every white path would destroy meaningful white artwork.
+fn recolour_canvas_backgrounds(
+    objects: &PdfPageObjects<'_>,
+    container_width: f32,
+    background: [u8; 3],
+) -> Result<usize, PdfiumError> {
+    let mut recoloured = 0;
+    for object in objects.iter() {
+        recoloured += recolour_canvas_background_object(object, container_width, background)?;
+    }
+    Ok(recoloured)
+}
+
+fn recolour_canvas_background_object(
+    mut object: PdfPageObject<'_>,
+    container_width: f32,
+    background: [u8; 3],
+) -> Result<usize, PdfiumError> {
+    const MIN_CANVAS_WIDTH_RATIO: f32 = 0.5;
+    const MIN_CANVAS_HEIGHT_TO_WIDTH_RATIO: f32 = 0.1;
+    const LIGHT_CHANNEL_MINIMUM: u8 = 245;
+
+    let object_width = object.width()?.value.abs();
+    let object_height = object.height()?.value.abs();
+    match &mut object {
+        PdfPageObject::Path(path) => {
+            if path.fill_mode()? == PdfPathFillMode::None
+                || object_width < container_width * MIN_CANVAS_WIDTH_RATIO
+                || object_height < container_width * MIN_CANVAS_HEIGHT_TO_WIDTH_RATIO
+            {
+                return Ok(0);
+            }
+            let fill = path.fill_color()?;
+            if fill.red() < LIGHT_CHANNEL_MINIMUM
+                || fill.green() < LIGHT_CHANNEL_MINIMUM
+                || fill.blue() < LIGHT_CHANNEL_MINIMUM
+                || [fill.red(), fill.green(), fill.blue()] == background
+            {
+                return Ok(0);
+            }
+            path.set_fill_color(PdfColor::new(
+                background[0],
+                background[1],
+                background[2],
+                fill.alpha(),
+            ))?;
+            Ok(1)
+        }
+        PdfPageObject::XObjectForm(form) => {
+            let mut recoloured = 0;
+            for index in form.as_range() {
+                recoloured +=
+                    recolour_canvas_background_object(form.get(index)?, object_width, background)?;
+            }
+            Ok(recoloured)
+        }
+        _ => Ok(0),
+    }
+}
+
+fn recolour_text_objects(
+    objects: &PdfPageObjects<'_>,
+    foreground: [u8; 3],
+) -> Result<usize, PdfiumError> {
+    let mut recoloured = 0;
+    for object in objects.iter() {
+        recoloured += recolour_text_object(object, foreground)?;
+    }
+    Ok(recoloured)
+}
+
+fn recolour_text_object(
+    mut object: PdfPageObject<'_>,
+    foreground: [u8; 3],
+) -> Result<usize, PdfiumError> {
+    match &mut object {
+        PdfPageObject::Text(text) => {
+            let fill_alpha = text.fill_color()?.alpha();
+            let stroke_alpha = text.stroke_color()?.alpha();
+            text.set_fill_color(PdfColor::new(
+                foreground[0],
+                foreground[1],
+                foreground[2],
+                fill_alpha,
+            ))?;
+            text.set_stroke_color(PdfColor::new(
+                foreground[0],
+                foreground[1],
+                foreground[2],
+                stroke_alpha,
+            ))?;
+            Ok(1)
+        }
+        PdfPageObject::XObjectForm(form) => {
+            let mut recoloured = 0;
+            for index in form.as_range() {
+                recoloured += recolour_text_object(form.get(index)?, foreground)?;
+            }
+            Ok(recoloured)
+        }
+        _ => Ok(0),
+    }
+}
+
 /// Parse a `#RRGGBB` hex colour into an `(r, g, b)` triple.
 /// Returns `None` for malformed input so the caller can fall back to the
 /// default white rather than failing an entire render over a bad setting.
@@ -469,52 +602,29 @@ fn rgb_from_hex(value: &str) -> Option<[u8; 3]> {
     Some([r, g, b])
 }
 
-/// Remap the paper and (optionally) the ink of a rendered page.
+/// Replace the dominant page substrate while preserving rendered content.
 ///
-/// PDFium renders anti-aliased onto an opaque white substrate, so each pixel is
-/// `white * (1-α) + ink * α` for some coverage `α`. This function moves that
-/// page onto a chosen `background` (paper) and `foreground` (ink) colour:
-///
-/// - **Achromatic pixels** (greys, white, black — black-body text and its
-///   anti-aliasing): the pixel value IS the paper contribution (`p = max/255`),
-///   so the ink contribution is `1-p`. The new colour is
-///   `background * p + foreground * (1-p)`. White → background, black →
-///   foreground, edges blend smoothly with no white halo. When `foreground` is
-///   `None` the ink keeps its native black, so this reduces to the paper tint.
-///
-/// - **Chromatic pixels** (saturated content: blue hyperlinks, photos): the ink
-///   is coloured so α and the ink colour cannot be separated from one pixel.
-///   But the white-halo problem only appears on the *bright* anti-aliasing
-///   fringe where the coloured ink has faded toward the paper. We treat the
-///   minimum channel as the paper contribution (`p = min/255`): a bright fringe
-///   (`min` high) blends toward the `background`, removing the halo, while the
-///   saturated ink core (`min` low) keeps its original colour. The foreground
-///   is NOT applied to chromatic pixels, so links stay blue / photos stay
-///   true-colour.
-///
-/// `background` of `None` leaves the paper white; `foreground` of `None` leaves
-///   black-body ink black.
-fn recolour_page(
-    img: &mut image::DynamicImage,
-    background: Option<[u8; 3]>,
-    foreground: Option<[u8; 3]>,
-) {
-    const SAT_THRESHOLD: u8 = 10;
-    let Some(bg) = background else {
-        // No paper recolour: only remap achromatic ink toward the foreground,
-        // if one was given.
-        if let Some(fg) = foreground {
-            tint_ink(img, fg);
+/// For a rendered pixel `P`, source substrate `S`, and content colour `C`, the
+/// compositing model is `P = S*p + C*(1-p)`. [`paper_contribution`] finds the
+/// greatest valid `p` for all three channels, so the replacement is simply
+/// `P + (target - S)*p`. Exact paper maps to the target, content cores stay
+/// unchanged, and anti-aliased edges move cleanly onto the new background.
+fn recolour_background(img: &mut image::DynamicImage, target: [u8; 3]) {
+    let source = if let Some(buf) = img.as_rgba8() {
+        dominant_background_colour(buf)
+    } else {
+        let converted = img.to_rgba8();
+        let source = dominant_background_colour(&converted);
+        if source.is_some_and(|source| source != target) {
+            *img = image::DynamicImage::ImageRgba8(converted);
         }
-        return;
+        source
     };
-    let [br, bgc, bb] = bg;
-    let br_f = br as f32;
-    let bgc_f = bgc as f32;
-    let bb_f = bb as f32;
-    let fg = foreground.map(|[r, g, b]| (r as f32, g as f32, b as f32));
-    let rgba = img.as_mut_rgba8();
-    let Some(buf) = rgba else {
+    let Some(source) = source else { return };
+    if source == target {
+        return;
+    }
+    let Some(buf) = img.as_mut_rgba8() else {
         return;
     };
     for pixel in buf.pixels_mut() {
@@ -522,66 +632,93 @@ fn recolour_page(
         if a == 0 {
             continue;
         }
-        let mx = r.max(g).max(b);
-        let mn = r.min(g).min(b);
-        let saturated = mx.saturating_sub(mn) >= SAT_THRESHOLD;
-        // Paper contribution: max channel for achromatic (paper == pixel
-        // value), min channel for chromatic (the faded fringe). Ink
-        // contribution is 1 - paper.
-        let p = (if saturated { mn } else { mx }) as f32 / 255.0;
-        let ink = 1.0 - p;
-        let (nr, ng, nb);
-        if saturated {
-            // Coloured content: blend original → background by paper fraction.
-            // Foreground is not applied (keep link/photo colour).
-            nr = (r as f32 * ink + br_f * p).round().clamp(0.0, 255.0) as u8;
-            ng = (g as f32 * ink + bgc_f * p).round().clamp(0.0, 255.0) as u8;
-            nb = (b as f32 * ink + bb_f * p).round().clamp(0.0, 255.0) as u8;
-        } else if let Some((fr, fgc, fb)) = fg {
-            // Achromatic with a foreground: paper → bg, ink → fg.
-            nr = (br_f * p + fr * ink).round().clamp(0.0, 255.0) as u8;
-            ng = (bgc_f * p + fgc * ink).round().clamp(0.0, 255.0) as u8;
-            nb = (bb_f * p + fb * ink).round().clamp(0.0, 255.0) as u8;
-        } else {
-            // Achromatic, no foreground: paper → bg, ink stays native.
-            nr = (br_f * p).round().clamp(0.0, 255.0) as u8;
-            ng = (bgc_f * p).round().clamp(0.0, 255.0) as u8;
-            nb = (bb_f * p).round().clamp(0.0, 255.0) as u8;
+        let original = [r, g, b];
+        let paper = paper_contribution(original, source);
+        let mut output = [0; 3];
+        for channel in 0..3 {
+            output[channel] = (original[channel] as f32
+                + (target[channel] as f32 - source[channel] as f32) * paper)
+                .round()
+                .clamp(0.0, 255.0) as u8;
         }
-        *pixel = image::Rgba([nr, ng, nb, a]);
+        *pixel = image::Rgba([output[0], output[1], output[2], a]);
     }
 }
 
-/// Remap achromatic (black-body) ink toward `foreground`, used when only a
-/// foreground is set and the paper stays white. White paper (`max==255`) keeps
-/// white; black ink (`max==0`) becomes the foreground; edges blend.
-fn tint_ink(img: &mut image::DynamicImage, foreground: [u8; 3]) {
-    const SAT_THRESHOLD: u8 = 10;
-    let [fr, fg, fb] = foreground;
-    let fr_f = fr as f32;
-    let fg_f = fg as f32;
-    let fb_f = fb as f32;
-    let rgba = img.as_mut_rgba8();
-    let Some(buf) = rgba else {
-        return;
-    };
-    for pixel in buf.pixels_mut() {
-        let image::Rgba([r, g, b, a]) = *pixel;
-        if a == 0 {
+fn dominant_background_colour(img: &image::RgbaImage) -> Option<[u8; 3]> {
+    const CHANNEL_BITS: usize = 5;
+    const CHANNEL_BINS: usize = 1 << CHANNEL_BITS;
+    const BIN_COUNT: usize = CHANNEL_BINS * CHANNEL_BINS * CHANNEL_BINS;
+    const MAX_SAMPLES: usize = 65_536;
+    const MIN_DOMINANT_PERCENT: usize = 2;
+
+    let pixels = img.pixels();
+    let stride = pixels.len().div_ceil(MAX_SAMPLES).max(1);
+    let mut bins = vec![0_u32; BIN_COUNT];
+    let mut samples = 0_usize;
+    for pixel in pixels.step_by(stride) {
+        if pixel[3] == 0 {
             continue;
         }
-        let mx = r.max(g).max(b);
-        let mn = r.min(g).min(b);
-        if mx.saturating_sub(mn) >= SAT_THRESHOLD {
-            continue; // coloured content unchanged
-        }
-        let ink = 1.0 - mx as f32 / 255.0;
-        let paper = 1.0 - ink;
-        let nr = (255.0 * paper + fr_f * ink).round().clamp(0.0, 255.0) as u8;
-        let ng = (255.0 * paper + fg_f * ink).round().clamp(0.0, 255.0) as u8;
-        let nb = (255.0 * paper + fb_f * ink).round().clamp(0.0, 255.0) as u8;
-        *pixel = image::Rgba([nr, ng, nb, a]);
+        let index = colour_bin([pixel[0], pixel[1], pixel[2]]);
+        bins[index] += 1;
+        samples += 1;
     }
+    let (dominant_bin, dominant_count) = bins
+        .iter()
+        .copied()
+        .enumerate()
+        .max_by_key(|(_, count)| *count)?;
+    if samples == 0 || dominant_count as usize * 100 < samples * MIN_DOMINANT_PERCENT {
+        return None;
+    }
+
+    let mut exact_colours = [0_u32; 512];
+    let pixels = img.pixels();
+    for pixel in pixels.step_by(stride) {
+        if pixel[3] == 0 || colour_bin([pixel[0], pixel[1], pixel[2]]) != dominant_bin {
+            continue;
+        }
+        let exact_index = (usize::from(pixel[0] & 7) << 6)
+            | (usize::from(pixel[1] & 7) << 3)
+            | usize::from(pixel[2] & 7);
+        exact_colours[exact_index] += 1;
+    }
+    let (exact_index, exact_count) = exact_colours
+        .iter()
+        .copied()
+        .enumerate()
+        .max_by_key(|(_, count)| *count)?;
+    (exact_count > 0).then(|| {
+        let high_r = ((dominant_bin >> 10) & 31) << 3;
+        let high_g = ((dominant_bin >> 5) & 31) << 3;
+        let high_b = (dominant_bin & 31) << 3;
+        [
+            (high_r | ((exact_index >> 6) & 7)) as u8,
+            (high_g | ((exact_index >> 3) & 7)) as u8,
+            (high_b | (exact_index & 7)) as u8,
+        ]
+    })
+}
+
+fn colour_bin([r, g, b]: [u8; 3]) -> usize {
+    let shift = u8::BITS as usize - 5;
+    ((r as usize >> shift) << 10) | ((g as usize >> shift) << 5) | (b as usize >> shift)
+}
+
+fn paper_contribution(pixel: [u8; 3], source: [u8; 3]) -> f32 {
+    let mut paper = 1.0_f32;
+    for channel in 0..3 {
+        let value = pixel[channel] as f32;
+        let substrate = source[channel] as f32;
+        if substrate > 0.0 {
+            paper = paper.min(value / substrate);
+        }
+        if substrate < 255.0 {
+            paper = paper.min((255.0 - value) / (255.0 - substrate));
+        }
+    }
+    paper.clamp(0.0, 1.0)
 }
 
 fn bind_pdfium() -> Result<std::sync::Arc<std::sync::Mutex<Pdfium>>, PdfError> {
@@ -876,7 +1013,7 @@ mod tests {
         img.put_pixel(1, 0, image::Rgba([230, 230, 255, 255]));
         img.put_pixel(2, 0, image::Rgba([255, 255, 255, 255]));
         let mut dyn_img = image::DynamicImage::ImageRgba8(img);
-        recolour_page(&mut dyn_img, Some([139, 69, 19]), None); // brown target
+        recolour_background(&mut dyn_img, [139, 69, 19]); // brown target
         let out = dyn_img.to_rgb8();
         let [r0, g0, b0] = out.get_pixel(0, 0).0; // blue core preserved
         assert!(
@@ -896,37 +1033,33 @@ mod tests {
     }
 
     #[test]
-    fn recolour_foreground_maps_black_text_to_white_on_dark_paper() {
-        // The "dark reading mode" use case: dark background + white text.
-        // Black-body ink must become the foreground (white), paper must become
-        // the background (dark), and coloured content stays coloured.
-        let mut img = image::RgbaImage::new(3, 1);
-        // (0,0,0) black text, (128,128,128) grey edge, (255,255,255) white paper
-        img.put_pixel(0, 0, image::Rgba([0, 0, 0, 255]));
-        img.put_pixel(1, 0, image::Rgba([128, 128, 128, 255]));
-        img.put_pixel(2, 0, image::Rgba([255, 255, 255, 255]));
+    fn recolour_background_handles_dark_paper_without_dimming_light_ink() {
+        let mut img = image::RgbaImage::new(5, 1);
+        img.put_pixel(0, 0, image::Rgba([13, 17, 23, 255]));
+        img.put_pixel(1, 0, image::Rgba([13, 17, 23, 255]));
+        img.put_pixel(2, 0, image::Rgba([13, 17, 23, 255]));
+        img.put_pixel(3, 0, image::Rgba([134, 136, 139, 255]));
+        img.put_pixel(4, 0, image::Rgba([255, 255, 255, 255]));
         let mut dyn_img = image::DynamicImage::ImageRgba8(img);
-        // Dark blue background, white foreground.
-        recolour_page(&mut dyn_img, Some([26, 26, 46]), Some([255, 255, 255]));
+        recolour_background(&mut dyn_img, [0, 0, 0]);
         let out = dyn_img.to_rgb8();
-        // Black text (p=0) → foreground white.
+
         let [r0, g0, b0] = out.get_pixel(0, 0).0;
         assert!(
-            r0 == 255 && g0 == 255 && b0 == 255,
-            "black text must become white, got rgb({r0},{g0},{b0})"
+            r0 == 0 && g0 == 0 && b0 == 0,
+            "dark paper must become black, got rgb({r0},{g0},{b0})"
         );
-        // White paper (p=1) → background.
-        let [r2, g2, b2] = out.get_pixel(2, 0).0;
+        let [r2, g2, b2] = out.get_pixel(4, 0).0;
         assert!(
-            r2 == 26 && g2 == 26 && b2 == 46,
-            "white paper must become bg, got rgb({r2},{g2},{b2})"
+            r2 == 255 && g2 == 255 && b2 == 255,
+            "light ink must stay white, got rgb({r2},{g2},{b2})"
         );
-        // Grey edge (p=0.5) → midpoint between bg and fg.
-        let [r1, g1, b1] = out.get_pixel(1, 0).0;
-        let mid = (26 + 255) / 2;
+        let [r1, g1, b1] = out.get_pixel(3, 0).0;
         assert!(
-            (r1 as i32 - mid).abs() <= 1 && (g1 as i32 - mid).abs() <= 1,
-            "grey edge must be midpoint, got rgb({r1},{g1},{b1}) (expected ~{mid})"
+            (r1 as i32 - 128).abs() <= 1
+                && (g1 as i32 - 128).abs() <= 1
+                && (b1 as i32 - 128).abs() <= 1,
+            "anti-aliased edge must stay at half coverage, got rgb({r1},{g1},{b1})"
         );
     }
 
@@ -982,6 +1115,197 @@ mod tests {
             pixel[1],
             pixel[2]
         );
+    }
+
+    #[test]
+    fn foreground_recolors_light_text_without_recoloring_light_shapes() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dark_substrate.pdf");
+        pdfreader_testkit::single_page_text_on_dark(&path, "Hello PDF").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let magenta = pdfreader_core::types::Color::new("#FF40FF".to_string());
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, None, Some(&magenta))
+            .unwrap();
+        let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+
+        let paper = img.get_pixel(2, 2);
+        assert!(
+            paper[0] < 25 && paper[1] < 30 && paper[2] < 35,
+            "foreground must not recolor the paper, got rgb({}, {}, {})",
+            paper[0],
+            paper[1],
+            paper[2]
+        );
+
+        let magenta_text_pixels = img
+            .enumerate_pixels()
+            .filter(|(x, y, pixel)| {
+                (90..260).contains(x)
+                    && (110..165).contains(y)
+                    && pixel[0] > 220
+                    && pixel[1] < 110
+                    && pixel[2] > 220
+            })
+            .count();
+        assert!(
+            magenta_text_pixels > 30,
+            "expected magenta text pixels, found {magenta_text_pixels}"
+        );
+
+        let shape = img.get_pixel(450, 140);
+        assert!(
+            shape[0] > 245 && shape[1] > 245 && shape[2] > 245,
+            "non-text white shape must stay white, got rgb({}, {}, {})",
+            shape[0],
+            shape[1],
+            shape[2]
+        );
+    }
+
+    #[test]
+    fn background_recolors_dark_substrate_without_dimming_light_text() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dark_substrate.pdf");
+        pdfreader_testkit::single_page_text_on_dark(&path, "Hello PDF").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let black = pdfreader_core::types::Color::new("#000000".to_string());
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, Some(&black), None)
+            .unwrap();
+        let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+
+        let paper = img.get_pixel(2, 2);
+        assert!(
+            paper[0] < 3 && paper[1] < 3 && paper[2] < 3,
+            "dark substrate must become black, got rgb({}, {}, {})",
+            paper[0],
+            paper[1],
+            paper[2]
+        );
+
+        let light_text_pixels = img
+            .enumerate_pixels()
+            .filter(|(x, y, pixel)| {
+                (90..260).contains(x)
+                    && (110..165).contains(y)
+                    && pixel[0] > 220
+                    && pixel[1] > 220
+                    && pixel[2] > 220
+            })
+            .count();
+        assert!(
+            light_text_pixels > 30,
+            "light text must remain readable, found {light_text_pixels} pixels"
+        );
+    }
+
+    #[test]
+    fn background_recolors_embedded_white_canvas_but_preserves_small_white_shape() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("embedded_canvas.pdf");
+        pdfreader_testkit::single_page_with_embedded_white_canvas(&path, "Canvas text").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let black = pdfreader_core::types::Color::new("#000000".to_string());
+        let white = pdfreader_core::types::Color::new("#FFFFFF".to_string());
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, Some(&black), Some(&white))
+            .unwrap();
+        let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+
+        let canvas = img.get_pixel(50, 400);
+        assert!(
+            canvas[0] < 3 && canvas[1] < 3 && canvas[2] < 3,
+            "embedded canvas must follow the black background, got rgb({}, {}, {})",
+            canvas[0],
+            canvas[1],
+            canvas[2]
+        );
+
+        let white_text_pixels = img
+            .enumerate_pixels()
+            .filter(|(x, y, pixel)| {
+                (90..260).contains(x)
+                    && (410..465).contains(y)
+                    && pixel[0] > 220
+                    && pixel[1] > 220
+                    && pixel[2] > 220
+            })
+            .count();
+        assert!(
+            white_text_pixels > 30,
+            "foreground text on the canvas must stay white, found {white_text_pixels} pixels"
+        );
+
+        let shape = img.get_pixel(450, 140);
+        assert!(
+            shape[0] > 245 && shape[1] > 245 && shape[2] > 245,
+            "small white artwork must stay white, got rgb({}, {}, {})",
+            shape[0],
+            shape[1],
+            shape[2]
+        );
+    }
+
+    #[test]
+    fn foreground_and_background_remain_independent_on_dark_pdf() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dark_substrate.pdf");
+        pdfreader_testkit::single_page_text_on_dark(&path, "Hello PDF").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let black = pdfreader_core::types::Color::new("#000000".to_string());
+        let magenta = pdfreader_core::types::Color::new("#FF40FF".to_string());
+        let rendered = doc
+            .render_page(PageNumber::new(1), 1.0, Some(&black), Some(&magenta))
+            .unwrap();
+        let img = image::load_from_memory_with_format(&rendered.bytes, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgb8();
+
+        let paper = img.get_pixel(2, 2);
+        assert!(paper[0] < 3 && paper[1] < 3 && paper[2] < 3);
+        let magenta_text_pixels = img
+            .enumerate_pixels()
+            .filter(|(x, y, pixel)| {
+                (90..260).contains(x)
+                    && (110..165).contains(y)
+                    && pixel[0] > 220
+                    && pixel[1] < 110
+                    && pixel[2] > 220
+            })
+            .count();
+        assert!(
+            magenta_text_pixels > 30,
+            "expected magenta text on black paper, found {magenta_text_pixels} pixels"
+        );
+        let shape = img.get_pixel(450, 140);
+        assert!(shape[0] > 245 && shape[1] > 245 && shape[2] > 245);
     }
 
     #[test]

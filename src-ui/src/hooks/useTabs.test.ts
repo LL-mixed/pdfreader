@@ -479,10 +479,16 @@ describe("useTabs", () => {
   });
 
   it("re-renders visible pages with the new background when setBackground is called", async () => {
-    invoke.mockImplementation((cmd: string) => {
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
       if (cmd === "open_document") return Promise.resolve(snapshot);
       if (cmd === "get_outline") return Promise.resolve([]);
-      if (cmd === "render_page") return Promise.resolve(render1);
+      if (cmd === "render_page") {
+        const background = (args as { background: string }).background;
+        return Promise.resolve({
+          ...render1,
+          cache_url: `cache://localhost/doc-1/bg-${background}.png`,
+        });
+      }
       if (cmd === "get_links") return Promise.resolve([]);
       if (cmd === "settings_set") return Promise.resolve(snapshot);
       return Promise.reject(new Error(`unhandled ${cmd}`));
@@ -501,6 +507,12 @@ describe("useTabs", () => {
 
     await waitFor(() => expect(result.current.state.tabs[0].loading).toBe(false));
     expect(result.current.state.tabs[0].background).toBe("#FF0000");
+    await waitFor(() => {
+      expect(result.current.state.tabs[0].renders[1]?.cache_url).toContain(
+        "bg-#FF0000.png",
+      );
+    });
+    expect(result.current.state.tabs[0].zoom).toBe(1);
     const renderCalls = invoke.mock.calls.filter((c) => c[0] === "render_page");
     // Lazy rendering: only the visible range is re-rendered (page 1 by default).
     // Each render carries the new background colour.
@@ -508,6 +520,47 @@ describe("useTabs", () => {
     for (const call of renderCalls) {
       expect((call[1] as { background: string }).background).toBe("#FF0000");
     }
+  });
+
+  it("re-renders visible pages immediately when setForeground is called", async () => {
+    invoke.mockImplementation((cmd: string, args?: unknown) => {
+      if (cmd === "open_document") return Promise.resolve(snapshot);
+      if (cmd === "get_outline") return Promise.resolve([]);
+      if (cmd === "render_page") {
+        const foreground =
+          (args as { foreground?: string }).foreground ?? "default";
+        return Promise.resolve({
+          ...render1,
+          cache_url: `cache://localhost/doc-1/fg-${foreground}.png`,
+        });
+      }
+      if (cmd === "get_links") return Promise.resolve([]);
+      if (cmd === "settings_set") return Promise.resolve(snapshot);
+      return Promise.reject(new Error(`unhandled ${cmd}`));
+    });
+
+    const { result } = renderHook(() => useTabs());
+    await act(async () => {
+      await result.current.open("/tmp/x.pdf");
+    });
+    const id = result.current.state.tabs[0].id;
+    invoke.mockClear();
+
+    act(() => {
+      result.current.setForeground(id, "#00FF00");
+    });
+
+    await waitFor(() => {
+      expect(result.current.state.tabs[0].renders[1]?.cache_url).toContain(
+        "fg-#00FF00.png",
+      );
+    });
+    expect(result.current.state.tabs[0].foreground).toBe("#00FF00");
+    expect(result.current.state.tabs[0].zoom).toBe(1);
+    expect(invoke).toHaveBeenCalledWith(
+      "render_page",
+      expect.objectContaining({ foreground: "#00FF00" }),
+    );
   });
 
   it("clears all page renders when setZoom is called so every page uses the new zoom", async () => {
