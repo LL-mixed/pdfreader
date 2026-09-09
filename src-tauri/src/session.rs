@@ -47,7 +47,7 @@ pub type ContentRevision = u64;
 /// Increment this whenever renderer output changes without changing the input
 /// arguments. Keeping it in the filename prevents an upgraded app from
 /// displaying PNGs produced by an older renderer implementation.
-const RENDER_CACHE_VERSION: u32 = 2;
+const RENDER_CACHE_VERSION: u32 = 3;
 
 /// Result of [`SessionRegistry::render_page`].
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1674,7 +1674,7 @@ mod tests {
         let expected_file = home
             .join("cache")
             .join(id.to_string())
-            .join("render-v2-page-1-scale-1-bg-FFFFFF-fg-000000.png");
+            .join("render-v3-page-1-scale-1-bg-FFFFFF-fg-000000.png");
         assert!(
             expected_file.exists(),
             "expected cached PNG at {expected_file:?}"
@@ -1712,13 +1712,13 @@ mod tests {
         let white_bytes = std::fs::read(
             home.join("cache")
                 .join(id.to_string())
-                .join("render-v2-page-1-scale-1-bg-FFFFFF-fg-000000.png"),
+                .join("render-v3-page-1-scale-1-bg-FFFFFF-fg-000000.png"),
         )
         .unwrap();
         let red_bytes = std::fs::read(
             home.join("cache")
                 .join(id.to_string())
-                .join("render-v2-page-1-scale-1-bg-FF0000-fg-000000.png"),
+                .join("render-v3-page-1-scale-1-bg-FF0000-fg-000000.png"),
         )
         .unwrap();
         assert_ne!(white_bytes, red_bytes, "background must alter the bitmap");
@@ -1746,20 +1746,25 @@ mod tests {
             b"stale renderer output",
         )
         .unwrap();
+        std::fs::write(
+            cache_dir.join("render-v2-page-1-scale-1-bg-FFFFFF-fg-000000.png"),
+            b"stale v2 renderer output",
+        )
+        .unwrap();
 
         let result = reg
             .render_page(&id, PageNumber::new(1), 1.0, None, None)
             .unwrap();
 
         assert!(
-            result.cache_url.contains("/render-v2-page-1-"),
+            result.cache_url.contains("/render-v3-page-1-"),
             "renderer changes must use a new cache namespace, got: {}",
             result.cache_url
         );
         assert!(result.width > 0);
         assert!(
             cache_dir
-                .join("render-v2-page-1-scale-1-bg-FFFFFF-fg-000000.png")
+                .join("render-v3-page-1-scale-1-bg-FFFFFF-fg-000000.png")
                 .exists(),
             "a fresh versioned render must be written"
         );
