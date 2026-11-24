@@ -47,6 +47,13 @@ export interface RenderResult {
   content_revision: number;
 }
 
+/** Reader offsets expressed at zoom 1, relative to the current page vertically. */
+export interface ReadingPosition {
+  page: number;
+  offset: number;
+  scrollLeft: number;
+}
+
 export interface DocumentSessionSnapshot {
   document_id: string;
   path: string;

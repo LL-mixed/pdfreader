@@ -126,7 +126,7 @@ cargo xtask build --target android --out outputs/android  # 调 cargo tauri andr
 或直接：`cargo tauri android build --debug --target aarch64`（从 src-tauri/ 跑）。
 
 ### 已知限制（移动端后续工作）
-- **文件打开**：`open_document` 走文件系统路径，而 Android scoped storage 默认禁止 app 读 `/sdcard/...`（`errno 13 Permission denied`）。当前只能打开 app 私有目录（`/data/data/com.pdfreader/files/`）下的 PDF。生产路径需接 Storage Access Framework / `tauri-plugin-dialog` 的 content-URI picker，把选中文件的流拷进私有目录再 open。
+- **文件打开（2026-10-14 已修复）**：菜单通过原生 SAF 选择器读取授权文件，再导入应用私有缓存供 PDFium 打开；旧 content-URI 入口也会先导入。已在 Android 16 真机验证系统选择器打开两份 PDF（28 / 33 页）、翻页、多 Tab，以及取消后保持页码与滚动位置。无需所有文件访问权限；直接输入外部存储路径仍受 scoped storage 限制，正常使用菜单选文件。
 - **剪贴板**：`copy_text` 在 Android 返回 "unsupported"（arboard 无 Android backend），需接 `tauri-plugin-clipboard-manager`。
 - **外链打开**：`open_external_url` 在 Android 返回 "unsupported"（`open` crate 无 Android backend），需接 `ACTION_VIEW` intent。
 

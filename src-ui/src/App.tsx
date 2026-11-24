@@ -10,6 +10,7 @@ import { useFullscreen } from "./hooks/useFullscreen";
 import { useTabs } from "./hooks/useTabs";
 import { useVocabulary } from "./hooks/useVocabulary";
 import * as api from "./lib/tauri";
+import { formatError } from "./lib/errors";
 import type { RecentDocument } from "./lib/types";
 
 function App() {
@@ -39,6 +40,7 @@ function App() {
     consumeScrollTarget,
   } = useTabs();
   const [path, setPath] = useState("");
+  const [pickerError, setPickerError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   // On a narrow phone the outline sidebar would eat most of the screen (280px
   // vs a ~360px viewport), leaving the reader too narrow for a usable fit-width
@@ -224,6 +226,7 @@ function App() {
   };
 
   const handlePick = async () => {
+    setPickerError(null);
     try {
       // Android: the `plugin-dialog` SAF picker crashes on launch with an
       // unregistered ActivityResultLauncher (tauri#15506), so use the dedicated
@@ -234,8 +237,8 @@ function App() {
         ? await api.pickPdfAndroid()
         : await api.pickPdf();
       if (path) void open(path);
-    } catch {
-      // Dialog plugin unavailable; the path text input still works.
+    } catch (err) {
+      setPickerError(`Could not open the selected PDF. ${formatError(err)}`);
     }
   };
 
@@ -317,8 +320,6 @@ function App() {
     (first: number, last: number) => {
       if (id) setVisibleRange(id, first, last);
     },
-    // setVisibleRange is stable from useTabs; `id` changes per tab switch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [id, setVisibleRange],
   );
 
@@ -410,11 +411,25 @@ function App() {
    *  opening) is a separate NSDraggingDestination code path and does not
    *  interfere. Interactive children opt out via `data-tauri-drag-region=
    *  "false" (Menu.tsx). */
-
+  const readingControls = activeTab ? (
+    <Toolbar
+      page={activeTab.currentPage}
+      pageCount={snapshot?.page_count ?? 0}
+      canGoBack={snapshot?.can_go_back ?? false}
+      zoom={activeTab.zoom}
+      onZoomIn={() => userZoom(activeTab.zoom + 0.25)}
+      onZoomOut={() => userZoom(activeTab.zoom - 0.25)}
+      onFitWidth={handleFitWidthButton}
+      onFitPage={handleFitPage}
+      onBack={() => id && void back(id)}
+      onPrevPage={() => jumpPage(-1)}
+      onNextPage={() => jumpPage(1)}
+    />
+  ) : null;
 
   return (
     <div
-      className={`app ${fullscreen ? "fullscreen" : ""} ${mobile ? "mobile" : ""}`}
+      className={`app ${fullscreen || mobile ? "fullscreen" : ""} ${mobile ? "mobile" : ""}`}
       data-theme={themeAttr}
       style={{
         fontFamily: activeTab?.fontFamily ?? undefined,
@@ -441,26 +456,51 @@ function App() {
         </header>
       )}
 
-      {!fullscreen && (
+      {!fullscreen && !mobile && (
         <TabBar
           tabs={state.tabs}
           activeId={state.activeId}
           onSwitch={switchTab}
           onClose={closeTab}
-          dock={mobile ? <Menu
-            path={path}
-            onPathChange={setPath}
-            onOpenPath={() => void open(path)}
-            onOpenFile={handlePick}
-            canOpen={!!path && !activeTab?.loading}
-            hasDocument={!!snapshot}
-            showSidebar={showSidebar}
-            onToggleSidebar={() => setShowSidebar((s) => !s)}
-            onToggleFullscreen={() => void toggleFullscreen()}
-            showSettings={showSettings}
-            onToggleSettings={() => setShowSettings((s) => !s)}
-          /> : null}
         />
+      )}
+
+      {mobile && (
+        <Menu
+          floating
+          path={path}
+          onPathChange={setPath}
+          onOpenPath={() => void open(path)}
+          onOpenFile={handlePick}
+          canOpen={!!path && !activeTab?.loading}
+          hasDocument={!!snapshot}
+          showSidebar={showSidebar}
+          onToggleSidebar={() => setShowSidebar((s) => !s)}
+          showSettings={showSettings}
+          onToggleSettings={() => setShowSettings((s) => !s)}
+          documentSwitcher={{
+            documents: state.tabs.map((tab) => ({
+              id: tab.id,
+              title: tab.snapshot.path.split("/").pop() ?? "PDF",
+            })),
+            activeId: state.activeId,
+            onSwitch: switchTab,
+            onClose: closeTab,
+          }}
+          readingControls={readingControls}
+        />
+      )}
+
+      {pickerError && (
+        <div className="settings-warning" role="alert">
+          {pickerError}
+          <button type="button" onClick={() => void handlePick()}>
+            Choose PDF again
+          </button>
+          <button type="button" onClick={() => setPickerError(null)}>
+            Dismiss
+          </button>
+        </div>
       )}
 
       {state.settingsWarning && (
@@ -472,7 +512,7 @@ function App() {
         </div>
       )}
 
-      {fullscreen && (
+      {fullscreen && !mobile && (
         <FullscreenControls
           onExit={exitFullscreen}
           onZoomIn={() => userZoom((activeTab?.zoom ?? 1) + 0.25)}
@@ -483,7 +523,7 @@ function App() {
       )}
 
       <div className="main">
-        {showSidebar && !fullscreen && (
+        {showSidebar && (!fullscreen || mobile) && (
           <>
             <aside className="sidebar" style={{ width: sidebarWidth }}>
               <button
@@ -523,28 +563,13 @@ function App() {
           selection={activeTab?.selection ?? null}
           selectionPage={activeTab?.selectionPage ?? null}
           scrollTarget={activeTab?.scrollTarget ?? null}
+          readingPosition={activeTab?.readingPosition}
           loading={activeTab?.loading ?? false}
           error={activeTab?.error ?? null}
           theme={themeAttr}
           background={activeTab?.background ?? ""}
           recentPaths={recentPaths}
-          dock={
-            activeTab && !fullscreen ? (
-              <Toolbar
-                page={activeTab.currentPage}
-                pageCount={snapshot?.page_count ?? 0}
-                canGoBack={snapshot?.can_go_back ?? false}
-                zoom={activeTab.zoom}
-                onZoomIn={() => userZoom(activeTab.zoom + 0.25)}
-                onZoomOut={() => userZoom(activeTab.zoom - 0.25)}
-                onFitWidth={handleFitWidthButton}
-                onFitPage={handleFitPage}
-                onBack={() => id && void back(id)}
-                onPrevPage={() => jumpPage(-1)}
-                onNextPage={() => jumpPage(1)}
-              />
-            ) : null
-          }
+          dock={!fullscreen && !mobile ? readingControls : null}
           onSelectStart={() => id && clearSelection(id)}
           onSelect={handleSelect}
           onNavigateLink={(page) => id && void goTo(id, page)}
@@ -565,7 +590,7 @@ function App() {
           onReaderSize={handleReaderSize}
           onVisibleRangeChange={handleVisibleRangeChange}
         />
-        {!showSidebar && !fullscreen && (
+        {!showSidebar && !fullscreen && !mobile && (
           <button
             type="button"
             className="sidebar-fab"

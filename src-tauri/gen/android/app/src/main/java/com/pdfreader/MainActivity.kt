@@ -3,17 +3,15 @@ package com.pdfreader
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.provider.Settings
-import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.pdfreader.picker.PdfPickerHost
 import com.pdfreader.picker.PdfPickerPlugin
 
@@ -59,31 +57,17 @@ class MainActivity : TauriActivity(), PdfPickerHost {
             invoke.reject("Failed to copy picked file: ${ex.message}")
           }
         }
-        Activity.RESULT_CANCELED -> invoke.reject("cancelled")
+        Activity.RESULT_CANCELED -> invoke.resolve(JSObject())
         else -> invoke.reject("Picker failed (code ${result.resultCode})")
-      }
-    }
-
-  // registerForActivityResult must be called before STARTED (i.e. during or
-  // before onCreate), so the launcher is created as a property initialized at
-  // construction. It receives the result of the "All files access" Settings
-  // page: the user toggles the switch and returns, then we re-check and toast.
-  private val allFilesAccessLauncher =
-    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-      if (hasAllFilesAccess()) {
-        Toast.makeText(this, "已获得存储访问权限", Toast.LENGTH_SHORT).show()
-      } else {
-        Toast.makeText(
-            this,
-            "未授权存储访问，无法打开外部 PDF 文件",
-            Toast.LENGTH_LONG,
-          )
-          .show()
       }
     }
 
   /** [PdfPickerHost]: launch the SAF picker, resolving `invoke` with the path. */
   override fun requestPdfPicker(invoke: Invoke, intent: Intent) {
+    if (pendingPickInvoke != null) {
+      invoke.reject("A PDF picker is already open")
+      return
+    }
     pendingPickInvoke = invoke
     try {
       pdfPickerLauncher.launch(intent)
@@ -93,40 +77,21 @@ class MainActivity : TauriActivity(), PdfPickerHost {
     }
   }
 
-  /** True when the app holds the "All files access" special permission
-   *  (MANAGE_EXTERNAL_STORAGE). On API < R the concept does not exist and
-   *  legacy READ_EXTERNAL_STORAGE semantics apply, so we treat it as granted. */
-  private fun hasAllFilesAccess(): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
-      Environment.isExternalStorageManager()
-
-  /** Prompt the user (once per session, when permission is missing) to grant
-   *  "All files access" so PDFs under /sdcard/Download/ can be opened by path.
-   *  MANAGE_EXTERNAL_STORAGE cannot be granted via a runtime dialog; the user
-   *  must toggle it on the system Settings page. */
-  private fun ensureStoragePermission() {
-    if (hasAllFilesAccess()) return
-    MaterialAlertDialogBuilder(this)
-      .setTitle("需要存储访问权限")
-      .setMessage(
-        "打开外部存储（如 Download 目录）中的 PDF 文件需要「所有文件访问」权限。\n\n" +
-          "点击「去授权」将跳转到系统设置，请开启对应开关后返回。",
-      )
-      .setPositiveButton("去授权") { _, _ ->
-        val intent =
-          Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-            data = Uri.parse("package:$packageName")
-          }
-        allFilesAccessLauncher.launch(intent)
-      }
-      .setNegativeButton("稍后", null)
-      .setCancelable(false)
-      .show()
-  }
-
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    ensureStoragePermission()
+    enterImmersiveMode()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) enterImmersiveMode()
+  }
+
+  private fun enterImmersiveMode() {
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      hide(WindowInsetsCompat.Type.systemBars())
+    }
   }
 }

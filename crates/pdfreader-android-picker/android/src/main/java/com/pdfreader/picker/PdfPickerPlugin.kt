@@ -3,6 +3,7 @@ package com.pdfreader.picker
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -10,6 +11,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 @InvokeArg
@@ -67,14 +69,42 @@ class PdfPickerPlugin(private val activity: Activity) : Plugin(activity) {
   companion object {
     /** Copy a content URI's bytes into a persistent cache file, returning its path. */
     fun copyUriToFile(activity: Activity, uri: Uri): String {
-      val input = activity.contentResolver.openInputStream(uri)
-        ?: throw java.io.IOException("Unable to open input stream for URI: $uri")
-      val dir = File(activity.cacheDir, "pdfreader-imports").apply { mkdirs() }
-      val dest = File(dir, "${UUID.randomUUID()}.pdf")
-      input.use { src ->
-        dest.outputStream().use { out -> src.copyTo(out) }
+      val resolver = activity.contentResolver
+      val displayName = try {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+          val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+          if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
+        }
+      } catch (_: Exception) {
+        // Providers can expose a readable stream without file metadata.
+        null
+      }
+
+      val dir = File(activity.cacheDir, "pdfreader-imports/${UUID.randomUUID()}")
+      if (!dir.mkdirs()) throw IOException("Unable to create PDF import directory")
+      val dest = File(dir, importFileName(displayName))
+      try {
+        val input = resolver.openInputStream(uri)
+          ?: throw IOException("Unable to open the selected PDF")
+        input.use { src ->
+          dest.outputStream().use { out -> src.copyTo(out) }
+        }
+      } catch (ex: Exception) {
+        dest.delete()
+        dir.delete()
+        throw ex
       }
       return dest.absolutePath
+    }
+
+    private fun importFileName(displayName: String?): String {
+      val name = displayName.orEmpty().map { char ->
+        if (char == '/' || char == '\\' || char.isISOControl()) '_' else char
+      }.joinToString("").trim()
+      if (name.isEmpty() || name == "." || name == "..") return "document.pdf"
+      if (name.toByteArray(Charsets.UTF_8).size <= 255) return name
+      // 60 complete code points leave space for the extension in a 255-byte component.
+      return name.substring(0, name.offsetByCodePoints(0, 60)) + ".pdf"
     }
   }
 }

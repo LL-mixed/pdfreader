@@ -144,20 +144,30 @@ select {
 }
 
 .menu-button[aria-expanded="true"] {
+  position: relative;
+  z-index: 1;
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
 }
 
+.menu.menu-open {
+  z-index: 200;
+}
+
+/* The trigger and panel remain clickable above the transparent backdrop. */
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
 .menu-panel {
   position: absolute;
   top: calc(100% + 4px);
-  /* The Menu button is docked to the right edge of the title bar, so the panel
-     must anchor to the right (grow leftward) — anchoring at left:0 would push
-     it past the window's right edge and get clipped to ~half visible. */
   right: 0;
-  z-index: 30;
-  min-width: 260px;
+  z-index: 1;
+  width: min(260px, calc(100vw - 24px));
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -219,52 +229,93 @@ select {
   margin: 4px 0;
 }
 
-/* ---------- Mobile (Android) top bar -------------------------------- */
-/* On Android the Menu button is docked at the right of the tab bar (see
- * TabBar `dock`), so there is no standalone top bar row at all — this frees a
- * whole row of vertical space for the reader. The tab bar itself reserves the
- * status-bar inset so the Menu/tabs stay clear of the system status bar. */
-.app.mobile .tab-bar {
-  /* env(safe-area-inset-top) gives the real status-bar height once the
-   * viewport is `viewport-fit=cover` (see index.html). The 48px fallback
-   * covers tablets (~48 CSS px at 2x) when the inset isn't reported; the
-   * button must clear the status bar or taps on it are swallowed by the
-   * system (the "Menu won't open" bug). */
-  padding-top: max(48px, env(safe-area-inset-top));
-}
-
-/* Trailing dock (holds the Menu button on mobile). Sticky to the right edge
- * so it stays visible while the tabs to its left scroll horizontally. */
-.tab-bar-dock {
-  margin-left: auto;
-  flex-shrink: 0;
-  position: sticky;
-  right: 0;
-  display: flex;
-  align-items: center;
-  background: var(--surface);
-  /* A subtle left edge so scrolled-under tabs don't bleed into the button. */
-  box-shadow: -4px 0 6px -4px var(--shadow);
-}
-
-.app.mobile .menu {
+/* ---------- Android floating menu ----------------------------------- */
+.menu-floating {
+  position: fixed;
+  left: calc(16px + env(safe-area-inset-left));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 50;
   margin-left: 0;
 }
 
-/* The Menu button sits at the right edge of the tab bar (mobile). The panel
- * CANNOT stay position:absolute under .menu, because .tab-bar has
- * overflow:auto (for horizontal tab scrolling) and would clip the panel the
- * moment it overflows the 1-line tab row — the button turns blue (its pressed
- * style) but the panel never appears. Use position:fixed so the panel escapes
- * the tab-bar's clipping context and anchors to the viewport, just below the
- * tab bar (status-bar inset + tab row height), growing leftward from the right
- * edge. */
-.app.mobile .menu-panel {
-  position: fixed;
-  top: calc(max(48px, env(safe-area-inset-top)) + 34px + 6px);
-  left: auto;
-  right: 8px;
-  z-index: 60;
+.menu-floating .menu-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  box-shadow: 0 2px 10px var(--shadow);
+  backdrop-filter: blur(8px);
+}
+
+.menu-floating .menu-button:hover,
+.menu-floating .menu-button:focus-visible {
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+}
+
+.menu-floating .menu-button[aria-expanded="true"] {
+  background: var(--accent);
+}
+
+.menu-floating .menu-panel {
+  top: auto;
+  right: auto;
+  left: 0;
+  bottom: calc(100% + 16px);
+  width: min(360px, calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - 108px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 16px;
+}
+
+.menu-floating .menu-item {
+  min-height: 44px;
+}
+
+.menu-floating .toolbar {
+  flex-wrap: wrap;
+  padding: 8px 0;
+  gap: 6px;
+  border-bottom: 0;
+}
+
+.menu-floating .toolbar button {
+  min-width: 40px;
+  min-height: 44px;
+}
+
+.menu-heading {
+  padding: 6px 10px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+.menu-documents {
+  max-height: 26dvh;
+  overflow-y: auto;
+}
+
+.menu-document {
+  display: flex;
+  gap: 4px;
+}
+
+.menu-document-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-document-close {
+  flex-shrink: 0;
+  width: 44px;
+  text-align: center;
 }
 
 /* ---------- Mobile (Android) sidebar -------------------------------- */
@@ -299,7 +350,6 @@ select {
 
 /* ---------- Buttons ---------------------------------------------------- */
 
-.top-bar button,
 .toolbar button,
 .fullscreen-controls button,
 .copy-button,
@@ -315,7 +365,6 @@ select {
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
-.top-bar button:hover:not(:disabled),
 .toolbar button:hover:not(:disabled),
 .fullscreen-controls button:hover:not(:disabled),
 .copy-button:hover,
@@ -325,18 +374,11 @@ select {
   border-color: var(--border-strong);
 }
 
-.top-bar button:disabled,
 .toolbar button:disabled,
 .fullscreen-controls button:disabled,
 .outline-item:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-.top-bar button[aria-pressed="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #ffffff;
 }
 
 /* ---------- Tab bar ---------------------------------------------------- */
@@ -457,11 +499,12 @@ select {
   bottom: 16px;
   transform: translateX(-50%);
   z-index: 20;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   padding: 4px 10px;
   box-shadow: 0 4px 16px var(--shadow);
+  backdrop-filter: blur(8px);
   pointer-events: auto;
 }
 
@@ -973,6 +1016,10 @@ select {
   padding-right: 0;
 }
 
+.app.mobile .reader {
+  padding: 0;
+}
+
 .fullscreen-controls {
   position: fixed;
   top: 12px;
@@ -991,14 +1038,6 @@ select {
 .fullscreen-controls.hidden {
   opacity: 0;
   pointer-events: none;
-}
-
-/* On Android the status bar overlays the webview, so dock the fullscreen
- * controls below it (the desktop top:12px would sit under the status bar).
- * Touch devices have no mousemove, so the auto-hide toolbar relies on taps to
- * re-reveal it — the reader area handles that (see FullscreenControls). */
-.app.mobile .fullscreen-controls {
-  top: max(48px, env(safe-area-inset-top));
 }
 
 /* ---------- Modal dialog ---------------------------------------------- */
@@ -1076,4 +1115,3 @@ select {
   font-size: 0.95rem;
   line-height: 1;
 }
-

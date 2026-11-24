@@ -11,6 +11,7 @@ import { PageView } from "./PageView";
 import type {
   LinkAnnotation,
   PageGeometry,
+  ReadingPosition,
   RenderResult,
   SelectionResult,
   VocabularyEntry,
@@ -40,6 +41,7 @@ export interface ContinuousViewProps {
   selectionPage: number | null;
   /** When non-null, the reader scrolls the page into view then clears. */
   scrollTarget: number | null;
+  readingPosition?: { current: ReadingPosition | null };
   loading: boolean;
   error: string | null;
   theme: string;
@@ -137,6 +139,7 @@ export function ContinuousView({
   selection,
   selectionPage,
   scrollTarget,
+  readingPosition,
   loading,
   error,
   theme,
@@ -171,6 +174,7 @@ export function ContinuousView({
   const fittedRef = useRef<Set<string>>(new Set());
   const zoomRef = useRef(zoom);
   const prevZoomRef = useRef(zoom);
+  const prevReadingPositionRef = useRef(readingPosition);
   zoomRef.current = zoom;
   /** Once the user manually zooms a document (wheel/pinch or the +/- buttons),
    *  automatic fit-width stops overriding their choice — even when the sidebar
@@ -219,23 +223,25 @@ export function ContinuousView({
     [onVisibleRangeChange, pageCount, pageMetrics],
   );
 
-  // Preserve the reading position when the zoom changes: scale scrollTop by the
-  // zoom ratio so the same content stays in view. Without this the page slots
-  // resize (their per-page heights are all multiplied by zoom) but scrollTop
-  // stays at the old
-  // value, jumping the user to a completely different page (偏移).
   useLayoutEffect(() => {
-    const prev = prevZoomRef.current;
-    if (prev === zoom || prev <= 0) {
-      prevZoomRef.current = zoom;
-      return;
-    }
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollTop * (zoom / prev);
-    }
+    const previousZoom = prevZoomRef.current;
     prevZoomRef.current = zoom;
-  }, [zoom]);
+    const el = scrollRef.current;
+    if (!el || error || pageCount === 0) return;
+
+    if (prevReadingPositionRef.current !== readingPosition) {
+      prevReadingPositionRef.current = readingPosition;
+      // The same scroll container is reused across tabs. Restore before paint.
+      if (scrollTarget !== null) return;
+      const saved = readingPosition?.current;
+      const slot = saved && slotRefs.current[saved.page - 1];
+      el.scrollTop = saved && slot ? slot.offsetTop + saved.offset * zoom : 0;
+      el.scrollLeft = saved ? saved.scrollLeft * zoom : 0;
+      reportVisibleRange(el);
+    } else if (previousZoom > 0 && previousZoom !== zoom) {
+      el.scrollTop *= zoom / previousZoom;
+    }
+  }, [error, pageCount, readingPosition, reportVisibleRange, scrollTarget, zoom]);
 
   // Reset the per-document "user has zoomed" flag when the document changes.
   useEffect(() => {
@@ -366,8 +372,16 @@ export function ContinuousView({
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     if (pageMetrics.length === 0) return;
     const el = e.currentTarget;
-    const clamped = pageIndexAtOffset(pageMetrics, el.scrollTop) + 1;
-    if (onCurrentPageChange && clamped !== currentPage) onCurrentPageChange(clamped);
+    const page = pageIndexAtOffset(pageMetrics, el.scrollTop) + 1;
+    const slot = slotRefs.current[page - 1];
+    if (readingPosition && slot) {
+      readingPosition.current = {
+        page,
+        offset: (el.scrollTop - slot.offsetTop) / zoom,
+        scrollLeft: el.scrollLeft / zoom,
+      };
+    }
+    if (onCurrentPageChange && page !== currentPage) onCurrentPageChange(page);
     reportVisibleRange(el);
   };
 

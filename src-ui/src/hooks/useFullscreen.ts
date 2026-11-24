@@ -9,12 +9,8 @@ export function useFullscreen() {
     const next = !fullscreen;
     setFullscreen(next);
     if (isAndroid()) {
-      // There is no native OS window on Android, so the Tauri window plugin's
-      // setFullscreen is a no-op (and historically rejected the call, rolling
-      // the state back to false and making the feature appear broken). On
-      // mobile "fullscreen" is a purely front-end concern — the app hides its
-      // top bar / tab bar / sidebar and shows the floating controls — so just
-      // keep the state and skip the window IPC.
+      // Android's Activity owns immersive mode. Skip the desktop window IPC;
+      // the mobile layout always retains its floating menu.
       return;
     }
     try {

@@ -7,6 +7,7 @@ import type {
   LinkAnnotation,
   OutlineNode,
   PageGeometry,
+  ReadingPosition,
   RenderResult,
   SelectionResult,
   Theme,
@@ -45,6 +46,8 @@ export interface TabState {
   currentPage: number;
   /** When non-null, the reader scrolls this page into view, then clears. */
   scrollTarget: number | null;
+  /** Stable through tab updates and document ID promotion. */
+  readingPosition: { current: ReadingPosition | null };
   zoom: number;
   theme: Theme;
   background: string;
@@ -84,6 +87,7 @@ function emptyTab(snapshot: DocumentSessionSnapshot): TabState {
     selectionPage: null,
     currentPage: snapshot.current_page,
     scrollTarget: snapshot.current_page,
+    readingPosition: { current: null },
     zoom: clampZoom(snapshot.zoom),
     theme: snapshot.theme,
     background: snapshot.background,
@@ -304,6 +308,7 @@ export function useTabs() {
         selectionPage: null,
         currentPage: page ?? 1,
         scrollTarget: page ?? 1,
+        readingPosition: { current: null },
         zoom: 1,
     theme: "system",
     background: "#FFFFFF",

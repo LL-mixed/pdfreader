@@ -179,6 +179,177 @@ async function openPdf(page: import("@playwright/test").Page, path = "/books/sam
   await page.getByRole("button", { name: "Open", exact: true }).click();
 }
 
+test("desktop menu stays below its trigger and keeps keyboard focus in the panel", async ({ page, tauri }) => {
+  await tauri.mock(handlers({ "sha256:doc-a": snapshot() }));
+  await page.goto("/");
+  await openPdf(page);
+  await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
+  await openMenu(page);
+
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  const trigger = (await menu.boundingBox())!;
+  const panel = page.getByTestId("menu-panel");
+  expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+  await page.mouse.click(trigger.x + trigger.width / 2, trigger.y + trigger.height - 2);
+  await expect(panel).toHaveCount(0);
+  expect((await tauri.log()).some((call) => call.cmd === "plugin:dialog|open")).toBe(false);
+
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Enter");
+  const openFile = page.getByRole("button", { name: "Open file" });
+  await expect(openFile).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("textbox", { name: "pdf path" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(openFile).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Fullscreen", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(openFile).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(menu).toBeFocused();
+});
+
+test("Android menu opens an imported PDF, preserves it on cancel, and retries picker failures", async ({ page, tauri }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 16)" });
+  });
+  const path = "/data/user/0/com.pdfreader/cache/pdfreader-imports/6b9b1662-ac1b-4b28-bc23-e74ea5c8c625/Sample (离线).pdf";
+  await tauri.mock({
+    ...handlers({ "sha256:doc-a": snapshot({ path }) }),
+    pick_pdf: () => path,
+  });
+  await page.goto("/");
+  await openMenu(page);
+  await page.getByRole("button", { name: "Open file", exact: true }).click();
+  await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
+  await openMenu(page);
+  await expect(page.getByRole("button", { name: "Sample (离线).pdf", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close Sample (离线).pdf" })).toBeVisible();
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  const calls = await tauri.log();
+  expect(calls.find((call) => call.cmd === "open_document")?.args.path).toBe(path);
+  expect(calls.some((call) => call.cmd === "plugin:dialog|open")).toBe(false);
+
+  await tauri.mock({ pick_pdf: () => null });
+  await openMenu(page);
+  await page.getByRole("button", { name: "Open file", exact: true }).click();
+  await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  await tauri.mock({ pick_pdf: () => { throw new Error("Permission denied"); } });
+  await openMenu(page);
+  await page.getByRole("button", { name: "Open file", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Permission denied");
+  await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
+
+  await tauri.mock({ pick_pdf: () => path });
+  await page.getByRole("button", { name: "Choose PDF again" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
+});
+
+test("Android reads edge to edge with a floating menu and preserves document state", async ({ page, tauri }) => {
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 16)" });
+  });
+  const a = snapshot({ path: "/imports/11248b20-fa7c-483a-89db-bc4631c294de/a.pdf" });
+  const b = snapshot({
+    document_id: "sha256:doc-b",
+    path: "/imports/d8331b9d-a7f9-4df0-b63c-119ffca260e7/b.pdf",
+    theme: "dark",
+    page_count: 3,
+  });
+  let pickedPath = a.path;
+  await tauri.mock({
+    ...handlers({ "sha256:doc-a": a, "sha256:doc-b": b }),
+    pick_pdf: () => pickedPath,
+  });
+  await page.goto("/");
+  await openMenu(page);
+  await page.getByRole("button", { name: "Open file", exact: true }).click();
+  await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
+  await expect(page.locator(".top-bar, .tab-bar, .reader-dock, .sidebar-fab, .fullscreen-controls")).toHaveCount(0);
+  await expect(page.getByRole("toolbar")).toHaveCount(0);
+  const reader = page.locator(".reader");
+  expect(await reader.boundingBox()).toEqual({ x: 0, y: 0, width: 393, height: 852 });
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  expect(await menu.boundingBox()).toEqual({ x: 16, y: 784, width: 52, height: 52 });
+  await expect(menu).toHaveCSS("border-radius", "50%");
+  expect(await menu.evaluate((el) => getComputedStyle(el).backgroundColor)).toContain("0.6");
+
+  await openMenu(page);
+  await page.getByRole("button", { name: "next page", exact: true }).click();
+  await expect(page.getByTestId("page-indicator")).toHaveText("2 / 5");
+  const oldZoom = await page.getByTestId("zoom-display").textContent();
+  await page.getByRole("button", { name: "zoom in", exact: true }).click();
+  await expect(page.getByTestId("zoom-display")).not.toHaveText(oldZoom!);
+  const savedZoom = await page.getByTestId("zoom-display").textContent();
+  await menu.click();
+  await expect(page.getByTestId("menu-panel")).toHaveCount(0);
+  const getScroll = () => reader.evaluate((el) => ({ top: el.scrollTop, left: el.scrollLeft }));
+  const savedScroll = await reader.evaluate((el) => {
+    const slot = el.querySelector<HTMLElement>('[data-page-number="2"]')!;
+    el.scrollTop = slot.offsetTop + 93;
+    el.scrollLeft = 22;
+    return { top: el.scrollTop, left: el.scrollLeft };
+  });
+  expect(savedScroll.left).toBeGreaterThan(0);
+  await openMenu(page);
+  await menu.click();
+  expect(await getScroll()).toEqual(savedScroll);
+
+  pickedPath = b.path;
+  await openMenu(page);
+  await page.getByRole("button", { name: "Open file", exact: true }).click();
+  await expect(reader).toHaveAttribute("data-theme", "dark");
+  await reader.evaluate((el) => { el.scrollTop = 215; });
+  await expect.poll(getScroll).toEqual({ top: 215, left: 0 });
+  await openMenu(page);
+  await expect(page.getByTestId("menu-panel")).toHaveCSS("background-color", "rgb(44, 44, 46)");
+  await page.getByRole("button", { name: "a.pdf", exact: true }).click();
+  await expect(page.getByTestId("menu-panel")).toHaveCount(0);
+  await expect.poll(getScroll).toEqual(savedScroll);
+  await openMenu(page);
+  await expect(page.getByTestId("page-indicator")).toHaveText("2 / 5");
+  await expect(page.getByTestId("zoom-display")).toHaveText(savedZoom!);
+  await page.getByRole("button", { name: "b.pdf", exact: true }).click();
+  await expect.poll(getScroll).toEqual({ top: 215, left: 0 });
+  await openMenu(page);
+  await page.getByRole("button", { name: "a.pdf", exact: true }).click();
+  await expect.poll(getScroll).toEqual(savedScroll);
+  await openMenu(page);
+
+  for (const size of [{ width: 852, height: 393 }, { width: 320, height: 640 }]) {
+    await page.setViewportSize(size);
+    const panel = (await page.getByTestId("menu-panel").boundingBox())!;
+    expect(panel.x).toBe(16);
+    expect(panel.y).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(size.width - 16);
+    expect(panel.y + panel.height).toBeLessThanOrEqual(size.height - 84);
+    expect(await page.getByTestId("menu-panel").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await page.getByRole("button", { name: "Sidebar", exact: true }).click();
+  await expect(page.locator(".sidebar")).toBeVisible();
+  await page.getByRole("button", { name: "Close sidebar", exact: true }).click();
+  await openMenu(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await openMenu(page);
+  await page.getByRole("button", { name: "Close b.pdf", exact: true }).click();
+  await openMenu(page);
+  await expect(page.getByRole("button", { name: "b.pdf", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Close a.pdf", exact: true }).click();
+  await expect(page.getByTestId("page-bitmap")).toHaveCount(0);
+  await expect(menu).toBeVisible();
+  await openMenu(page);
+  await expect(page.getByRole("button", { name: "Open file", exact: true })).toBeEnabled();
+});
+
 test.describe("reading key paths", () => {
   test.beforeEach(async ({ page, tauri }) => {
     await tauri.mock(handlers({ "sha256:doc-a": snapshot() }));
@@ -189,6 +360,13 @@ test.describe("reading key paths", () => {
     await openPdf(page);
     await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
     await expect(page.getByTestId("page-indicator")).toHaveText("1 / 5");
+    const dock = page.locator(".reader-dock");
+    expect(await dock.evaluate((el) => getComputedStyle(el).backgroundColor)).toContain("0.6");
+    await expect(dock).toHaveCSS("opacity", "1");
+    await expect(dock).toHaveCSS("backdrop-filter", "blur(8px)");
+    await expect(dock.getByTestId("page-indicator")).toHaveCSS("opacity", "1");
+    await page.getByRole("button", { name: "next page", exact: true }).click();
+    await expect(page.getByTestId("page-indicator")).toHaveText("2 / 5");
   });
 
   test("2. switch theme and confirm it persists via settings_set", async ({
@@ -202,6 +380,8 @@ test.describe("reading key paths", () => {
     // Click the "dark" theme option (now a pill button, not a settings-row).
     await page.locator(".settings-theme-option", { hasText: /^dark$/ }).click();
     await expect(page.locator(".reader")).toHaveAttribute("data-theme", "dark");
+    expect(await page.locator(".reader-dock").evaluate((el) => getComputedStyle(el).backgroundColor)).toContain("0.6");
+    await expect(page.getByTestId("page-indicator")).toHaveCSS("color", "rgb(174, 174, 178)");
     // settings_set is debounced ~500 ms.
     await expect
       .poll(async () => {

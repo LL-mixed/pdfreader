@@ -54,4 +54,42 @@ describe("Menu", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(onOpenPath).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps file, sidebar and settings actions in the floating menu", () => {
+    renderMenu({ floating: true, onToggleFullscreen: undefined });
+    const button = screen.getByRole("button", { name: "Menu" });
+    expect(button).not.toHaveTextContent("Menu");
+    fireEvent.click(button);
+    expect(screen.getByRole("button", { name: "Open file" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Sidebar" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Fullscreen" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("pdf path")).not.toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).toHaveFocus();
+  });
+
+  it("switches and closes documents without a tab bar", () => {
+    const onSwitch = vi.fn();
+    const onClose = vi.fn();
+    renderMenu({
+      floating: true,
+      documentSwitcher: {
+        documents: [{ id: "a", title: "a.pdf" }, { id: "b", title: "b.pdf" }],
+        activeId: "a",
+        onSwitch,
+        onClose,
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.getByRole("button", { name: "a.pdf" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "b.pdf" }));
+    expect(onSwitch).toHaveBeenCalledWith("b");
+    expect(screen.queryByTestId("menu-panel")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close a.pdf" }));
+    expect(onClose).toHaveBeenCalledWith("a");
+    expect(screen.queryByTestId("menu-panel")).not.toBeInTheDocument();
+  });
 });

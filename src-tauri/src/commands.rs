@@ -380,17 +380,17 @@ fn vocabulary_store_error(err: std::io::Error) -> CommandError {
 /// dialog plugin already returns a filesystem path there), returning the
 /// input unchanged.
 #[tauri::command]
-pub fn resolve_pdf_uri<R: tauri::Runtime>(
+pub async fn resolve_pdf_uri<R: tauri::Runtime>(
     app: AppHandle<R>,
     uri: String,
 ) -> CommandResult<String> {
     #[cfg(target_os = "android")]
     {
-        let picker = pdfreader_android_picker::picker(&app).ok_or_else(|| {
-            CommandError::internal("android picker plugin not registered")
-        })?;
+        let picker = pdfreader_android_picker::picker(&app)
+            .ok_or_else(|| CommandError::internal("android picker plugin not registered"))?;
         picker
             .copy_uri_to_cache(&uri)
+            .await
             .map_err(|e| CommandError::internal(format!("{e}")))
     }
     #[cfg(not(target_os = "android"))]
@@ -407,13 +407,15 @@ pub fn resolve_pdf_uri<R: tauri::Runtime>(
 /// normal `open_document` flow. On desktop this is unsupported — there the
 /// dialog plugin is used directly.
 #[tauri::command]
-pub fn pick_pdf<R: tauri::Runtime>(app: AppHandle<R>) -> CommandResult<String> {
+pub async fn pick_pdf<R: tauri::Runtime>(app: AppHandle<R>) -> CommandResult<Option<String>> {
     #[cfg(target_os = "android")]
     {
-        match pdfreader_android_picker::pick_pdf(&app) {
+        match pdfreader_android_picker::pick_pdf(&app).await {
             Some(Ok(path)) => Ok(path),
             Some(Err(e)) => Err(CommandError::internal(format!("{e}"))),
-            None => Err(CommandError::internal("android picker plugin not registered")),
+            None => Err(CommandError::internal(
+                "android picker plugin not registered",
+            )),
         }
     }
     #[cfg(not(target_os = "android"))]

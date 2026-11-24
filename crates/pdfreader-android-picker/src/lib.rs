@@ -8,9 +8,11 @@
 //! path directly, so the plugin registers nothing and `resolve_pdf_uri` passes
 //! the path through unchanged.
 
+#[cfg(target_os = "android")]
+use tauri::Manager;
 use tauri::{
     plugin::{Builder, TauriPlugin},
-    Manager, Runtime,
+    Runtime,
 };
 
 #[cfg(target_os = "android")]
@@ -19,6 +21,13 @@ pub use crate::error::Error;
 pub use mobile::Picker;
 
 mod error;
+
+/// Native picker result. A missing path means the user cancelled the picker.
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, serde::Deserialize)]
+struct PickPdfResponse {
+    path: Option<String>,
+}
 
 #[cfg(target_os = "android")]
 mod mobile;
@@ -53,6 +62,33 @@ pub fn picker<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<Picker<R>> {
 /// Show the SAF file picker (Android) and return a cache file path for the
 /// chosen PDF. On desktop this is unavailable; callers must gate on platform.
 #[cfg(target_os = "android")]
-pub fn pick_pdf<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<crate::error::Result<String>> {
-    Some(picker(app)?.pick_pdf())
+pub async fn pick_pdf<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> Option<crate::error::Result<Option<String>>> {
+    Some(picker(app)?.pick_pdf().await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PickPdfResponse;
+
+    #[test]
+    fn native_picker_returns_the_imported_file_path() {
+        let response: PickPdfResponse = serde_json::from_value(serde_json::json!({
+            "path": "/data/user/0/com.pdfreader/cache/pdfreader-imports/sample.pdf"
+        }))
+        .unwrap();
+        assert_eq!(
+            response.path.as_deref(),
+            Some("/data/user/0/com.pdfreader/cache/pdfreader-imports/sample.pdf")
+        );
+    }
+
+    #[test]
+    fn native_picker_cancellation_has_no_file_path() {
+        for value in [serde_json::json!({}), serde_json::json!({ "path": null })] {
+            let response: PickPdfResponse = serde_json::from_value(value).unwrap();
+            assert!(response.path.is_none());
+        }
+    }
 }

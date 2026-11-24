@@ -27,8 +27,17 @@ export interface Location {
   y: number;
 }
 
-export const openDocument = (path: string, page?: number) =>
-  invoke<DocumentSessionSnapshot>("open_document", { path, page: page ?? null });
+export const openDocument = async (path: string, page?: number) => {
+  // SAF addresses identify provider streams. Import them before passing a
+  // path to PDFium, including URIs from older recent-document entries.
+  const readablePath = path.startsWith("content://")
+    ? await resolvePdfUri(path)
+    : path;
+  return invoke<DocumentSessionSnapshot>("open_document", {
+    path: readablePath,
+    page: page ?? null,
+  });
+};
 
 /**
  * Drain file paths that arrived via macOS `RunEvent::Opened` before the webview
@@ -54,7 +63,7 @@ export const resolvePdfUri = (uri: string) =>
  * an unregistered ActivityResultLauncher (tauri#15506). Desktop callers should
  * use `pickPdf` instead.
  */
-export const pickPdfAndroid = () => invoke<string>("pick_pdf");
+export const pickPdfAndroid = () => invoke<string | null>("pick_pdf");
 
 export const closeDocument = (documentId: string) =>
   invoke<CloseDocumentResult>("close_document", { documentId });

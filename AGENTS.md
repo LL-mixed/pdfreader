@@ -22,10 +22,11 @@
 | `src-ui/e2e/` | Playwright 端到端测试套件（mock Tauri IPC，覆盖打开/主题/多 tab/目录跳转/选择/全屏关键路径） |
 | `src-tauri/` | Tauri 2 桌面与移动壳；含 `tauri.conf.json`、capabilities、main 入口、移动工程 |
 | `src-tauri/macos/` | macOS 原生辅助程序源码；当前仅包含 Translation framework 翻译 helper |
-| `src-tauri/gen/android/` | Tauri 生成的 Android 工程；P0 阶段为占位骨架 |
+| `src-tauri/gen/android/` | Tauri 生成的 Android Gradle 工程与宿主 Activity；构建中间文件不入库 |
 | `crates/pdfreader-core/` | 文档状态、设置模型、命令处理、错误类型 |
 | `crates/pdfreader-store/` | `~/.pdfreader/` 持久化、索引、迁移 |
 | `crates/pdfreader-platform/` | 剪贴板、路径、全屏、文件打开等平台能力抽象 |
+| `crates/pdfreader-android-picker/` | Android SAF 文件选择与 content-URI 导入插件；`android/` 放 Kotlin 实现，`permissions/` 放 Tauri 权限定义 |
 | `crates/pdfreader-pdf/` | PDFium 绑定封装、页面渲染、文本层、链接、目录 |
 | `crates/pdfreader-cli/` | 命令行接口（`pdfreader` 二进制） |
 | `crates/pdfreader-testkit/` | 测试专用 PDF 生成器（`pdf-writer`），dev-only，产出空白/多页/目录/链接/旋转样本供 workspace 测试使用 |
@@ -54,6 +55,7 @@
 | Test JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run test` |
 | E2E JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run e2e`（首次运行前先 `pnpm --dir src-ui exec playwright install chromium`） |
 | Build JS | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run build` |
+| Load local build/test environment | `node --env-file=outputs/android/.env -e 'const {spawnSync}=require("node:child_process"); const r=spawnSync(process.argv[1],process.argv.slice(2),{stdio:"inherit"}); process.exit(r.status ?? 1)' <command> <args...>`；环境文件仅放本机 SDK/JDK/PDFium 路径和 corepack 配置，禁止入库 |
 | Run UI dev server | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run dev` |
 | Run CLI | `cargo run -p pdfreader-cli -- <args>` |
 | Run desktop shell (GUI) | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run tauri:dev` |
@@ -75,6 +77,8 @@ CI 等价命令：`cargo fmt --all -- --check && cargo clippy --workspace --all-
 | JS 单元测试 | `pnpm --dir src-ui run test` | `src-ui/src/**/*.test.tsx` | 全部通过 |
 | UI E2E（P3+） | `COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run e2e` | `src-ui/e2e/` | 全部通过 |
 | Fixture 校验 | `cargo xtask verify-fixtures` | `fixtures/` | SHA256、结构匹配 |
+| Android 文件打开验收 | 安装项目构建命令生成的 APK，在设备上执行 Menu → Open file… → 系统选择 PDF | Android 系统文档提供者中的 PDF | 首屏位图加载成功、页数正确、可翻页；文档菜单显示文件名；取消选择保持当前文档，失败显示可重试提示 |
+| Android 阅读界面验收 | JS E2E + 真机安装 APK | 移动端视口、系统选择器中的 PDF | 阅读区铺满屏幕，无菜单栏、标签栏和常驻工具栏；左下角半透明圆形菜单可打开文件、切换/关闭文档、翻页、缩放、打开目录和设置；切回文档后恢复页内滚动位置；系统选择器返回后恢复沉浸式全屏 |
 测试约束（来自全局规范）：每次改动后必须通过所有测试用例；禁止基于推论报告完成。
 
 ## 构建与发布
@@ -91,6 +95,8 @@ cargo xtask build --target android --out outputs/android
 - macOS：`outputs/macos/pdfreader.app.tar.gz`，含 `.app`、`libpdfium.dylib` 与 `pdfreader-translation-helper`
 - Linux：`outputs/linux/pdfreader.AppImage`，含 `libpdfium.so`
 - Android：`outputs/android/pdfreader-arm64-v8a-debug.apk`（P4 落地）
+- Android 本机验证：`outputs/android/.env` 保存构建与测试环境，`outputs/android/open-from-menu.png` 保存验收截图；均不入库，用完可随构建产物清理。
+- Android 沉浸式界面截图：`outputs/android/immersive-reader.png` 与 `outputs/android/floating-menu.png`；均不入库。
 
 `xtask` 用 Rust 实现，禁止 shell 脚本堆积平台逻辑。`xtask/pdfium-lock.json`（P1 引入）记录 PDFium 版本、URL、SHA256、许可证输入。
 
@@ -104,6 +110,7 @@ cargo xtask build --target android --out outputs/android
 | UI 依赖与产物 | `rm -rf src-ui/node_modules src-ui/dist` | 手动；CI 不自动 |
 | 构建产物 | `cargo xtask clean`（P1 实现）或 `rm -rf outputs/*` | 保留 `outputs/.gitkeep` |
 | 渲染缓存 | 由 Rust Core 在文档关闭、内存压力或 `cargo xtask clean` 时回收 | UI 不得持久化 cache asset path |
+| Android 文件导入 | `cacheDir/pdfreader-imports/<UUID>/<文件名>` | 每次授权导入分配独立目录，使用文档提供者的显示名生成安全文件名；打开期间保留，由系统应用缓存清理回收；不得要求所有文件访问权限来完成系统选文件 |
 | 日志 | `~/.pdfreader/logs/` 单文件 5 MB，最多 5 份轮转，保留 14 天 | 由 store 自动滚动 |
 | 生词本 | `~/.pdfreader/vocabulary.json` | 全局用户数据；`cargo xtask clean` 不得删除，写入必须原子替换 |
 | 第三方 fixture cache | `cargo xtask fetch-fixtures` 下载到受控 cache，再复制到 `fixtures/pdfs/third-party/` | SHA256 不匹配即删除并失败 |
@@ -120,6 +127,7 @@ CI 不允许临时从网络下载未锁定 fixture。
 - 任何功能必须有对应 CLI 接口和测试用例（design.md 第 408 行）。
 - Rust：`unsafe_code = "deny"`，clippy `all` 启用。
 - TS：strict mode，flat config ESLint。
+- 阅读区底部浮动条使用随主题变化的半透明背景（60% 背景色，40% 透出页面）与轻度背景模糊；文字和可用按钮保持不透明，禁止对整个浮动条设置透明度。透明度调整不得改变翻页、缩放和导航行为。
 
 ## 版本基线（P0 启动当天 2026-07-06）
 
@@ -164,6 +172,8 @@ CI 不允许临时从网络下载未锁定 fixture。
 
 ## Android 环境状态
 
+Android 默认使用沉浸式阅读布局：系统状态栏和导航栏隐藏，允许边缘滑动临时唤出；应用恢复焦点后重新隐藏。阅读区域无菜单栏、标签栏和常驻工具栏，唯一常驻入口为左下角半透明圆形菜单按钮，并避让安全区域。展开菜单承接文件打开、文档切换/关闭、翻页、缩放、目录和设置；菜单关闭及文档切换必须保留各文档阅读状态。桌面布局维持顶部菜单与标签栏。核心能力继续通过已有 CLI 和 Rust 测试验证，移动布局通过 JS E2E 和真机验收验证。
+
 P0 启动时本机环境（design.md 第 651 行）原状：NDK/JRE 缺失，`gen/android/` 仅占位。**现已就绪并落地 Android 构建**（详见 `env.md`）：
 
 - `~/Library/Android/sdk` 存在；build-tools `34/35/36` 在位。
@@ -173,9 +183,11 @@ P0 启动时本机环境（design.md 第 651 行）原状：NDK/JRE 缺失，`ge
 - Rust android targets：`aarch64-linux-android`（+ `cargo tauri android init` 自动补齐 armv7/i686/x86_64）。
 - `cargo tauri android init` 已执行，`src-tauri/gen/android/` 为真实 Gradle 工程（含 `MainActivity.kt` 预加载 `libpdfium.so`、`jniLibs/arm64-v8a/`）。
 
-构建命令：`cargo xtask build --target android --out outputs/android`（产物 `pdfreader-arm64-v8a-debug.apk`）。验证：APK 安装到 arm64 模拟器后能打开并渲染 PDF（sample，33 页）。
+构建命令：`cargo xtask build --target android --out outputs/android`（产物 `pdfreader-arm64-v8a-debug.apk`）。2026-10-14 真机验证：Android 16 从 Menu → Open file… 经系统选择器打开 28 页 PDF 和 `sample.pdf`（33 页），首屏位图加载、翻页、多 Tab 均通过；取消选择后保持第 2 页及滚动位置。APK 不再申请所有文件访问权限。
 
-**已知移动端后续工作**（不阻断「能构建能渲染」出口）：① 生产文件打开需接 SAF/content-URI picker（scoped storage 禁止直读 `/sdcard`）；② `copy_text`/`open_external_url` 在 Android 返回 unsupported，需接 `tauri-plugin-clipboard-manager` 与 `ACTION_VIEW` intent。
+Android 文件打开已接 SAF/content-URI 导入：原生选择器在 Activity 创建时注册，选中文件复制到应用私有缓存后交给 PDFium；取消返回空结果，失败显示重新选择按钮。最近打开记录中的 content URI 也经过导入处理，读取授权失效时显示错误。
+
+**已知移动端后续工作**：`copy_text`/`open_external_url` 在 Android 返回 unsupported，需接 `tauri-plugin-clipboard-manager` 与 `ACTION_VIEW` intent。
 
 ## 阶段交付对照
 

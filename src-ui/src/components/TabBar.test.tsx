@@ -29,6 +29,7 @@ const tab = (id: string, path: string): TabState => ({
   selectionPage: null,
   currentPage: 1,
   scrollTarget: null,
+  readingPosition: { current: null },
   links: [],
   zoom: 1,
   theme: "light",

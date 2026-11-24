@@ -48,19 +48,24 @@ impl<R: Runtime> Picker<R> {
     /// into a persistent cache file and return its path. One-shot: picker +
     /// copy happen in a single Kotlin command (`pickPdf`), avoiding the
     /// `tauri-plugin-dialog` lazy-launcher bug (tauri#15506).
-    pub fn pick_pdf(&self) -> crate::error::Result<String> {
+    pub async fn pick_pdf(&self) -> crate::error::Result<Option<String>> {
         let res = self
             .0
-            .run_mobile_plugin::<CopyUriResponse>("pickPdf", serde_json::json!({}));
+            .run_mobile_plugin_async::<crate::PickPdfResponse>("pickPdf", serde_json::json!({}))
+            .await;
         res.map(|r| r.path).map_err(Into::into)
     }
 
     /// Copy the bytes reachable at `uri` (a `content://` URI already in hand)
     /// into a persistent cache file and return its path.
-    pub fn copy_uri_to_cache(&self, uri: &str) -> crate::error::Result<String> {
+    pub async fn copy_uri_to_cache(&self, uri: &str) -> crate::error::Result<String> {
         let res = self
             .0
-            .run_mobile_plugin::<CopyUriResponse>("copyUriToCache", serde_json::json!({ "uri": uri }));
+            .run_mobile_plugin_async::<CopyUriResponse>(
+                "copyUriToCache",
+                serde_json::json!({ "uri": uri }),
+            )
+            .await;
         res.map(|r| r.path).map_err(Into::into)
     }
 }
