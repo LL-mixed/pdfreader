@@ -136,6 +136,19 @@ pub fn single_page_text_on_white<P: AsRef<Path>>(path: P, text: &str) -> std::io
 /// light non-text shape. This covers documents authored for dark presentation
 /// rather than the usual white-paper/black-ink convention.
 pub fn single_page_text_on_dark<P: AsRef<Path>>(path: P, text: &str) -> std::io::Result<()> {
+    single_page_text_on_dark_with_margin(path, text, 0.0)
+}
+
+/// Create a dark canvas with a 45-point unpainted margin on all sides.
+pub fn single_page_text_on_inset_dark<P: AsRef<Path>>(path: P, text: &str) -> std::io::Result<()> {
+    single_page_text_on_dark_with_margin(path, text, 45.0)
+}
+
+fn single_page_text_on_dark_with_margin(
+    path: impl AsRef<Path>,
+    text: &str,
+    margin: f32,
+) -> std::io::Result<()> {
     let mut writer = Pdf::new();
 
     let catalog_id = Ref::new(1);
@@ -165,7 +178,12 @@ pub fn single_page_text_on_dark<P: AsRef<Path>>(path: P, text: &str) -> std::io:
     let mut content = Content::new();
     content.save_state();
     content.set_fill_color([13.0 / 255.0, 17.0 / 255.0, 23.0 / 255.0]);
-    content.rect(0.0, 0.0, A4_WIDTH, A4_HEIGHT);
+    content.rect(
+        margin,
+        margin,
+        A4_WIDTH - 2.0 * margin,
+        A4_HEIGHT - 2.0 * margin,
+    );
     content.fill_nonzero();
     content.restore_state();
 

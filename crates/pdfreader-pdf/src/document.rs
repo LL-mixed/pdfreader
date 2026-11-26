@@ -350,8 +350,9 @@ impl Document {
     /// Background and foreground colours are applied to their semantic PDF
     /// objects before PDFium renders the page. In particular, broad light
     /// vector canvases exported from SVG are treated as paper, while smaller
-    /// light artwork is preserved. After rendering, [`recolour_background`]
-    /// replaces the remaining page substrate and its anti-aliased edges.
+    /// light artwork is preserved. When a background is set, PDFium renders
+    /// on a transparent bitmap so unpainted paper can take the chosen colour
+    /// independently of the dominant colour in the painted content.
     pub fn render_page(
         &self,
         page: PageNumber,
@@ -392,9 +393,12 @@ impl Document {
                 }
             }
 
-            let config = PdfRenderConfig::new()
+            let mut config = PdfRenderConfig::new()
                 .set_target_width((pdf_page.width().value as f64 * scale) as i32)
                 .set_maximum_height((pdf_page.height().value as f64 * scale) as i32);
+            if bg.is_some() {
+                config = config.set_clear_color(PdfColor::WHITE.with_alpha(0));
+            }
 
             // When both colours are set, retain a render made before changing
             // text objects. The before/after difference is an exact text mask,
@@ -490,17 +494,20 @@ fn render_pdfium_page_image(
     page: &PdfPage<'_>,
     config: &PdfRenderConfig,
     page_number: usize,
-) -> Result<image::DynamicImage, PdfError> {
+) -> Result<image::RgbaImage, PdfError> {
     let bitmap = page
         .render_with_config(config)
         .map_err(|err| PdfError::RenderFailed {
             page: page_number,
             reason: err.to_string(),
         })?;
-    bitmap.as_image().map_err(|err| PdfError::RenderFailed {
-        page: page_number,
-        reason: err.to_string(),
-    })
+    bitmap
+        .as_image()
+        .map(image::DynamicImage::into_rgba8)
+        .map_err(|err| PdfError::RenderFailed {
+            page: page_number,
+            reason: err.to_string(),
+        })
 }
 
 /// Recolour broad, light vector surfaces that behave as embedded document
@@ -633,29 +640,15 @@ fn rgb_from_hex(value: &str) -> Option<[u8; 3]> {
 /// greatest valid `p` for all three channels, so the replacement is simply
 /// `P + (target - S)*p`. Exact paper maps to the target, content cores stay
 /// unchanged, and anti-aliased edges move cleanly onto the new background.
-fn recolour_background(img: &mut image::DynamicImage, target: [u8; 3]) {
-    let source = if let Some(buf) = img.as_rgba8() {
-        dominant_background_colour(buf)
-    } else {
-        let converted = img.to_rgba8();
-        let source = dominant_background_colour(&converted);
-        if source.is_some_and(|source| source != target) {
-            *img = image::DynamicImage::ImageRgba8(converted);
-        }
-        source
-    };
-    let Some(source) = source else { return };
-    if source == target {
-        return;
-    }
-    let Some(buf) = img.as_mut_rgba8() else {
-        return;
-    };
-    for pixel in buf.pixels_mut() {
-        let image::Rgba([r, g, b, a]) = *pixel;
-        if a == 0 {
+fn recolour_background(img: &mut image::RgbaImage, target: [u8; 3]) {
+    let source = dominant_background_colour(img).filter(|source| *source != target);
+    for pixel in img.pixels_mut() {
+        if pixel[3] < 255 {
+            *pixel = composite_on_paper(*pixel, target);
             continue;
         }
+        let Some(source) = source else { continue };
+        let image::Rgba([r, g, b, _]) = *pixel;
         let original = [r, g, b];
         let paper = paper_contribution(original, source);
         let mut output = [0; 3];
@@ -665,7 +658,7 @@ fn recolour_background(img: &mut image::DynamicImage, target: [u8; 3]) {
                 .round()
                 .clamp(0.0, 255.0) as u8;
         }
-        *pixel = image::Rgba([output[0], output[1], output[2], a]);
+        *pixel = image::Rgba([output[0], output[1], output[2], 255]);
     }
 }
 
@@ -677,28 +670,23 @@ fn recolour_background(img: &mut image::DynamicImage, target: [u8; 3]) {
 /// contribution of the two renders supplies glyph coverage when either the
 /// source or target foreground equals the paper.
 fn recolour_background_with_foreground_mask(
-    img: &mut image::DynamicImage,
-    before_foreground: &image::DynamicImage,
+    img: &mut image::RgbaImage,
+    before_foreground: &image::RgbaImage,
     background: [u8; 3],
     foreground: [u8; 3],
 ) {
-    let before = before_foreground.to_rgba8();
-    let after = img.to_rgba8();
-    if before.dimensions() != after.dimensions() {
+    if before_foreground.dimensions() != img.dimensions() {
         recolour_background(img, background);
         return;
     }
-    let Some(source) = dominant_background_colour(&before) else {
-        return;
-    };
-    let light_source = colour_luminance(source) >= 0.75;
-    let mut output = before.clone();
-    for ((pixel, before_pixel), after_pixel) in
-        output.pixels_mut().zip(before.pixels()).zip(after.pixels())
-    {
-        if before_pixel[3] == 0 {
+    let source = dominant_background_colour(before_foreground);
+    let light_source = source.is_some_and(|source| colour_luminance(source) >= 0.75);
+    for (after_pixel, before_pixel) in img.pixels_mut().zip(before_foreground.pixels()) {
+        if before_pixel[3] < 255 || after_pixel[3] < 255 {
+            *after_pixel = composite_on_paper(*after_pixel, background);
             continue;
         }
+        let Some(source) = source else { continue };
         let before_rgb = [before_pixel[0], before_pixel[1], before_pixel[2]];
         let after_rgb = [after_pixel[0], after_pixel[1], after_pixel[2]];
         let semantic_text = before_pixel != after_pixel;
@@ -720,9 +708,22 @@ fn recolour_background_with_foreground_mask(
                 .round()
                 .clamp(0.0, 255.0) as u8;
         }
-        *pixel = image::Rgba([rgb[0], rgb[1], rgb[2], before_pixel[3]]);
+        *after_pixel = image::Rgba([rgb[0], rgb[1], rgb[2], 255]);
     }
-    *img = image::DynamicImage::ImageRgba8(output);
+}
+
+fn composite_on_paper(pixel: image::Rgba<u8>, paper: [u8; 3]) -> image::Rgba<u8> {
+    let alpha = u32::from(pixel[3]);
+    let mut output = image::Rgba([paper[0], paper[1], paper[2], 255]);
+    if alpha != 0 {
+        for channel in 0..3 {
+            output[channel] = ((u32::from(pixel[channel]) * alpha
+                + u32::from(paper[channel]) * (255 - alpha)
+                + 127)
+                / 255) as u8;
+        }
+    }
+    output
 }
 
 fn colour_luminance([r, g, b]: [u8; 3]) -> f32 {
@@ -744,36 +745,40 @@ fn dominant_background_colour(img: &image::RgbaImage) -> Option<[u8; 3]> {
     const MAX_SAMPLES: usize = 65_536;
     const MIN_DOMINANT_PERCENT: usize = 2;
 
-    let pixels = img.pixels();
-    let stride = pixels.len().div_ceil(MAX_SAMPLES).max(1);
+    let stride = img.pixels().len().div_ceil(MAX_SAMPLES).max(1);
+    // Sample on white paper to retain the original substrate inference for
+    // painted pixels. Actual unpainted pixels are handled using alpha.
+    let samples = img.pixels().step_by(stride).map(|pixel| {
+        let pixel = if pixel[3] < 255 {
+            composite_on_paper(*pixel, [255; 3])
+        } else {
+            *pixel
+        };
+        [pixel[0], pixel[1], pixel[2]]
+    });
     let mut bins = vec![0_u32; BIN_COUNT];
-    let mut samples = 0_usize;
-    for pixel in pixels.step_by(stride) {
-        if pixel[3] == 0 {
-            continue;
-        }
-        let index = colour_bin([pixel[0], pixel[1], pixel[2]]);
-        bins[index] += 1;
-        samples += 1;
+    let mut sample_count = 0_usize;
+    for rgb in samples.clone() {
+        bins[colour_bin(rgb)] += 1;
+        sample_count += 1;
     }
     let (dominant_bin, dominant_count) = bins
         .iter()
         .copied()
         .enumerate()
         .max_by_key(|(_, count)| *count)?;
-    if samples == 0 || dominant_count as usize * 100 < samples * MIN_DOMINANT_PERCENT {
+    if sample_count == 0 || dominant_count as usize * 100 < sample_count * MIN_DOMINANT_PERCENT {
         return None;
     }
 
     let mut exact_colours = [0_u32; 512];
-    let pixels = img.pixels();
-    for pixel in pixels.step_by(stride) {
-        if pixel[3] == 0 || colour_bin([pixel[0], pixel[1], pixel[2]]) != dominant_bin {
+    for rgb in samples {
+        if colour_bin(rgb) != dominant_bin {
             continue;
         }
-        let exact_index = (usize::from(pixel[0] & 7) << 6)
-            | (usize::from(pixel[1] & 7) << 3)
-            | usize::from(pixel[2] & 7);
+        let exact_index = (usize::from(rgb[0] & 7) << 6)
+            | (usize::from(rgb[1] & 7) << 3)
+            | usize::from(rgb[2] & 7);
         exact_colours[exact_index] += 1;
     }
     let (exact_index, exact_count) = exact_colours
@@ -1104,20 +1109,18 @@ mod tests {
         img.put_pixel(0, 0, image::Rgba([0, 0, 255, 255]));
         img.put_pixel(1, 0, image::Rgba([230, 230, 255, 255]));
         img.put_pixel(2, 0, image::Rgba([255, 255, 255, 255]));
-        let mut dyn_img = image::DynamicImage::ImageRgba8(img);
-        recolour_background(&mut dyn_img, [139, 69, 19]); // brown target
-        let out = dyn_img.to_rgb8();
-        let [r0, g0, b0] = out.get_pixel(0, 0).0; // blue core preserved
+        recolour_background(&mut img, [139, 69, 19]); // brown target
+        let [r0, g0, b0, _] = img.get_pixel(0, 0).0; // blue core preserved
         assert!(
             b0 > 200 && r0 < 40,
             "blue link core must stay blue, got rgb({r0},{g0},{b0})"
         );
-        let [r1, g1, b1] = out.get_pixel(1, 0).0; // light edge -> brown-ish, not white
+        let [r1, g1, b1, _] = img.get_pixel(1, 0).0; // light edge -> brown-ish, not white
         assert!(
             r1 < 200 && g1 < 180 && b1 < 180,
             "light coloured edge must be tinted brown, not left white rgb({r1},{g1},{b1})"
         );
-        let [r2, g2, b2] = out.get_pixel(2, 0).0; // paper -> target
+        let [r2, g2, b2, _] = img.get_pixel(2, 0).0; // paper -> target
         assert!(
             r2 == 139 && g2 == 69 && b2 == 19,
             "white paper must become the target rgb({r2},{g2},{b2})"
@@ -1132,21 +1135,19 @@ mod tests {
         img.put_pixel(2, 0, image::Rgba([13, 17, 23, 255]));
         img.put_pixel(3, 0, image::Rgba([134, 136, 139, 255]));
         img.put_pixel(4, 0, image::Rgba([255, 255, 255, 255]));
-        let mut dyn_img = image::DynamicImage::ImageRgba8(img);
-        recolour_background(&mut dyn_img, [0, 0, 0]);
-        let out = dyn_img.to_rgb8();
+        recolour_background(&mut img, [0, 0, 0]);
 
-        let [r0, g0, b0] = out.get_pixel(0, 0).0;
+        let [r0, g0, b0, _] = img.get_pixel(0, 0).0;
         assert!(
             r0 == 0 && g0 == 0 && b0 == 0,
             "dark paper must become black, got rgb({r0},{g0},{b0})"
         );
-        let [r2, g2, b2] = out.get_pixel(4, 0).0;
+        let [r2, g2, b2, _] = img.get_pixel(4, 0).0;
         assert!(
             r2 == 255 && g2 == 255 && b2 == 255,
             "light ink must stay white, got rgb({r2},{g2},{b2})"
         );
-        let [r1, g1, b1] = out.get_pixel(3, 0).0;
+        let [r1, g1, b1, _] = img.get_pixel(3, 0).0;
         assert!(
             (r1 as i32 - 128).abs() <= 1
                 && (g1 as i32 - 128).abs() <= 1
@@ -1252,13 +1253,11 @@ mod tests {
         let mut before = image::RgbaImage::from_pixel(6, 1, image::Rgba([255, 255, 255, 255]));
         before.put_pixel(4, 0, image::Rgba([32, 32, 32, 255]));
         before.put_pixel(5, 0, image::Rgba([10, 80, 160, 255]));
-        let before = image::DynamicImage::ImageRgba8(before);
         let mut output = before.clone();
 
         recolour_background_with_foreground_mask(&mut output, &before, [0, 0, 0], [255, 255, 255]);
 
-        let output = output.to_rgb8();
-        assert_eq!(output.get_pixel(0, 0).0, [0, 0, 0]);
+        assert_eq!(output.get_pixel(0, 0).0, [0, 0, 0, 255]);
         let ink = output.get_pixel(4, 0);
         assert!(ink[0] > 210 && ink[1] > 210 && ink[2] > 210);
         let artwork = output.get_pixel(5, 0);
@@ -1360,6 +1359,52 @@ mod tests {
             light_text_pixels > 30,
             "light text must remain readable, found {light_text_pixels} pixels"
         );
+    }
+
+    #[test]
+    fn background_recolors_unpainted_margins_around_a_dark_canvas() {
+        if !pdfium_available() {
+            eprintln!("skipping: no PDFium library available");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("inset_dark_canvas.pdf");
+        pdfreader_testkit::single_page_text_on_inset_dark(&path, "Canvas text").unwrap();
+
+        let doc = Document::open(&path).unwrap();
+        let black = pdfreader_core::types::Color::new("#000000".to_string());
+        let magenta = pdfreader_core::types::Color::new("#FF40FF".to_string());
+
+        for (foreground, expected_text) in
+            [(None, [255, 255, 255]), (Some(&magenta), [255, 64, 255])]
+        {
+            let rendered = doc
+                .render_page(PageNumber::new(1), 1.0, Some(&black), foreground)
+                .unwrap();
+            let img = image::load_from_memory(&rendered.bytes).unwrap().to_rgba8();
+            let (width, height) = img.dimensions();
+
+            for (x, y) in [
+                (width / 2, 20),
+                (20, height / 2),
+                (width - 20, height / 2),
+                (width / 2, height - 20),
+                (width / 2, height / 2),
+            ] {
+                assert_eq!(img.get_pixel(x, y).0, [0, 0, 0, 255], "paper at ({x}, {y})");
+            }
+            assert_eq!(img.get_pixel(450, 140).0, [255, 255, 255, 255]);
+            let text_pixels = img
+                .enumerate_pixels()
+                .filter(|(x, y, pixel)| {
+                    (90..260).contains(x) && (110..165).contains(y) && pixel.0[..3] == expected_text
+                })
+                .count();
+            assert!(
+                text_pixels > 30,
+                "expected visible text, found {text_pixels} pixels"
+            );
+        }
     }
 
     #[test]
