@@ -21,11 +21,8 @@ const VOCABULARY_MENU_ID: &str = "add-active-selection-to-vocabulary";
 #[cfg(target_os = "macos")]
 const VOCABULARY_SHORTCUT_EVENT: &str = "vocabulary-add-shortcut";
 
-/// File paths received via `RunEvent::Opened` before the frontend webview had
-/// finished loading and could register its `open-files` listener (the macOS
-/// cold-start race). The frontend drains this once its listener is up via the
-/// `get_pending_open_files` command. Guarded by a mutex; one-shot consumption
-/// (drain) so a path is never opened twice.
+/// File paths from a desktop file association or launch argument. The frontend
+/// drains them once its `open-files` listener is registered.
 pub type PendingOpenFiles = Mutex<Vec<String>>;
 
 /// Build the [`session::SessionRegistry`] backing the Tauri commands. Reads
@@ -36,16 +33,54 @@ pub fn build_registry() -> session::SessionRegistry {
     session::SessionRegistry::new(paths)
 }
 
-/// Frontend drain for [`PendingOpenFiles`]: returns the file paths that arrived
-/// via `RunEvent::Opened` before the webview had registered its listener, then
-/// clears the cache so they are opened exactly once. Outside macOS (or when no
-/// file was opened) it returns an empty vec.
+/// Return pending launch paths once the frontend is ready to open them.
 #[tauri::command]
 fn get_pending_open_files(state: State<'_, PendingOpenFiles>) -> Vec<String> {
     state
         .lock()
         .map(|mut guard| std::mem::take(&mut *guard))
         .unwrap_or_default()
+}
+
+fn pending_launch_files() -> Vec<String> {
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    {
+        pdf_launch_paths(std::env::args_os().skip(1))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
+fn pdf_launch_paths(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<String> {
+    args.into_iter()
+        .map(std::path::PathBuf::from)
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+        })
+        .filter(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn use_bundled_pdfium(app: &tauri::App) {
+    if std::env::var_os("PDFIUM_DYNAMIC_LIB_PATH").is_some() {
+        return;
+    }
+    let library = if cfg!(windows) {
+        "pdfium.dll"
+    } else {
+        "libpdfium.so"
+    };
+    if let Ok(resources) = app.path().resource_dir() {
+        if resources.join(library).is_file() {
+            std::env::set_var("PDFIUM_DYNAMIC_LIB_PATH", resources);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -102,7 +137,7 @@ pub fn run() {
         .manage(commands::VocabularyState::new(StorePaths::new(
             StorePaths::default_root(),
         )))
-        .manage::<PendingOpenFiles>(Mutex::new(Vec::new()))
+        .manage::<PendingOpenFiles>(Mutex::new(pending_launch_files()))
         .register_uri_scheme_protocol("cache", |_app, request| -> tauri::http::Response<Vec<u8>> {
             // design.md:130-138,769 — serve rendered page bitmaps via an
             // opaque scoped protocol so the frontend never holds a real
@@ -158,6 +193,8 @@ pub fn run() {
     });
     let app = builder
         .setup(|app| {
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            use_bundled_pdfium(app);
             // On macOS, register the app bundle with Launch Services so it
             // appears as a candidate in Finder's "Open With" menu for PDFs.
             // This is idempotent — lsregister just updates the database — and
@@ -215,6 +252,21 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod launch_tests {
+    #[test]
+    fn accepted_launch_arguments_are_existing_pdf_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("阅读 sample.PDF");
+        let text = dir.path().join("readme.txt");
+        std::fs::write(&pdf, b"sample").unwrap();
+        std::fs::write(&text, b"readme").unwrap();
+        let args = [pdf.clone(), text, dir.path().join("missing.pdf")];
+        let paths = super::pdf_launch_paths(args.into_iter().map(|path| path.into_os_string()));
+        assert_eq!(paths, [pdf.to_string_lossy()]);
+    }
 }
 
 /// Register the running app bundle with macOS Launch Services so it appears in

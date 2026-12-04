@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 fn main() {
     #[cfg(target_os = "macos")]
     if let Some(framework_dir) = bundled_pdfium_dir() {

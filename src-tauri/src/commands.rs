@@ -269,7 +269,7 @@ pub fn copy_text(
     document_id: String,
     text: String,
 ) -> CommandResult<()> {
-    let reg = lock(&state)?;
+    let mut reg = lock(&state)?;
     reg.copy_text(&pdfreader_core::types::DocumentId::new(document_id), text)
 }
 

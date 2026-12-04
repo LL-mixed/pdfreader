@@ -81,4 +81,21 @@ describe("TabBar", () => {
     expect(onClose).toHaveBeenCalledWith("a");
     expect(onSwitch).not.toHaveBeenCalled();
   });
+
+  it("displays the filename for Windows paths and preserves POSIX filename characters", () => {
+    render(
+      <TabBar
+        tabs={[
+          tab("windows", String.raw`C:\Users\Reader\阅读 sample.pdf`),
+          tab("posix", String.raw`/tmp/draft\v2.pdf`),
+        ]}
+        activeId="windows"
+        onSwitch={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("阅读 sample.pdf", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText(String.raw`draft\v2.pdf`, { exact: true })).toBeInTheDocument();
+  });
 });

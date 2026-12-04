@@ -446,14 +446,15 @@ export function useTabs() {
           delete debounceRefs.current[id];
         }
         try {
-        await api.settingsSet(id, {
-          zoom: tab.zoom,
-          theme: tab.theme,
-          background: tab.background,
-          font_family: tab.fontFamily,
-          pdf_font_family: tab.pdfFontFamily,
-          ui_font_scale: tab.uiFontScale,
-        });
+          await api.settingsSet(id, {
+            page: tab.currentPage,
+            zoom: tab.zoom,
+            theme: tab.theme,
+            background: tab.background,
+            font_family: tab.fontFamily,
+            pdf_font_family: tab.pdfFontFamily,
+            ui_font_scale: tab.uiFontScale,
+          });
         } catch {
           // close_document below will still attempt to flush; the warning path
           // handles any remaining failure.
@@ -963,14 +964,16 @@ export function useTabs() {
     [state.tabs, renderPageInto, updateTab],
   );
 
-  /** Advance the current page locally (continuous scroll — no back-stack
-   *  entry, no IPC). Mirrors render/links from the maps. */
+  /** Track the visible page without adding it to the navigation history. */
   const setCurrentPage = useCallback(
     (id: string, page: number) => {
+      const currentId = resolveDocumentId(id);
+      const tab = findTabByDocumentId(tabsRef.current, id);
+      if (!tab || tab.pending || tab.currentPage === page) return;
       setState((prev) => ({
         ...prev,
         tabs: prev.tabs.map((t) => {
-          if (t.id !== id) return t;
+          if (resolveDocumentId(t.id) !== currentId) return t;
           if (page === t.currentPage) return t;
           return {
             ...t,
@@ -980,33 +983,30 @@ export function useTabs() {
           };
         }),
       }));
+      void api.settingsSet(currentId, { page }).catch(() => {
+        // Closing the tab flushes the latest reading state again.
+      });
     },
-    [],
+    [findTabByDocumentId, resolveDocumentId],
   );
 
-  /** Scroll the reader to a page locally (continuous scroll — no back-stack
-   *  entry, no IPC, design.md:558). Updates the current page and sets a
-   *  scroll target the ContinuousView consumes. */
+  /** Scroll the reader to a page without adding it to the navigation history.
+   *  Updates the current page and sets the ContinuousView scroll target. */
   const scrollToPage = useCallback(
     (id: string, page: number) => {
+      const tab = findTabByDocumentId(tabsRef.current, id);
+      if (!tab || tab.pending) return;
+      const currentId = resolveDocumentId(id);
+      const clamped = Math.max(1, Math.min(tab.snapshot.page_count || page, page));
+      setCurrentPage(id, clamped);
       setState((prev) => ({
         ...prev,
-        tabs: prev.tabs.map((t) => {
-          if (t.id !== id) return t;
-          const total = t.snapshot.page_count;
-          const clamped = Math.max(1, Math.min(total || page, page));
-          if (clamped === t.currentPage && t.scrollTarget === clamped) return t;
-          return {
-            ...t,
-            currentPage: clamped,
-            scrollTarget: clamped,
-            render: t.renders[clamped] ?? t.render,
-            links: t.linksByPage[clamped] ?? t.links,
-          };
-        }),
+        tabs: prev.tabs.map((t) =>
+          resolveDocumentId(t.id) === currentId ? { ...t, scrollTarget: clamped } : t,
+        ),
       }));
     },
-    [],
+    [findTabByDocumentId, resolveDocumentId, setCurrentPage],
   );
 
   const consumeScrollTarget = useCallback((id: string) => {

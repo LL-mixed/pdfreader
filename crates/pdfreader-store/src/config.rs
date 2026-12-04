@@ -3,11 +3,11 @@
 //! ("open recent") and as the fallback when a document has no per-PDF
 //! settings yet.
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{collections::BTreeMap, fs};
 
 use chrono::{DateTime, Utc};
-use pdfreader_core::types::{Color, Theme};
+use pdfreader_core::types::{Color, DocumentId, Theme};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -55,6 +55,8 @@ pub struct GlobalConfig {
     pub defaults: DefaultSettings,
     #[serde(default)]
     pub recent: Vec<RecentDocument>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub document_ids: BTreeMap<String, DocumentId>,
 }
 
 impl Default for GlobalConfig {
@@ -63,6 +65,7 @@ impl Default for GlobalConfig {
             schema_version: 1,
             defaults: DefaultSettings::default(),
             recent: Vec::new(),
+            document_ids: BTreeMap::new(),
         }
     }
 }

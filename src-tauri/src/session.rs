@@ -127,7 +127,7 @@ pub enum FlushOutcome {
 }
 
 /// A partial update to reading settings sent from the UI.
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct SettingsPatch {
     pub page: Option<usize>,
     pub zoom: Option<f64>,
@@ -174,6 +174,27 @@ pub struct OpenSession {
     pub interacted: bool,
 }
 
+impl OpenSession {
+    fn settings(&self, id: &DocumentId) -> DocumentSettingsV1 {
+        DocumentSettingsV1 {
+            schema_version: DocumentSettingsV1::SCHEMA_VERSION,
+            document_id: id.clone(),
+            path_hint: Some(self.session.path.clone()),
+            reading: ReadingSettings {
+                page: self.session.current_page,
+                zoom: self.session.zoom,
+                theme: self.session.theme,
+                background: self.session.background.clone(),
+                font_family: self.session.font_family.clone(),
+                pdf_font_family: self.session.pdf_font_family.clone(),
+                foreground: self.session.foreground.clone(),
+                ui_font_scale: self.session.ui_font_scale,
+            },
+            updated_at: Utc::now(),
+        }
+    }
+}
+
 /// The registry behind the IPC commands.
 pub struct SessionRegistry {
     sessions: HashMap<DocumentId, OpenSession>,
@@ -195,6 +216,8 @@ pub struct SessionRegistry {
     pending_flush_threads: HashMap<DocumentId, JoinHandle<()>>,
     /// Shared with retry threads; drained by `poll_flush_outcomes`.
     flush_outcomes: std::sync::Arc<std::sync::Mutex<Vec<FlushOutcome>>>,
+    /// X11 serves the copied text while this handle owns the clipboard.
+    clipboard: Option<pdfreader_platform::OsClipboard>,
 }
 
 /// Typed IPC error (`design.md:249-254`). Replaces the previous lossy
@@ -213,6 +236,7 @@ impl SessionRegistry {
             identity_aliases: HashMap::new(),
             pending_flush_threads: HashMap::new(),
             flush_outcomes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            clipboard: None,
         }
     }
 
@@ -312,7 +336,19 @@ impl SessionRegistry {
         // Apply per-PDF settings if present, otherwise fall back to global
         // defaults and record this document in the recent list.
         let mut config = store::load_config(&self.paths).unwrap_or_default();
-        if let Ok(saved) = store::load(&self.paths, &id) {
+        let saved = store::load(&self.paths, &id).ok().or_else(|| {
+            if let Some(stable) = config.document_ids.get(&id.to_string()) {
+                return store::load(&self.paths, stable).ok();
+            }
+            // Older versions migrated settings to the content ID without
+            // recording it. Recover it once for a previously opened path.
+            if config.recent.iter().any(|recent| recent.path == path) {
+                let stable = store::stable_id_from_file(path).ok()?;
+                return store::load(&self.paths, &stable).ok();
+            }
+            None
+        });
+        if let Some(saved) = saved {
             session.set_zoom(saved.reading.zoom);
             session.set_theme(saved.reading.theme);
             session.set_background(saved.reading.background);
@@ -320,7 +356,10 @@ impl SessionRegistry {
             session.set_pdf_font_family(saved.reading.pdf_font_family);
             session.set_foreground(saved.reading.foreground);
             session.set_ui_font_scale(saved.reading.ui_font_scale);
-            session.scroll_to(Location::new(saved.reading.page, 0.0, 0.0));
+            let restored_page = page
+                .unwrap_or(saved.reading.page.get())
+                .min(page_count.max(1));
+            session.scroll_to(Location::new(PageNumber::new(restored_page), 0.0, 0.0));
         } else {
             session.set_zoom(ZoomLevel::new(config.defaults.zoom));
             session.set_theme(config.defaults.theme);
@@ -371,6 +410,7 @@ impl SessionRegistry {
         &mut self,
     ) -> CommandResult<Vec<(TransientDocumentId, StableDocumentId)>> {
         let mut changes: Vec<(TransientDocumentId, StableDocumentId)> = Vec::new();
+        let mut identities = Vec::new();
         let finished: Vec<DocumentId> = self
             .identity_threads
             .iter()
@@ -394,6 +434,7 @@ impl SessionRegistry {
                 self.stable_index.insert(stable.clone(), stable.clone());
                 continue;
             }
+            identities.push((transient.to_string(), stable.clone()));
             if let Some(mut open) = self.sessions.remove(&transient) {
                 open.session.document_id = stable.clone();
                 let _ = pdfreader_store::migrate_document_id(&self.paths, &transient, &stable);
@@ -425,6 +466,17 @@ impl SessionRegistry {
                 // persisted settings so future opens find them.
                 let _ = pdfreader_store::migrate_document_id(&self.paths, &transient, &stable);
                 self.stable_index.insert(stable.clone(), stable);
+            }
+        }
+        if !identities.is_empty() {
+            if let Ok(mut config) = store::load_config(&self.paths) {
+                identities.retain(|(transient, stable)| {
+                    config.document_ids.get(transient) != Some(stable)
+                });
+                if !identities.is_empty() {
+                    config.document_ids.extend(identities);
+                    let _ = store::save_config(&self.paths, &config);
+                }
             }
         }
         Ok(changes)
@@ -503,22 +555,7 @@ impl SessionRegistry {
         self.stable_index.retain(|_, v| v != &live_id);
         self.identity_aliases
             .retain(|alias, target| alias != id && target != &live_id);
-        let settings = DocumentSettingsV1 {
-            schema_version: DocumentSettingsV1::SCHEMA_VERSION,
-            document_id: live_id.clone(),
-            path_hint: Some(open.session.path.clone()),
-            reading: ReadingSettings {
-                page: open.session.current_page,
-                zoom: open.session.zoom,
-                theme: open.session.theme,
-                background: open.session.background.clone(),
-                font_family: open.session.font_family.clone(),
-                pdf_font_family: open.session.pdf_font_family.clone(),
-                foreground: open.session.foreground.clone(),
-                ui_font_scale: open.session.ui_font_scale,
-            },
-            updated_at: Utc::now(),
-        };
+        let settings = open.settings(&live_id);
         // Keep the render cache on close so re-opening the document is fast
         // (cached page PNGs are served directly from disk without re-rendering).
         self.sessions.remove(&live_id);
@@ -695,7 +732,8 @@ impl SessionRegistry {
                 .then(|| pdfreader_core::types::Color::new(hex.to_string()))
         });
 
-        let dir = self.paths.cache_dir().join(live_id.to_string());
+        let cache_key = StorePaths::document_component(&live_id);
+        let dir = self.paths.cache_dir().join(&cache_key);
         std::fs::create_dir_all(&dir)?;
         // Fold the renderer version, background, and foreground into the cache
         // key. Colour changes produce a new URL so the <img> reloads, while the
@@ -708,6 +746,10 @@ impl SessionRegistry {
             page.get()
         );
         let file = dir.join(&name);
+        let cache_url = format!(
+            "{}{cache_key}/{name}",
+            crate::cache_protocol::CACHE_URL_ROOT
+        );
 
         // Cache hit: if the rendered PNG already exists on disk (from a
         // previous render made by this renderer version with the exact
@@ -716,10 +758,6 @@ impl SessionRegistry {
         // right <img> size.
         if file.exists() {
             let (width, height) = read_png_dimensions(&file).unwrap_or((0, 0));
-            #[cfg(target_os = "android")]
-            let cache_url = format!("http://cache.localhost/{}/{}", live_id, name);
-            #[cfg(not(target_os = "android"))]
-            let cache_url = format!("cache://localhost/{}/{}", live_id, name);
             return Ok(RenderResult {
                 cache_url,
                 page: page.get(),
@@ -740,16 +778,6 @@ impl SessionRegistry {
             .render_page(page, scale, bg_color.as_ref(), fg_color.as_ref())?;
         open.render_revision = open.render_revision.saturating_add(1);
         std::fs::write(&file, &bytes)?;
-        // Tauri custom protocols are served as `<scheme>://localhost/<path>` on
-        // macOS/Linux, but on Android the WebView can only resolve them as
-        // `http://<scheme>.localhost/<path>` (the `<scheme>://` form is not a
-        // scheme the Android WebViewClient intercepts). Using the wrong form
-        // makes every rendered page `<img>` fail to load ("Failed to load page
-        // image."), so pick the host shape per target.
-        #[cfg(target_os = "android")]
-        let cache_url = format!("http://cache.localhost/{}/{}", live_id, name);
-        #[cfg(not(target_os = "android"))]
-        let cache_url = format!("cache://localhost/{}/{}", live_id, name);
         Ok(RenderResult {
             cache_url,
             page: page.get(),
@@ -807,22 +835,7 @@ impl SessionRegistry {
             .ok_or_else(|| CommandError::not_open(id.to_string()))?;
         match pdfreader_store::load(&self.paths, &live_id) {
             Ok(s) => Ok(s),
-            Err(_) => Ok(DocumentSettingsV1 {
-                schema_version: DocumentSettingsV1::SCHEMA_VERSION,
-                document_id: live_id.clone(),
-                path_hint: Some(open.session.path.clone()),
-                reading: ReadingSettings {
-                    page: open.session.current_page,
-                    zoom: open.session.zoom,
-                    theme: open.session.theme,
-                    background: open.session.background.clone(),
-                    font_family: open.session.font_family.clone(),
-                    pdf_font_family: open.session.pdf_font_family.clone(),
-                    foreground: open.session.foreground.clone(),
-                    ui_font_scale: open.session.ui_font_scale,
-                },
-                updated_at: Utc::now(),
-            }),
+            Err(_) => Ok(open.settings(&live_id)),
         }
     }
 
@@ -892,7 +905,7 @@ impl SessionRegistry {
                 let _ = store::save_config(&self.paths, &config);
             }
         }
-        let updated = self.settings_get(&live_id)?;
+        let updated = open.settings(&live_id);
         store::save(&self.paths, &updated)?;
         Ok(updated)
     }
@@ -1055,9 +1068,12 @@ impl SessionRegistry {
     }
 
     /// `copy_text` (`design.md:288`): write text to the OS clipboard.
-    pub fn copy_text(&self, _id: &DocumentId, text: String) -> CommandResult<()> {
-        let cb = pdfreader_platform::OsClipboard::new()?;
-        pdfreader_platform::Clipboard::set_text(&cb, &text)?;
+    pub fn copy_text(&mut self, _id: &DocumentId, text: String) -> CommandResult<()> {
+        let clipboard = match &mut self.clipboard {
+            Some(clipboard) => clipboard,
+            slot @ None => slot.insert(pdfreader_platform::OsClipboard::new()?),
+        };
+        pdfreader_platform::Clipboard::set_text(clipboard, &text)?;
         Ok(())
     }
 
@@ -1524,7 +1540,7 @@ mod tests {
         reg.render_page(&id, PageNumber::new(1), 1.0, None, None)
             .unwrap();
 
-        let cache_dir = home.join("cache").join(id.to_string());
+        let cache_dir = home.join("cache").join(StorePaths::document_component(&id));
         assert!(cache_dir.exists(), "cache dir should exist after render");
 
         let closed = reg.close_document(&id).unwrap();
@@ -1663,7 +1679,9 @@ mod tests {
             .render_page(&id, PageNumber::new(1), 1.0, None, None)
             .unwrap();
         assert!(
-            result.cache_url.starts_with("cache://localhost/"),
+            result
+                .cache_url
+                .starts_with(crate::cache_protocol::CACHE_URL_ROOT),
             "cache_url must use Tauri's scoped custom protocol shape, got: {}",
             result.cache_url
         );
@@ -1673,11 +1691,16 @@ mod tests {
         // be able to serve it.
         let expected_file = home
             .join("cache")
-            .join(id.to_string())
+            .join(StorePaths::document_component(&id))
             .join("render-v4-page-1-scale-1-bg-FFFFFF-fg-000000.png");
         assert!(
             expected_file.exists(),
             "expected cached PNG at {expected_file:?}"
+        );
+        let cache_root = home.join("cache");
+        let resolved = crate::cache_protocol::resolve(&cache_root, &result.cache_url);
+        assert!(
+            matches!(resolved, crate::cache_protocol::CacheResolution::Bytes(bytes) if bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
         );
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -1711,13 +1734,13 @@ mod tests {
         // the paper colour reached PDFium rather than being ignored.
         let white_bytes = std::fs::read(
             home.join("cache")
-                .join(id.to_string())
+                .join(StorePaths::document_component(&id))
                 .join("render-v4-page-1-scale-1-bg-FFFFFF-fg-000000.png"),
         )
         .unwrap();
         let red_bytes = std::fs::read(
             home.join("cache")
-                .join(id.to_string())
+                .join(StorePaths::document_component(&id))
                 .join("render-v4-page-1-scale-1-bg-FF0000-fg-000000.png"),
         )
         .unwrap();
@@ -1739,7 +1762,7 @@ mod tests {
         let mut reg = SessionRegistry::with_home(home.clone());
         let snap = reg.open(&pdf, None).unwrap();
         let id = DocumentId::new(snap.document_id.clone());
-        let cache_dir = home.join("cache").join(id.to_string());
+        let cache_dir = home.join("cache").join(StorePaths::document_component(&id));
         std::fs::create_dir_all(&cache_dir).unwrap();
         std::fs::write(
             cache_dir.join("page-1-scale-1-bg-FFFFFF-fg-000000.png"),
@@ -1808,7 +1831,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let pdf = dir.path().join("s.pdf");
-        pdfreader_testkit::single_page_text(&pdf, "settings").unwrap();
+        pdfreader_testkit::multi_page_text(&pdf, 3).unwrap();
 
         let home = temp_home();
         let mut reg = SessionRegistry::with_home(home.clone());
@@ -1838,6 +1861,23 @@ mod tests {
         let loaded = store::load(&reg.paths, &id).unwrap();
         assert_eq!(loaded.reading.zoom, ZoomLevel::new(2.0));
         assert_eq!(loaded.reading.theme, Theme::Dark);
+
+        let updated = reg
+            .settings_set(
+                &id,
+                SettingsPatch {
+                    page: Some(2),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.reading.page, PageNumber::new(2));
+        assert_eq!(updated.reading.zoom, ZoomLevel::new(2.0));
+        assert_eq!(
+            store::load(&reg.paths, &id).unwrap().reading,
+            updated.reading
+        );
+        assert!(!reg.snapshot(&id).unwrap().can_go_back);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -2227,7 +2267,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let pdf = dir.path().join("stable.pdf");
-        pdfreader_testkit::single_page_text(&pdf, "stable identity").unwrap();
+        pdfreader_testkit::multi_page_text(&pdf, 3).unwrap();
 
         let home = temp_home();
         let mut reg = SessionRegistry::with_home(home.clone());
@@ -2264,6 +2304,37 @@ mod tests {
         let loaded = pdfreader_store::load(&reg.paths, &stable.0).unwrap();
         assert_eq!(loaded.document_id.to_string(), stable.0.to_string());
 
+        reg.settings_set(
+            &stable.0,
+            SettingsPatch {
+                page: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        reg.close_document(&stable.0).unwrap();
+        let paths = StorePaths::new(home.clone());
+        let mut config = store::load_config(&paths).unwrap();
+        assert_eq!(
+            config.document_ids.get(&transient.to_string()),
+            Some(&stable.0)
+        );
+        let reopened = SessionRegistry::with_home(home.clone())
+            .open(&pdf, None)
+            .unwrap();
+        assert_eq!(reopened.current_page, 2);
+
+        config.document_ids.clear();
+        store::save_config(&paths, &config).unwrap();
+        let legacy = SessionRegistry::with_home(home.clone())
+            .open(&pdf, None)
+            .unwrap();
+        assert_eq!(legacy.current_page, 2);
+        let explicit = SessionRegistry::with_home(home.clone())
+            .open(&pdf, Some(3))
+            .unwrap();
+        assert_eq!(explicit.current_page, 3);
+
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -2295,7 +2366,9 @@ mod tests {
         let rendered = reg
             .render_page(&transient, PageNumber::new(1), 1.0, None, None)
             .expect("old transient id must resolve to the live stable session");
-        assert!(rendered.cache_url.starts_with("cache://localhost/"));
+        assert!(rendered
+            .cache_url
+            .starts_with(crate::cache_protocol::CACHE_URL_ROOT));
         assert!(rendered.width > 0);
 
         let _ = std::fs::remove_dir_all(&home);

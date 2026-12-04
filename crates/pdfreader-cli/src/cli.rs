@@ -358,12 +358,16 @@ fn open(file: PathBuf, page: Option<usize>, fullscreen: bool) -> Result<()> {
 fn settings_get(file: PathBuf) -> Result<()> {
     let paths = StorePaths::new(StorePaths::default_root());
     let id = transient_id_for_file(&file)?;
-    match store::load(&paths, &id) {
-        Ok(settings) => {
+    let settings = store::load(&paths, &id).ok().or_else(|| {
+        let stable = store::stable_id_from_file(&file).ok()?;
+        store::load(&paths, &stable).ok()
+    });
+    match settings {
+        Some(settings) => {
             println!("{}", serde_json::to_string_pretty(&settings)?);
             Ok(())
         }
-        Err(_) => {
+        None => {
             println!("no settings for {}", file.display());
             Ok(())
         }

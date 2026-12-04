@@ -1,7 +1,7 @@
 //! Scoped `cache://` URI protocol resolver (`design.md:130-138,769`).
 //!
 //! Rendered page bitmaps are served to the webview via an opaque
-//! `cache://localhost/<relative-path>` URL instead of a `file://` absolute path,
+//! custom protocol URL instead of a `file://` absolute path,
 //! so the frontend never learns the real filesystem location and a
 //! compromised/replayable URL can never reach outside the cache root. The
 //! resolver joins the URL path onto
@@ -12,6 +12,12 @@
 //! [`run`] (in `lib.rs`) wires it into the Tauri URI scheme protocol.
 
 use std::path::Path;
+
+pub(crate) const CACHE_URL_ROOT: &str = if cfg!(any(target_os = "android", target_os = "windows")) {
+    "http://cache.localhost/"
+} else {
+    "cache://localhost/"
+};
 
 /// Outcome of resolving a `cache://` request.
 #[derive(Debug)]
@@ -74,7 +80,7 @@ mod tests {
 
     fn seeded_root() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let doc_dir = dir.path().join("sha256:abc");
+        let doc_dir = dir.path().join("sample");
         fs::create_dir_all(&doc_dir).unwrap();
         let mut f = fs::File::create(doc_dir.join("page-1-scale-1.0.png")).unwrap();
         f.write_all(b"PNG-BYTES").unwrap();
@@ -86,7 +92,7 @@ mod tests {
         let root = seeded_root();
         let res = resolve(
             root.path(),
-            "cache://localhost/sha256:abc/page-1-scale-1.0.png",
+            &format!("{CACHE_URL_ROOT}sample/page-1-scale-1.0.png"),
         );
         match res {
             CacheResolution::Bytes(b) => assert_eq!(b, b"PNG-BYTES"),
@@ -97,32 +103,27 @@ mod tests {
     #[test]
     fn resolve_handles_no_authority_form() {
         let root = seeded_root();
-        let res = resolve(root.path(), "cache:///sha256:abc/page-1-scale-1.0.png");
+        let res = resolve(root.path(), "cache:///sample/page-1-scale-1.0.png");
         assert!(matches!(res, CacheResolution::Bytes(_)));
     }
 
     #[test]
     fn resolve_rejects_traversal() {
-        let root = seeded_root();
-        // Seed a secret outside the cache root.
-        let outside = root.path().parent().unwrap().join("secret.txt");
-        fs::write(&outside, "TOPSECRET").unwrap();
-        let uri = format!(
-            "cache://localhost/sha256:abc/../../../{}",
-            outside.file_name().unwrap().to_string_lossy()
-        );
-        let res = resolve(root.path(), &uri);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        fs::create_dir(&cache).unwrap();
+        fs::write(dir.path().join("outside.txt"), "outside the cache").unwrap();
+        let res = resolve(&cache, "cache://localhost/../outside.txt");
         assert!(
             matches!(res, CacheResolution::NotFound),
             "traversal must not escape the cache root"
         );
-        let _ = fs::remove_file(&outside);
     }
 
     #[test]
     fn resolve_rejects_missing_file() {
         let root = seeded_root();
-        let res = resolve(root.path(), "cache://localhost/sha256:abc/missing.png");
+        let res = resolve(root.path(), "cache://localhost/sample/missing.png");
         assert!(matches!(res, CacheResolution::NotFound));
     }
 

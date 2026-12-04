@@ -356,7 +356,7 @@ test.describe("reading key paths", () => {
     await page.goto("/");
   });
 
-  test("1. open a PDF and see the first page", async ({ page }) => {
+  test("1. open a PDF, render the first page and save the page after turning it", async ({ page, tauri }) => {
     await openPdf(page);
     await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
     await expect(page.getByTestId("page-indicator")).toHaveText("1 / 5");
@@ -367,6 +367,10 @@ test.describe("reading key paths", () => {
     await expect(dock.getByTestId("page-indicator")).toHaveCSS("opacity", "1");
     await page.getByRole("button", { name: "next page", exact: true }).click();
     await expect(page.getByTestId("page-indicator")).toHaveText("2 / 5");
+    await expect.poll(() => tauri.log()).toContainEqual({
+      cmd: "settings_set",
+      args: { documentId: "sha256:doc-a", patch: { page: 2 } },
+    });
   });
 
   test("2. switch theme and confirm it persists via settings_set", async ({

@@ -21,6 +21,10 @@ impl StorePaths {
         if let Ok(home) = env::var("HOME") {
             return PathBuf::from(home).join(".pdfreader");
         }
+        #[cfg(target_os = "windows")]
+        if let Some(profile) = env::var_os("USERPROFILE") {
+            return PathBuf::from(profile).join(".pdfreader");
+        }
         // Android: the process has no HOME env var. Fall back to the app's
         // private files directory (/data/data/<pkg>/files), which is the
         // conventional, always-writable per-app storage location. The package
@@ -31,7 +35,7 @@ impl StorePaths {
         }
         #[cfg(not(target_os = "android"))]
         {
-            panic!("HOME environment variable not set")
+            panic!("could not locate the user home directory")
         }
     }
 
@@ -52,7 +56,17 @@ impl StorePaths {
     }
 
     pub fn document_path(&self, id: &DocumentId) -> PathBuf {
-        self.documents_dir().join(format!("{}.json", id))
+        self.documents_dir()
+            .join(format!("{}.json", Self::document_component(id)))
+    }
+
+    /// The public `sha256:<hash>` ID remains unchanged in settings and IPC.
+    pub fn document_component(id: &DocumentId) -> String {
+        let value = id.to_string();
+        if cfg!(target_os = "windows") {
+            return value.replace(':', "-");
+        }
+        value
     }
 
     pub fn cache_dir(&self) -> PathBuf {
@@ -108,6 +122,23 @@ mod tests {
             paths.document_path(&id),
             PathBuf::from("/home/user/.pdfreader/documents/abc123.json")
         );
+    }
+
+    #[test]
+    fn hashed_document_path_can_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(dir.path().to_path_buf());
+        paths.ensure_dirs().unwrap();
+        let id = crate::stable_id_from_bytes(b"PDF");
+        let path = paths.document_path(&id);
+        let expected_prefix = if cfg!(windows) { "sha256-" } else { "sha256:" };
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(expected_prefix));
+        std::fs::write(&path, id.to_string()).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), id.to_string());
     }
 
     #[test]

@@ -8,6 +8,10 @@
       "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-linux-x64.tgz",
       "sha256": "e3f0c66b2daad710cb6c8edd4a8c45c8902995e359dc0775917fc16e2e56349d"
     },
+    "windows-x64": {
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-win-x64.tgz",
+      "sha256": "45c4cc5d052ef8ec6380b946b548a76100f4675e38362000a4c732e16d5e8eda"
+    },
     "macos-arm64": {
       "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7763/pdfium-mac-arm64.tgz",
       "sha256": "9acf49e46c68992cd40810e88264b1ad171805d02fd41c4cca336aad6653b333"

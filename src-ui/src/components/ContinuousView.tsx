@@ -365,10 +365,7 @@ export function ContinuousView({
     setIsPanning(true);
   };
 
-  // Scroll-driven current-page tracking. Continuous scroll never calls the
-  // backend; it only updates the local current page for the indicator. In
-  // jsdom there is no layout so this is a no-op and the current page is
-  // advanced by explicit navigation only — which is what tests assert.
+  // Report only page changes so scrolling within a page stays local.
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     if (pageMetrics.length === 0) return;
     const el = e.currentTarget;

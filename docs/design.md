@@ -36,7 +36,7 @@ P0 启动决策：
 
 ## 设计立场
 
-目标不是做一个功能堆叠型阅读器，而是做一个跨 macOS、Linux、Android 的长期可维护 PDF Reader：启动快、翻页稳、文本选择准、跳转可回退、设置能按文档记住。用户感知优先级高于内部实现优雅度：阅读连续性、输入响应、复制准确性、全屏和多标签体验必须优先保证。
+PDF Reader 支持 macOS、Linux、Windows 和 Android，重点是快速启动、稳定翻页、精确选择文本、跳转可回退以及按文档恢复设置。阅读连续性、输入响应、复制准确性、全屏和多标签体验优先。
 
 本文档采用“资深全栈设计师”的工作边界：先定义用户完成阅读任务时必须感知到的状态，再定义前端交互、后端能力、CLI 验证和测试门禁。技术选型服务于体验闭环，不为框架完整性牺牲打开速度、错误反馈和可验证性。
 
@@ -128,7 +128,8 @@ P0 启动决策：
 | 平台 | 首选链接方式 | 目标 ABI | 打包位置 |
 | --- | --- | --- | --- |
 | macOS | 动态链接 `libpdfium.dylib`，`xtask` 复制到 `.app/Contents/Frameworks/` | universal 或 `aarch64` + `x86_64` 分产物 | `outputs/macos/pdfreader.app.tar.gz` |
-| Linux | 动态链接 `libpdfium.so`，优先 glibc x64/arm64 | `x86_64-unknown-linux-gnu`、后续 arm64 | AppImage 内部 lib 目录 |
+| Linux | 动态加载 `libpdfium.so` | `x86_64-unknown-linux-gnu` | AppImage 的 Tauri 资源目录 |
+| Windows | 动态加载 `pdfium.dll` | `x86_64-pc-windows-msvc` | NSIS 安装到应用可执行文件旁 |
 | Android | 动态链接 `libpdfium.so` | 首版只承诺 `arm64-v8a`，模拟器可加 `x86_64` | `src-tauri/gen/android/app/src/main/jniLibs/<abi>/` |
 
 `pdfium-render` 只在 `pdfreader-pdf` 内出现。若 P1 spike 发现 Android 动态链接失败，可以保留 Rust 文档模型和 CLI，替换 Android 的渲染适配层，但不能让 UI 直接调用平台 PDF SDK。
@@ -355,6 +356,7 @@ DocumentId 策略：
 - `TransientDocumentId = sha256(normalized_path + size + mtime)`，同步生成，用于 1.5 秒首屏目标。
 - `StableDocumentId = sha256(file_content)`，后台低优先级计算，不阻塞第一页渲染。
 - 稳定 ID 完成后，`pdfreader-store` 将临时设置文件原子迁移到稳定 ID；若已有稳定设置，以 `updated_at` 新者为准。
+- `config.json` 记录已解析的临时 ID 和稳定 ID，重开同一文件时直接读取已迁移的设置。旧配置中的最近文件在首次重开时补齐映射。
 - 文件路径变化但内容 hash 相同，应恢复同一 PDF 设置；内容 hash 尚未完成时允许先用临时设置。
 
 坐标系约定：
@@ -643,7 +645,8 @@ struct VocabularyEntry {
 首版固定产物：
 
 - macOS：`pdfreader.app.tar.gz`，包含 `.app`（内含 `libpdfium.dylib`、`pdfreader-translation-helper` 与 `NOTICE`）与单独输出的 `NOTICE` 文件，输出到 `outputs/macos/`。
-- Linux：`pdfreader.AppImage`，包含 `libpdfium.so`，输出到 `outputs/linux/`。
+- Linux x64：`pdfreader.AppImage`，包含 `libpdfium.so` 和 `NOTICE`，输出到 `outputs/linux/`。
+- Windows x64：`pdfreader-x64-setup.exe`（NSIS），包含 `pdfium.dll` 和 `NOTICE`，输出到 `outputs/windows/`。
 - Android：`pdfreader-arm64-v8a-debug.apk`，输出到 `outputs/android/`；发布签名和 AAB 延后到明确商店发布需求后再设计。
 
 构建规则：
@@ -658,6 +661,7 @@ struct VocabularyEntry {
 ```bash
 cargo xtask build --target macos --out outputs/macos
 cargo xtask build --target linux --out outputs/linux
+cargo xtask build --target windows --out outputs/windows
 cargo xtask build --target android --out outputs/android
 ```
 
@@ -668,7 +672,7 @@ cargo xtask build --target android --out outputs/android
 | 子命令 | 输入 | 输出/副作用 | 验收 |
 | --- | --- | --- | --- |
 | `fetch-pdfium` | 读取 `xtask/pdfium-lock.json` | 下载并校验主机平台 PDFium 二进制，输出 `PDFIUM_DYNAMIC_LIB_PATH` | SHA256 不匹配即失败；支持 `TBD` 回填但不得进入 CI |
-| `build` | `--target <macos|linux|android> --out <dir>` | 目标平台产物和 NOTICE 文件 | 产物只写入指定 `outputs/...`，失败返回非 0 |
+| `build` | `--target <macos|linux|windows|android> --out <dir>` | 目标平台产物和 NOTICE 文件 | 产物只写入指定 `outputs/...`，失败返回非 0 |
 | `verify-fixtures` | 可选 `--fixture <name>` | fixture 结构、SHA256、预期 JSON、黄金图阈值报告 | 任一 fixture 缺来源或预期不匹配即失败 |
 | `fetch-fixtures` | 读取 `xtask/fixtures-lock.json`（URL + SHA256 清单） | 下载到受控 cache，再复制到 `fixtures/pdfs/third-party/` | SHA256 不匹配即删除并失败；`TBD` 回填不得提交 |
 | `bench-open` | `--fixture <path> --runs <n>` | 打开、解析第一页、渲染第一页、文本层提取耗时 JSON | 默认至少 5 次，报告中位数和原始样本 |
@@ -686,7 +690,7 @@ COREPACK_INTEGRITY_KEYS=0 pnpm --dir src-ui run test
 cargo xtask build --target macos --out outputs/macos
 ```
 
-Linux 和 Android 构建在对应平台或 CI runner 上执行；本地缺少目标平台依赖时，必须在验证记录中说明未执行原因，不能推断通过。
+Linux 和 Windows 桌面包在对应的 x64 主机或 runner 构建。项目使用 Ubuntu 22.04 构建 AppImage，以保留对较旧 glibc 的兼容性。AppImage 依赖宿主机的 `libwayland-client.so.0`，让系统 EGL 驱动与同一套 Wayland 客户端库配合。两种桌面包都从 Tauri 资源目录发现 PDFium。Windows 与 Android 的 WebView 通过 `http://cache.localhost/` 读取渲染图，Windows 的文件名使用可落盘的文档 ID 表示。Android 按 Android 构建说明执行。本地缺少目标平台依赖时，必须在验证记录中说明未执行原因，不能推断通过。
 
 ## 测试策略
 
@@ -965,25 +969,25 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 - 重开同一 PDF 自动恢复页面缩放、UI 字体缩放、主题、背景、页码。
 - 设置写入失败时 UI 有可行动反馈。
 
-### P4：多 Tab、全屏、Android
+### P4：多 Tab、全屏与平台打包
 
 目标：补齐跨平台产品形态。
 
-状态：桌面后端、UI、IPC 与自动化测试覆盖已完成；`xtask` macOS 产物构建已在本机跑通，`outputs/macos/pdfreader.app.tar.gz` 包含 `NOTICE`、`.app` 二进制与 `Contents/Frameworks/libpdfium.dylib`，且 `.app` 启动时自动发现动态库。macOS 真实 GUI smoke（用真实 PDF 打开、渲染、目录、链接、选择、复制、设置、多 tab、全屏）尚未执行；Linux AppImage 与 Android APK 构建未实现（Android 因本机缺 NDK/JRE 仍按 `design.md` Android 环境状态延后）。
+状态：桌面后端、UI、IPC 与自动化测试已落地。macOS 应用、Linux x64 AppImage、Windows x64 NSIS 安装包和 Android arm64 调试 APK 均可由 `xtask` 构建。Linux 和 Windows 已在各自验收主机上用最终桌面包验证打开、渲染、翻页及重启恢复页码。[项目验收记录](../AGENTS.md)
 
 交付：
 
 - 多 tab 会话隔离。
 - 全屏阅读模式。
 - Android 构建、文件打开、触控选择。
-- `cargo xtask build --target ... --out outputs/...`：macOS 产物现在包含 PDFium NOTICE 文件，且 `.app` 启动时自动发现 `Contents/Frameworks/libpdfium.dylib`。
+- `cargo xtask build --target ... --out outputs/...` 生成含 PDFium 的平台包，桌面应用启动时从包内发现动态库。
 
 验收：
 
 - 两个 PDF 同时打开，设置互不污染。
 - 全屏退出后阅读位置不变。
 - Android APK 在模拟器中完成打开、跳转、复制、设置恢复。
-- macOS/Linux/Android 产物都进入 `outputs/`。
+- macOS、Linux、Windows 和 Android 产物都进入 `outputs/`。
 
 ### P5：生词本与 macOS 系统翻译
 

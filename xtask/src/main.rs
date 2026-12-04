@@ -66,6 +66,7 @@ enum Commands {
 enum Target {
     Macos,
     Linux,
+    Windows,
     Android,
 }
 
@@ -315,19 +316,173 @@ fn median(values: &mut [u128]) -> Option<u128> {
     Some(values[mid])
 }
 
-/// `cargo xtask build` (`design.md:509-523`). Linux must be built on the target
-/// platform or CI runner (`design.md:546`). macOS and Android are built on the
-/// host. The flow is: ensure PDFium is fetched, build the frontend, run the
-/// Tauri bundler, copy the native library into the bundle, then place the
-/// artifact into the output directory.
 fn build(root: &Path, target: Target, out: &str) -> Result<(), Box<dyn std::error::Error>> {
     match target {
         Target::Macos => build_macos(root, out),
-        Target::Linux => {
-            Err("linux build must run on a linux host/CI runner (design.md:546)".into())
-        }
+        Target::Linux => build_desktop(root, out, "linux"),
+        Target::Windows => build_desktop(root, out, "windows"),
         Target::Android => build_android(root, out),
     }
+}
+
+fn build_desktop(root: &Path, out: &str, host: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let (triple, bundle, library, bundle_suffix, output_name) = match host {
+        "linux" => (
+            "x86_64-unknown-linux-gnu",
+            "appimage",
+            "libpdfium.so",
+            "amd64.AppImage",
+            "pdfreader.AppImage",
+        ),
+        "windows" => (
+            "x86_64-pc-windows-msvc",
+            "nsis",
+            "pdfium.dll",
+            "x64-setup.exe",
+            "pdfreader-x64-setup.exe",
+        ),
+        _ => return Err(format!("unsupported desktop build host: {host}").into()),
+    };
+    if std::env::consts::OS != host || std::env::consts::ARCH != "x86_64" {
+        return Err(format!("build --target {host} requires an x86_64 {host} host").into());
+    }
+
+    let tauri_dir = root.join("src-tauri");
+    let frontend = root.join("src-ui");
+    let cli = frontend.join("node_modules/@tauri-apps/cli/tauri.js");
+    if !cli.is_file() {
+        return Err(
+            "install frontend dependencies with pnpm --dir src-ui install --frozen-lockfile first"
+                .into(),
+        );
+    }
+    let base_config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(tauri_dir.join("tauri.conf.json"))?)?;
+    let product = base_config["productName"]
+        .as_str()
+        .ok_or("missing Tauri productName")?;
+    let version = base_config["version"]
+        .as_str()
+        .ok_or("missing Tauri version")?;
+    let artifact = format!("{product}_{version}_{bundle_suffix}");
+
+    let mut lock = PdfiumLock::read(root)?;
+    let pdfium = fetch_pdfium::fetch_host(&mut lock, root)?.join(library);
+    if !pdfium.is_file() {
+        return Err(format!("PDFium library missing at {}", pdfium.display()).into());
+    }
+    let out_dir = root.join(out);
+    std::fs::create_dir_all(&out_dir)?;
+    let notice_path = out_dir.join("NOTICE");
+    notice::write(&lock, &notice_path)?;
+    let platform = platform::HostPlatform::detect().ok_or("unsupported PDFium platform")?;
+    let pdfium_root = fetch_pdfium::install_root_for(root, &lock.version, platform.lock_key());
+    let license = pdfium_root.join("LICENSE");
+    let third_party_licenses = pdfium_root.join("licenses");
+
+    let config = json!({
+        "bundle": {
+            "useLocalToolsDir": host == "linux",
+            "resources": {
+                (pdfium.to_str().ok_or("PDFium path is not UTF-8")?): library,
+                (notice_path.to_str().ok_or("NOTICE path is not UTF-8")?): "NOTICE",
+                (license.to_str().ok_or("PDFium license path is not UTF-8")?): "pdfium-licenses/LICENSE",
+                (third_party_licenses.to_str().ok_or("PDFium licenses path is not UTF-8")?): "pdfium-licenses"
+            }
+        }
+    });
+    let cargo_out = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| root.join("target"), |path| root.join(path));
+    let mut tauri = std::process::Command::new("node");
+    #[cfg(target_os = "linux")]
+    {
+        install_linuxdeploy(&cargo_out.join(".tauri"))?;
+        // Mesa's EGL driver loads from the host and needs the host Wayland ABI.
+        tauri.env("LINUXDEPLOY_EXCLUDED_LIBRARIES", "libwayland-client.so*");
+    }
+    let status = tauri
+        .arg(cli)
+        .args(["build", "--target", triple, "--bundles", bundle, "--config"])
+        .arg(config.to_string())
+        .env("CARGO_TARGET_DIR", &cargo_out)
+        .env("TAURI_FRONTEND_PATH", &frontend)
+        .env("COREPACK_INTEGRITY_KEYS", "0")
+        .current_dir(tauri_dir)
+        .status()?;
+    if !status.success() {
+        return Err(format!("Tauri {bundle} build failed ({status})").into());
+    }
+
+    let bundle_dir = cargo_out.join(triple).join("release/bundle").join(bundle);
+    if host == "linux"
+        && bundle_dir
+            .join(format!("{product}.AppDir/usr/lib/libwayland-client.so.0"))
+            .exists()
+    {
+        return Err(
+            "AppImage contains a Wayland client library that conflicts with host EGL".into(),
+        );
+    }
+    let artifact = bundle_dir.join(artifact);
+    let dest = out_dir.join(output_name);
+    std::fs::copy(&artifact, &dest).map_err(|err| {
+        format!(
+            "could not copy {} to {}: {err}",
+            artifact.display(),
+            dest.display()
+        )
+    })?;
+    println!("build: wrote {}", dest.display());
+    println!("build: wrote {}", notice_path.display());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn install_linuxdeploy(tools_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use sha2::{Digest, Sha256};
+    use std::{io::Read, os::unix::fs::PermissionsExt};
+
+    // Tauri 2.11.4's bundled tool predates library exclusions for host EGL.
+    const URL: &str = "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage";
+    const SHA256: &str = "c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d";
+    // Tauri zeros the AppImage magic at offsets 8–10 in its cached copy to
+    // keep the build tool out of desktop AppImage integration.
+    const TAURI_SHA256: &str = "9f583f285b7869a5cf1fed57277c47f0cec7f893beb9ec292b0c49c6ed89b832";
+    let tool = tools_dir.join("linuxdeploy-x86_64.AppImage");
+    if tool.is_file() {
+        let hash = format!("{:x}", Sha256::digest(std::fs::read(&tool)?));
+        if hash == SHA256 || hash == TAURI_SHA256 {
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))?;
+            return Ok(());
+        }
+    }
+
+    eprintln!("build: downloading linuxdeploy from {URL}");
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
+        .into();
+    let mut download = Vec::new();
+    agent
+        .get(URL)
+        .call()?
+        .into_body()
+        .into_reader()
+        .read_to_end(&mut download)?;
+    let hash = format!("{:x}", Sha256::digest(&download));
+    if hash != SHA256 {
+        return Err(format!("linuxdeploy SHA256 mismatch: expected {SHA256}, got {hash}").into());
+    }
+    std::fs::create_dir_all(tools_dir)?;
+    let temporary = tool.with_extension(format!("{}.tmp", std::process::id()));
+    let install = std::fs::write(&temporary, download)
+        .and_then(|()| std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| std::fs::rename(&temporary, &tool));
+    if install.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    install?;
+    Ok(())
 }
 
 /// Build a debug APK for `aarch64-v8a` (`design.md:651`).
@@ -382,6 +537,8 @@ fn build_android(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error
             "tauri", "android", "build", "--debug", "--target", "aarch64",
         ])
         .env("PDFIUM_DYNAMIC_LIB_PATH", host_pdfium.display().to_string())
+        .env("TAURI_FRONTEND_PATH", root.join("src-ui"))
+        .env("COREPACK_INTEGRITY_KEYS", "0")
         .current_dir(root.join("src-tauri"))
         .status()
         .map_err(|e| format!("failed to run cargo tauri android build: {e}"))?;
@@ -499,6 +656,8 @@ fn build_macos(root: &Path, out: &str) -> Result<(), Box<dyn std::error::Error>>
     //    in `design.md:503-507` and may fail on hosts without tooling.
     let tauri_status = std::process::Command::new("cargo")
         .args(["tauri", "build", "-b", "app"])
+        .env("TAURI_FRONTEND_PATH", root.join("src-ui"))
+        .env("COREPACK_INTEGRITY_KEYS", "0")
         .env(
             "PDFIUM_DYNAMIC_LIB_PATH",
             pdfium_install.display().to_string(),

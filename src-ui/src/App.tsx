@@ -11,6 +11,7 @@ import { useTabs } from "./hooks/useTabs";
 import { useVocabulary } from "./hooks/useVocabulary";
 import * as api from "./lib/tauri";
 import { formatError } from "./lib/errors";
+import { documentName } from "./lib/path";
 import type { RecentDocument } from "./lib/types";
 
 function App() {
@@ -481,7 +482,7 @@ function App() {
           documentSwitcher={{
             documents: state.tabs.map((tab) => ({
               id: tab.id,
-              title: tab.snapshot.path.split("/").pop() ?? "PDF",
+              title: documentName(tab.snapshot.path),
             })),
             activeId: state.activeId,
             onSwitch: switchTab,

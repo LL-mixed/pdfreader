@@ -4,14 +4,19 @@
 //! Translation framework call. The selected text travels through stdin JSON,
 //! never through process arguments, so it is not exposed in process listings.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+#[cfg(target_os = "macos")]
 const HELPER_NAME: &str = "pdfreader-translation-helper";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,12 +41,14 @@ pub enum TranslationError {
     Io(#[from] std::io::Error),
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Debug, Serialize)]
 struct HelperRequest<'a> {
     text: &'a str,
     target_language: &'a str,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Debug, Deserialize)]
 struct HelperEnvelope {
     #[serde(flatten)]
@@ -49,6 +56,7 @@ struct HelperEnvelope {
     error: Option<HelperError>,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Debug, Deserialize)]
 struct HelperError {
     kind: String,
@@ -58,6 +66,7 @@ struct HelperError {
 
 #[derive(Debug, Clone, Default)]
 pub struct SystemTranslator {
+    #[cfg(target_os = "macos")]
     helper_path: Option<PathBuf>,
 }
 
@@ -69,7 +78,10 @@ impl SystemTranslator {
     /// Override the helper path. Primarily useful for integration tests and
     /// embedders that place native helpers outside the application bundle.
     pub fn with_helper_path(path: PathBuf) -> Self {
+        #[cfg(not(target_os = "macos"))]
+        let _ = path;
         Self {
+            #[cfg(target_os = "macos")]
             helper_path: Some(path),
         }
     }
@@ -88,10 +100,10 @@ impl SystemTranslator {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = target_language;
-            return Err(TranslationError::Unavailable {
+            Err(TranslationError::Unavailable {
                 reason: "the Apple Translation framework is only available on macOS".to_string(),
                 suggestion: "provide a translation manually".to_string(),
-            });
+            })
         }
 
         #[cfg(target_os = "macos")]
@@ -170,6 +182,7 @@ fn macos_major_version() -> Option<u32> {
     parse_macos_major_version(std::str::from_utf8(&output.stdout).ok()?)
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn parse_macos_major_version(version: &str) -> Option<u32> {
     version.trim().split('.').next()?.parse().ok()
 }
@@ -216,6 +229,7 @@ fn invoke_helper(
     parse_helper_output(&output.stdout, output.status.success())
 }
 
+#[cfg(any(test, target_os = "macos"))]
 fn parse_helper_output(
     stdout: &[u8],
     process_succeeded: bool,
@@ -290,6 +304,18 @@ mod tests {
         assert_eq!(parse_macos_major_version("26.5.2\n"), Some(26));
         assert_eq!(parse_macos_major_version("15.0"), Some(15));
         assert_eq!(parse_macos_major_version("unknown"), None);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn offers_manual_translation_when_the_system_provider_is_unavailable() {
+        let error = SystemTranslator::new()
+            .translate("example", "zh-Hans")
+            .unwrap_err();
+        assert!(
+            matches!(error, TranslationError::Unavailable { suggestion, .. }
+            if suggestion == "provide a translation manually")
+        );
     }
 
     #[cfg(target_os = "macos")]

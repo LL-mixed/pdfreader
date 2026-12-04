@@ -1,4 +1,5 @@
 import type { TabState } from "../hooks/useTabs";
+import { documentName } from "../lib/path";
 
 export interface TabBarProps {
   tabs: TabState[];
@@ -20,7 +21,7 @@ export function TabBar({ tabs, activeId, onSwitch, onClose }: TabBarProps) {
           className={`tab ${tab.id === activeId ? "active" : ""}`}
           onClick={() => onSwitch(tab.id)}
         >
-          <span className="tab-title">{tab.snapshot.path.split("/").pop() ?? "PDF"}</span>
+          <span className="tab-title">{documentName(tab.snapshot.path)}</span>
           <span
             className="tab-close"
             role="button"

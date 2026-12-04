@@ -413,6 +413,16 @@ fn settings_set_then_get_roundtrips() {
         get_stdout.contains("\"theme\": \"dark\""),
         "get stdout={get_stdout}"
     );
+
+    let paths = pdfreader_store::StorePaths::new(home);
+    let transient = pdfreader_store::transient_id_for_path(&pdf_path).unwrap();
+    let stable = pdfreader_store::stable_id_from_file(&pdf_path).unwrap();
+    pdfreader_store::migrate_document_id(&paths, &transient, &stable).unwrap();
+    let migrated = get_cmd.assert().success();
+    let response: serde_json::Value =
+        serde_json::from_slice(&migrated.get_output().stdout).unwrap();
+    assert_eq!(response["document_id"], stable.to_string());
+    assert_eq!(response["reading"]["zoom"], 2.0);
 }
 
 #[test]

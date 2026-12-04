@@ -27,6 +27,7 @@ impl HostPlatform {
                 os: "linux",
                 arch: "arm64",
             }),
+            ("windows", "x86_64") => Self::from_lock_key("windows-x64"),
             ("android", "aarch64") => Some(Self {
                 os: "android",
                 arch: "arm64",
@@ -56,6 +57,10 @@ impl HostPlatform {
                 os: "linux",
                 arch: "arm64",
             }),
+            "windows-x64" => Some(Self {
+                os: "windows",
+                arch: "x64",
+            }),
             "android-arm64" => Some(Self {
                 os: "android",
                 arch: "arm64",
@@ -70,6 +75,7 @@ impl HostPlatform {
             ("macos", "x64") => "macos-x64",
             ("linux", "x64") => "linux-x64",
             ("linux", "arm64") => "linux-arm64",
+            ("windows", "x64") => "windows-x64",
             ("android", "arm64") => "android-arm64",
             _ => "unknown",
         }
@@ -80,7 +86,21 @@ impl HostPlatform {
         match self.os {
             "macos" => name == "libpdfium.dylib",
             "linux" | "android" => name == "libpdfium.so" || name.starts_with("libpdfium.so."),
+            "windows" => name == "pdfium.dll",
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_pdfium_lock_entry_resolves_to_the_dll() {
+        let platform = HostPlatform::from_lock_key("windows-x64").unwrap();
+        assert_eq!(platform.lock_key(), "windows-x64");
+        assert!(platform.matches_library_name("pdfium.dll"));
+        assert!(!platform.matches_library_name("pdfium.dll.lib"));
     }
 }

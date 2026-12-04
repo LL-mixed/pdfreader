@@ -12,7 +12,7 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "e2e": "playwright test",
-    "tauri:dev": "tauri dev"
+    "tauri:dev": "cd .. && node src-ui/node_modules/@tauri-apps/cli/tauri.js dev"
   },
   "dependencies": {
     "@tauri-apps/api": "==2.11.1",
