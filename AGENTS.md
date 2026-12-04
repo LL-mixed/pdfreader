@@ -26,7 +26,7 @@
 | `crates/pdfreader-core/` | 文档状态、设置模型、命令处理、错误类型 |
 | `crates/pdfreader-store/` | `~/.pdfreader/` 持久化、索引、迁移 |
 | `crates/pdfreader-platform/` | 剪贴板、路径、全屏、文件打开等平台能力抽象 |
-| `crates/pdfreader-android-picker/` | Android SAF 文件选择与 content-URI 导入插件；`android/` 放 Kotlin 实现，`permissions/` 放 Tauri 权限定义 |
+| `crates/pdfreader-android-picker/` | Android SAF 文件选择与 content-URI 导入插件；`android/` 放 Kotlin 源码和 Gradle 配置，`permissions/` 放 Tauri 权限定义 |
 | `crates/pdfreader-pdf/` | PDFium 绑定封装、页面渲染、文本层、链接、目录 |
 | `crates/pdfreader-cli/` | 命令行接口（`pdfreader` 二进制） |
 | `crates/pdfreader-testkit/` | 测试专用 PDF 生成器（`pdf-writer`），dev-only，产出空白/多页/目录/链接/旋转样本供 workspace 测试使用 |
@@ -108,6 +108,7 @@ cargo xtask build --target android --out outputs/android
 | --- | --- | --- |
 | Rust 编译产物 | `cargo clean` | 删除 `target/` |
 | UI 依赖与产物 | `rm -rf src-ui/node_modules src-ui/dist` | 手动；CI 不自动 |
+| Android 文件选择器构建产物 | `crates/pdfreader-android-picker/android/{.gradle,.tauri,build}/` | Gradle 生成缓存和构建产物，Tauri 复制 Android API；均不入库，由下次 Android 构建重新生成 |
 | 构建产物 | `cargo xtask clean`（P1 实现）或 `rm -rf outputs/*` | 保留 `outputs/.gitkeep` |
 | 渲染缓存 | 由 Rust Core 在文档关闭、内存压力或 `cargo xtask clean` 时回收 | UI 不得持久化 cache asset path |
 | Android 文件导入 | `cacheDir/pdfreader-imports/<UUID>/<文件名>` | 每次授权导入分配独立目录，使用文档提供者的显示名生成安全文件名；打开期间保留，由系统应用缓存清理回收；不得要求所有文件访问权限来完成系统选文件 |

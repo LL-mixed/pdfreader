@@ -3,6 +3,11 @@ req.md
 # rust
 /target
 
+# Android file picker build files
+/crates/pdfreader-android-picker/android/.gradle/
+/crates/pdfreader-android-picker/android/.tauri/
+/crates/pdfreader-android-picker/android/build/
+
 # adesigner tool state
 .adesigner/
 
