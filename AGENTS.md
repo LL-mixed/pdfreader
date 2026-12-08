@@ -11,6 +11,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `AGENTS.md` | 项目规范（本文件） |
+| `LICENSE-MIT`、`LICENSE-APACHE` | 项目自有代码的 MIT 与 Apache-2.0 许可证全文，使用者可任选其一 |
 | `Cargo.toml` | Rust workspace 根配置 |
 | `package.json` | UI workspace 与脚本入口（仅作为 monorepo 元信息，实际前端代码在 `src-ui/`） |
 | `rust-toolchain.toml` | 锁定 Rust toolchain 版本 |
@@ -32,6 +33,7 @@
 | `crates/pdfreader-testkit/` | 测试专用 PDF 生成器（`pdf-writer`），dev-only，产出空白/多页/目录/链接/旋转样本供 workspace 测试使用 |
 | `xtask/` | Rust 实现的下载、构建、打包、清理、验证任务 |
 | `vendor/pdfium-render/` | pdfium-render 0.9.2 的本地 patch（修 Android `c_char` 编译错误）；上游发版后可移除（见根 `Cargo.toml` 的 `[patch.crates-io]`） |
+| `vendor/pdfium-render/test/OFL-Lato.txt` | 上游测试字体 Lato 的版权声明与 SIL Open Font License 1.1 全文 |
 | `fixtures/` | 测试 PDF、字体、预期文本、预期结构化输出 |
 | `fixtures/pdfs/generated/` | 项目自造 PDF（Rust 测试工具生成） |
 | `fixtures/pdfs/third-party/` | 第三方公开 PDF；每个文件必须附 `SOURCE.md` |
@@ -193,7 +195,7 @@ P0 启动时本机环境（design.md 第 651 行）原状：NDK/JRE 缺失，`ge
 - Rust android targets：`aarch64-linux-android`（+ `cargo tauri android init` 自动补齐 armv7/i686/x86_64）。
 - `cargo tauri android init` 已执行，`src-tauri/gen/android/` 为真实 Gradle 工程（含 `MainActivity.kt` 预加载 `libpdfium.so`、`jniLibs/arm64-v8a/`）。
 
-构建命令：`cargo xtask build --target android --out outputs/android`（产物 `pdfreader-arm64-v8a-debug.apk`）。2026-10-14 真机验证：Android 16 从 Menu → Open file… 经系统选择器打开 28 页 PDF 和 `sample.pdf`（33 页），首屏位图加载、翻页、多 Tab 均通过；取消选择后保持第 2 页及滚动位置。APK 不再申请所有文件访问权限。
+构建命令：`cargo xtask build --target android --out outputs/android`（产物 `pdfreader-arm64-v8a-debug.apk`）。2026-10-14 真机验证：Android 16 从 Menu → Open file… 经系统选择器打开两份 PDF（28 页和 33 页），首屏位图加载、翻页、多 Tab 均通过；取消选择后保持第 2 页及滚动位置。APK 不再申请所有文件访问权限。
 
 Android 文件打开已接 SAF/content-URI 导入：原生选择器在 Activity 创建时注册，选中文件复制到应用私有缓存后交给 PDFium；取消返回空结果，失败显示重新选择按钮。最近打开记录中的 content URI 也经过导入处理，读取授权失效时显示错误。
 

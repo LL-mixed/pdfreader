@@ -79,7 +79,7 @@ PDF Reader 支持 macOS、Linux、Windows 和 Android，重点是快速启动、
 | `F7` | 重开同一 PDF 自动恢复设置 | `~/.pdfreader/` store、`DocumentId`、schema migration | `settings get/set` | 原子写、迁移、同内容不同路径恢复测试 |
 | `F8` | 页面缩放与 UI 字体缩放分离 | page scale、render cache key、text hit-test scale | `render --scale`、`settings set --zoom` | 缩放渲染、坐标命中、设置恢复测试 |
 | `F9` | 选区旁加入生词本并展示中文释义 | 全局 vocabulary store、macOS Translation helper | `vocab add/lookup/list/remove` | 规范化/原子写单测、快捷键与 tooltip E2E、macOS 系统翻译 smoke |
-| `P1` | macOS 主体验和验证基线 | Tauri desktop、PDFium dylib、系统剪贴板 | 全部 CLI 在 macOS 可运行 | sample 真实文件 smoke test、macOS bundle smoke test |
+| `P1` | macOS 主体验和验证基线 | Tauri desktop、PDFium dylib、系统剪贴板 | 全部 CLI 在 macOS 可运行 | 多页 PDF 打开与渲染冒烟测试、macOS 安装包冒烟测试 |
 | `P2` | Linux 桌面产物 | AppImage、PDFium so、Linux 剪贴板 | 全部 CLI 在 Linux runner 可运行 | Linux fixture suite、包内依赖检查 |
 | `P3` | Android 移动阅读体验 | Tauri/Plan B 壳、Rust cdylib、PDFium so、私有存储 | 非 Android 本机 CLI；核心能力由 Rust tests 覆盖 | APK smoke、触控选择、返回键、沉浸式全屏 |
 | `B1` | 用户拿到对应平台可运行产物 | `xtask build` 统一编排 | `cargo xtask build --target ... --out ...` | 产物路径、NOTICE、动态库存在性检查 |
@@ -993,7 +993,7 @@ CI 不允许临时从网络下载未锁定 fixture。需要下载的第三方样
 
 目标：阅读不中断地收录生词，并在再次遇到时直接看到中文释义。
 
-状态：已完成。macOS 打包 app 已用 `本地测试 PDF` 实测：
+状态：已完成。macOS 打包应用已用本地 PDF 实测：
 双击选中 `geometric` 后，`Command+Option+V` 调用系统 Translation 得到“几何学的”，
 词条原子写入 `~/.pdfreader/vocabulary.json`；清除并重新选择后，tooltip 通过 lookup
 直接显示同一释义。实测产生的词条随后通过 CLI 删除。

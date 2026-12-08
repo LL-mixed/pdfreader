@@ -51,7 +51,7 @@
   与 fixture 黄金图校验全部通过。
 - `cargo xtask build --target macos --out outputs/macos` 成功，bundle 内包含 PDFium
   与 Translation helper；安装版与新 bundle 的主程序/helper SHA-256 一致。
-- `本地测试 PDF` 中双击选中 `geometric`，`Command+Option+V`
+- 在本地测试 PDF 中双击选中 `geometric`，`Command+Option+V`
   得到“几何学的”并落盘；重新选择后通过 lookup 直接显示释义。
 - 原定 `Command+Shift+A` 被本机全局截图工具截获，实机验证后改为不冲突的
   `Command+Option+V`；测试与文档同步更新。
