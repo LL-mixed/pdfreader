@@ -11,6 +11,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `AGENTS.md` | 项目规范（本文件） |
+| `README.md` | GitHub 项目首页，介绍阅读功能、支持平台、源码构建和 CLI 用法 |
 | `LICENSE-MIT`、`LICENSE-APACHE` | 项目自有代码的 MIT 与 Apache-2.0 许可证全文，使用者可任选其一 |
 | `Cargo.toml` | Rust workspace 根配置 |
 | `package.json` | UI workspace 与脚本入口（仅作为 monorepo 元信息，实际前端代码在 `src-ui/`） |
