@@ -199,6 +199,9 @@ export const isAndroid = (): boolean => {
   return /android/i.test(navigator.userAgent);
 };
 
+export const isWindows = (): boolean =>
+  typeof navigator !== "undefined" && /\bWindows NT\b/i.test(navigator.userAgent);
+
 /**
  * Show the native file-open dialog filtered to PDFs (`design.md:183`).
  * Returns the chosen path or null if the user cancelled. Outside the Tauri

@@ -428,6 +428,30 @@ function App() {
     />
   ) : null;
 
+  const desktopMenu = (
+    <Menu
+      path={path}
+      onPathChange={setPath}
+      onOpenPath={() => void open(path)}
+      onOpenFile={handlePick}
+      canOpen={!!path && !activeTab?.loading}
+      hasDocument={!!snapshot}
+      showSidebar={showSidebar}
+      onToggleSidebar={() => setShowSidebar((s) => !s)}
+      onToggleFullscreen={() => void toggleFullscreen()}
+      showSettings={showSettings}
+      onToggleSettings={() => setShowSettings((s) => !s)}
+    />
+  );
+  const desktopTabs = (
+    <TabBar
+      tabs={state.tabs}
+      activeId={state.activeId}
+      onSwitch={switchTab}
+      onClose={closeTab}
+    />
+  );
+
   return (
     <div
       className={`app ${fullscreen || mobile ? "fullscreen" : ""} ${mobile ? "mobile" : ""}`}
@@ -439,32 +463,19 @@ function App() {
           : undefined,
       }}
     >
-      {!fullscreen && !mobile && (
-        <header className="top-bar" data-tauri-drag-region>
-          <Menu
-            path={path}
-            onPathChange={setPath}
-            onOpenPath={() => void open(path)}
-            onOpenFile={handlePick}
-            canOpen={!!path && !activeTab?.loading}
-            hasDocument={!!snapshot}
-            showSidebar={showSidebar}
-            onToggleSidebar={() => setShowSidebar((s) => !s)}
-            onToggleFullscreen={() => void toggleFullscreen()}
-            showSettings={showSettings}
-            onToggleSettings={() => setShowSettings((s) => !s)}
-          />
-        </header>
-      )}
-
-      {!fullscreen && !mobile && (
-        <TabBar
-          tabs={state.tabs}
-          activeId={state.activeId}
-          onSwitch={switchTab}
-          onClose={closeTab}
-        />
-      )}
+      {!fullscreen && !mobile && (api.isWindows() ? (
+        <div className="tab-row">
+          {desktopTabs}
+          {desktopMenu}
+        </div>
+      ) : (
+        <>
+          <header className="top-bar" data-tauri-drag-region>
+            {desktopMenu}
+          </header>
+          {desktopTabs}
+        </>
+      ))}
 
       {mobile && (
         <Menu

@@ -179,9 +179,13 @@ async function openPdf(page: import("@playwright/test").Page, path = "/books/sam
   await page.getByRole("button", { name: "Open", exact: true }).click();
 }
 
-test("desktop menu stays below its trigger and keeps keyboard focus in the panel", async ({ page, tauri }) => {
+test("macOS title-bar menu stays below its trigger and keeps focus in the panel", async ({ page, tauri }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" });
+  });
   await tauri.mock(handlers({ "sha256:doc-a": snapshot() }));
   await page.goto("/");
+  await expect(page.locator(".top-bar[data-tauri-drag-region]").getByRole("button", { name: "Menu" })).toBeVisible();
   await openPdf(page);
   await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
   await openMenu(page);
@@ -206,6 +210,57 @@ test("desktop menu stays below its trigger and keeps keyboard focus in the panel
   await expect(page.getByRole("button", { name: "Fullscreen", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(openFile).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(menu).toBeFocused();
+});
+
+test("Windows keeps the menu beside horizontally scrolling document tabs", async ({ page, tauri }) => {
+  await page.setViewportSize({ width: 520, height: 720 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
+  });
+  const paths = [
+    String.raw`C:\Books\main.pdf`,
+    String.raw`C:\Books\Supplementary material for technical documentation.pdf`,
+    String.raw`C:\Books\Architecture implementation and validation notes.pdf`,
+    String.raw`C:\Books\Research notes and project requirements.pdf`,
+  ];
+  const docs = Object.fromEntries(paths.map((path, index) => {
+    const document_id = `sha256:windows-${index}`;
+    return [document_id, snapshot({ document_id, path, page_count: 1 })];
+  }));
+  await tauri.mock({ ...handlers(docs), "plugin:dialog|open": () => paths[0] });
+  await page.goto("/");
+
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  const tabs = page.getByRole("tablist", { name: "open documents" });
+  await expect(page.locator(".top-bar")).toHaveCount(0);
+  await expect(tabs).toHaveCount(0);
+  await openMenu(page);
+  await page.getByRole("button", { name: "Open file" }).click();
+  const firstTab = tabs.getByRole("tab", { name: /main\.pdf/ });
+  await expect(firstTab).toBeVisible();
+  await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
+  await expect(tabs.getByRole("button", { name: "Menu" })).toHaveCount(0);
+
+  const trigger = (await menu.boundingBox())!;
+  const tab = (await firstTab.boundingBox())!;
+  expect(tab.x + tab.width).toBeLessThan(trigger.x);
+  expect(Math.abs(tab.y + tab.height / 2 - (trigger.y + trigger.height / 2))).toBeLessThanOrEqual(4);
+
+  for (const path of paths.slice(1)) await openPdf(page, path);
+  await expect(tabs.getByRole("tab")).toHaveCount(paths.length);
+  await tabs.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+  expect(await tabs.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  expect((await menu.boundingBox())!.x).toBe(trigger.x);
+
+  await openMenu(page);
+  const panel = page.getByTestId("menu-panel");
+  expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+  const openFile = page.getByRole("button", { name: "Open file" });
+  await expect(openFile).toBeFocused();
+  await expect(openFile).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(menu).toBeFocused();
@@ -272,7 +327,7 @@ test("Android reads edge to edge with a floating menu and preserves document sta
   await openMenu(page);
   await page.getByRole("button", { name: "Open file", exact: true }).click();
   await expect(page.getByTestId("page-bitmap").first()).toBeVisible();
-  await expect(page.locator(".top-bar, .tab-bar, .reader-dock, .sidebar-fab, .fullscreen-controls")).toHaveCount(0);
+  await expect(page.locator(".top-bar, .tab-row, .tab-bar, .reader-dock, .sidebar-fab, .fullscreen-controls")).toHaveCount(0);
   await expect(page.getByRole("toolbar")).toHaveCount(0);
   const reader = page.locator(".reader");
   expect(await reader.boundingBox()).toEqual({ x: 0, y: 0, width: 393, height: 852 });
@@ -487,11 +542,15 @@ test.describe("reading key paths", () => {
     // Enter fullscreen; the window plugin calls resolve via the mock default.
     await openMenu(page);
     await page.getByRole("button", { name: "Fullscreen" }).click();
-    await expect(page.locator(".top-bar")).toHaveCount(0);
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    const tabs = page.getByRole("tablist", { name: "open documents" });
+    await expect(menu).toHaveCount(0);
+    await expect(tabs).toHaveCount(0);
     await expect(page.locator(".reader")).toBeVisible();
     // Exit via Escape.
     await page.keyboard.press("Escape");
-    await expect(page.locator(".top-bar")).toBeVisible();
+    await expect(menu).toBeVisible();
+    await expect(tabs).toBeVisible();
     // Position preserved.
     await expect(page.getByTestId("page-indicator")).toHaveText("3 / 5");
     // Sanity: no failures leaked into the invoke log's unhandled set.
